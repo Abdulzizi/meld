@@ -6,7 +6,7 @@ Rules for every package: minimal surgical diff · no code comments · Convention
 
 ## Batch 1 — Milestone 1: portable 0-USD Docker stack
 
-Goal: WA/TG/Discord round-trip through Element X/FluffyChat before any custom UI. Host: Mac + OrbStack + Tailscale (decided). All images pinned in RESEARCH.md.
+Goal: WA/TG round-trip through Element X/FluffyChat before any custom UI (Discord held off for now). Host: Mac + OrbStack + Tailscale (decided). All images pinned in RESEARCH.md.
 
 - [x] **1.1 Stack scaffold: homeserver + proxy** ∥ start here
   - Files: `server/docker-compose.yml` (tuwunel + caddy services first), `server/.env.example`, `server/caddy/Caddyfile`, `server/tuwunel/tuwunel.toml.example`, `server/README.md`, `.gitignore` (add `server/data/`).
@@ -20,11 +20,11 @@ Goal: WA/TG/Discord round-trip through Element X/FluffyChat before any custom UI
   - Files: `server/bridges/telegram/config.yaml.example`, compose service, `.env.example`, Caddy `/_provision/tg/` route.
   - Details: `dock.mau.dev/mautrix/telegram:v0.2611.0` (Go bridgev2); same auth/backfill pattern; phone+OTP(+2FA) login.
   - Done when: TG logged in; round-trip TG ↔ Element X; large channels stay out until opted in.
-- [ ] **1.4 Discord bridge (legacy)** (needs 1.1; ∥ with 1.2/1.3)
+- [ ] **1.4 Discord bridge (legacy)** *(ON HOLD)* (needs 1.1; ∥ with 1.2/1.3)
   - Files: `server/bridges/discord/config.yaml.example`, compose service, `.env.example`.
   - Details: `dock.mau.dev/mautrix/discord:v0.7.7`; pairing via bridge bot for this package (adapter comes next); guild bridging opt-in only.
   - Done when: Discord logged in via bot command; one opted-in guild channel round-trips; unopted guilds absent.
-- [ ] **1.5 Discord provision-adapter** (needs 1.4)
+- [ ] **1.5 Discord provision-adapter** *(ON HOLD)* (needs 1.4)
   - Files: `server/provision-adapter/{Cargo.toml,Dockerfile,src/main.rs}`, compose service, Caddy `/_provision/dc/` route, `.env.example`.
   - Details: axum; contract table in ARCHITECTURE.md (whoami/logins/flows/start/step/cancel/logout/guilds + WS QR relay); Matrix-token validation via tuwunel whoami; secret stays server-side.
   - Done when: QR login completes through the adapter using only a Matrix access token (no secret client-side); `GET /v3/whoami` facade responds; guild list/set works through adapter.
@@ -33,7 +33,7 @@ Goal: WA/TG/Discord round-trip through Element X/FluffyChat before any custom UI
   - Details: `matrixdotorg/sygnal:v0.17.0`; `gcm` app `org.meld.android` with `api_version: v1`, `project_id`, `service_account_file`; forker supplies own free Firebase project.
   - Done when: sygnal container healthy; config validates; pusher round-trip deferred to M6 (documented).
 
-**GATE M1 (STOP):** send + receive on WA, TG, Discord via Element X or FluffyChat; double-puppeting and 30–90-day backfill confirmed on Tuwunel v2.1.0; any blocker → evaluate Synapse fallback (RESEARCH triggers) before continuing.
+**GATE M1 (STOP):** send + receive on WA and TG via Element X or FluffyChat (Discord 1.4/1.5 on hold); double-puppeting and 30–90-day backfill confirmed on Tuwunel v2.1.0; any blocker → evaluate Synapse fallback (RESEARCH triggers) before continuing.
 
 ## Batch 2 — Milestone 2: Tauri + matrix-rust-sdk skeleton
 
@@ -62,12 +62,12 @@ Goal: WA/TG/Discord round-trip through Element X/FluffyChat before any custom UI
   - Files: `src/components/SetupWizard*`, wizard store/composable.
   - Details: network picker, QR render + refresh, phone → code → 2FA steps, login state list, logout; ToS/ban-risk disclaimer inline.
   - Done when: fresh WA QR pairing and TG phone+OTP(+2FA) complete entirely inside the Vue UI.
-- [ ] **3.3 Discord via adapter in wizard** (needs 3.2 + 1.5)
+- [ ] **3.3 Discord via adapter in wizard** *(ON HOLD)* (needs 3.2 + 1.5)
   - Files: wizard discord flow, adapter WS relay wiring in `provision/`.
   - Details: same v3 code path; QR recommended, token flow behind explicit ban-risk warning.
   - Done when: Discord QR pairing completes inside the Vue UI; logout works.
 
-**GATE M3 (STOP):** WA QR, TG phone+OTP/2FA, Discord all paired in-app without touching bridge bot DMs.
+**GATE M3 (STOP):** WA QR and TG phone+OTP/2FA paired in-app without touching bridge bot DMs (Discord 3.3 on hold).
 
 ## Batch 4 — Milestone 4: 2-pane UI + power tools
 
@@ -84,9 +84,9 @@ Goal: WA/TG/Discord round-trip through Element X/FluffyChat before any custom UI
 - [ ] **4.4 Universal server search** (needs 4.1; ∥ with 4.2/4.3)
   - Files: `src/components/SearchView*`, `search` command (server `/search`).
   - Done when: one query returns hits across WA/TG/Discord rooms; tap opens the exact message context.
-- [ ] **4.5 Opt-in channel modal** (needs 4.1 + 1.5)
-  - Files: `src/components/OptInModal*`, `discord_guilds`/`discord_guild_set`, TG channel opt-in path, per-room mute push rule.
-  - Done when: unopted Discord guilds/TG channels stay hidden; opting in bridges + shows them; muting stops notifications.
+- [ ] **4.5 Opt-in channel modal** (needs 4.1; Discord guilds on hold with 1.5)
+  - Files: `src/components/OptInModal*`, TG channel opt-in path, per-room mute push rule (`discord_guilds`/`discord_guild_set` deferred while Discord is on hold).
+  - Done when: unopted TG channels stay hidden; opting in bridges + shows them; muting stops notifications.
 
 **GATE M4 (STOP):** smooth scrolling, working cross-app search, silent/unpinned channels hidden.
 
