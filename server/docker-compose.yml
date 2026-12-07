@@ -1,0 +1,31 @@
+name: meld
+
+services:
+  tuwunel:
+    image: ghcr.io/matrix-construct/tuwunel:v2.1.0
+    restart: unless-stopped
+    stop_grace_period: 30m
+    volumes:
+      - ./data/tuwunel:/var/lib/tuwunel
+    environment:
+      TUWUNEL_SERVER_NAME: ${SERVER_NAME}
+      TUWUNEL_DATABASE_PATH: /var/lib/tuwunel
+      TUWUNEL_ADDRESS: 0.0.0.0
+      TUWUNEL_PORT: "6167"
+      TUWUNEL_MAX_REQUEST_SIZE: "25165824"
+      TUWUNEL_ALLOW_REGISTRATION: "true"
+      TUWUNEL_REGISTRATION_TOKEN: ${REGISTRATION_TOKEN}
+      TUWUNEL_ALLOW_FEDERATION: "false"
+      TUWUNEL_IP_SOURCE: rightmost_x_forwarded_for
+      TUWUNEL_WELL_KNOWN__CLIENT: ${PUBLIC_URL}
+
+  caddy:
+    image: caddy:2.11.9
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+    depends_on:
+      tuwunel:
+        condition: service_healthy

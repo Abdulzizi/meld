@@ -1,0 +1,9 @@
+:8080 {
+	@matrix path /_matrix/* /_tuwunel/* /.well-known/matrix/*
+	handle @matrix {
+		reverse_proxy tuwunel:6167
+	}
+	handle {
+		respond 404
+	}
+}

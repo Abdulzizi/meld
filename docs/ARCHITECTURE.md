@@ -58,12 +58,14 @@ Runtime data (SQLite DBs, RocksDB, generated `registration*.yaml`, real configs,
 
 ```text
 macOS app / Android app (Tauri)
-   │  HTTPS, one origin: https://<host>.<tailnet>.ts.net
+   │  HTTPS, one origin: https://<host>.<tailnet>.ts.net:8443
    ▼
-tailscale serve (443, auto-HTTPS, tailnet-only, single mount / → 127.0.0.1:8080)
+tailscale serve (8443, auto-HTTPS, tailnet-only, single mount / → 127.0.0.1:8080)
    ▼
 Caddy (host port 8080 → compose)
    ├─ /_matrix/*            → tuwunel:6167        (CS API incl. unstable MSC4186 sync, /search, media)
+   ├─ /_tuwunel/*           → tuwunel:6167        (server_version/health, SSO callback)
+   ├─ /.well-known/matrix/* → tuwunel:6167        (client discovery, served by Tuwunel)
    ├─ /_provision/wa/*      → whatsapp:29318      (handle_path strips /_provision/wa)
    ├─ /_provision/tg/*      → telegram:29317      (handle_path strips /_provision/tg)
    └─ /_provision/dc/*      → provision-adapter:29340 → discord:29334 (internal)
@@ -79,7 +81,17 @@ Rules:
 - `tailscale serve` strips its mount prefix too; with a single `/` mount there is nothing to strip. Serve only proxies localhost → Caddy must publish 8080 on the host.
 - Authorization headers pass through serve and Caddy untouched; Caddy `reverse_proxy` handles WebSocket upgrades (Discord QR, optional v3 tunnel).
 - No federation exposure needed for personal use; everything stays tailnet-only. No funnel.
-- Setup: `tailscale serve --bg --https=443 http://127.0.0.1:8080` (tailnet HTTPS must be enabled in the admin console).
+- Setup: `tailscale serve --bg --https=8443 http://127.0.0.1:8080` (tailnet HTTPS must be enabled in the admin console). Port 8443 keeps any pre-existing 443 serve config untouched; any free HTTPS port works — clients use the explicit origin URL with port.
+
+## Homeserver deployment notes (Tuwunel v2.1.0, verified)
+
+- Config entirely via `TUWUNEL_*` env vars in Compose (legacy flat spellings; hierarchical keys use `__`, e.g. `TUWUNEL_WELL_KNOWN__CLIENT`). `server/tuwunel/tuwunel.toml.example` is optional advanced tuning via `TUWUNEL_CONFIG`; never set both spellings of one key.
+- `TUWUNEL_ADDRESS=0.0.0.0` + `TUWUNEL_PORT=6167` required in containers (defaults are loopback:8008). No host port publishing; only Caddy publishes `127.0.0.1:8080`.
+- `stop_grace_period: 30m` — RocksDB migrations on upgrade must not be SIGKILLed. Image is FROM scratch (no shell, runs as root); built-in healthcheck `tuwunel --health-check`.
+- `TUWUNEL_IP_SOURCE=rightmost_x_forwarded_for` behind Caddy (restart, not reload, to change).
+- Registration: `enable=true` requires a token (startup refuses otherwise); UIA stage `m.login.registration_token`; **first registered user is auto-admin**. Password login works with Element X — OIDC not required.
+- `server_name` is **immutable after first boot**: pick a stable, host-independent name (`meld.<tailnet>.ts.net`); clients connect via the machine's actual MagicDNS URL + port. Federation off for personal use.
+- MSC4186 unstable endpoint on by default (no knob); long-poll `timeout_max` 90 s — Caddy `reverse_proxy` has no default read timeout, so long-polls survive. No websockets needed for sync.
 
 ## Provisioning auth flow (all three networks)
 

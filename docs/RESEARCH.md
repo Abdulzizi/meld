@@ -75,6 +75,19 @@ AGP 9.5.x requirements (https://developer.android.com/build/releases/gradle-plug
 
 **Fallback triggers to Synapse:** double-puppeting or backfill edge cases on the pinned Tuwunel tag, Element X incompatibility, or any missing API discovered in Milestone 1. The choice is sticky (no DB migration back), so Milestone 1's gate validates all three bridges + Element X before UI work starts. Synapse single-user tuning: `presence.enabled: false`, low `caches.global_factor`, MAU limits, `media_retention` lifetimes.
 
+## Tuwunel v2.1.0 deployment facts (verified 2026-12-07)
+
+Sources: https://github.com/matrix-construct/tuwunel/blob/v2.1.0/docker/bake.hcl · https://github.com/matrix-construct/tuwunel/blob/v2.1.0/docs/deploying/docker-compose.yml · https://matrix-construct.github.io/tuwunel/print.html · v2.1.0 source (`src/core/config/registration.rs`, `src/api/client/register/register.rs`, `src/admin/user/create_user.rs`, `src/api/client/sync/v5.rs`).
+
+- Image: FROM scratch, entrypoint `tuwunel`, no shell, root user, no PUID/PGID. Built-in healthcheck `tuwunel --health-check` (probes `/_tuwunel/server_version`). `stop_grace_period: 30m` required (upgrade migrations).
+- No default config path: `TUWUNEL_CONFIG` or `-c/--config`; official compose mounts `/etc/tuwunel.toml`. **Full config via env**: `TUWUNEL_` + uppercase path, `__` between levels; legacy flat aliases (`TUWUNEL_ALLOW_REGISTRATION`, `TUWUNEL_REGISTRATION_TOKEN`, `TUWUNEL_PORT`, `TUWUNEL_ADDRESS`, `TUWUNEL_MAX_REQUEST_SIZE`, `TUWUNEL_ALLOW_FEDERATION`) confirmed in v2.1.0. Precedence: file < env < `-O key=value`.
+- Defaults: listen 127.0.0.1:8008 (containers need `TUWUNEL_ADDRESS=0.0.0.0`), `database_path=/var/lib/tuwunel` (DB + media), `max_request_size` 24 MiB, sync `timeout_max` 90000 ms, presence on, federation on, registration off.
+- Registration: `[global.registration] enable` (legacy `allow_registration`) requires `token` (or explicit open-registration flag) else startup refuses. UIA: `m.login.registration_token` (`auth.token` + session). `grant_admin_to_first_user` default true. Password login default on; Element X needs no OIDC.
+- Admin: `!admin users create_user <username> [password]` in `#admins:<server_name>` (underscores); CLI `tuwunel --execute "users create_user <name>"` only while server stopped (single-writer RocksDB).
+- MSC4186: `POST /_matrix/client/unstable/org.matrix.simplified_msc3575/sync`, unconditional route, no config knob, unstable path only in v2.1.0.
+- Proxy: forward `/_matrix/`, `/_tuwunel/` (SSO callback moved there in v2.1.0), `/.well-known/matrix/`; set `ip_source=rightmost_x_forwarded_for`; keep proxy read timeout > 90 s sync long-poll (Caddy default: none). Well-known served by Tuwunel when `[global.well_known] client` set (`TUWUNEL_WELL_KNOWN__CLIENT`).
+- `server_name` immutable after first boot. GHCR `v2.1.0` tag existence checked at pull time; Docker Hub mirror `jevolk/tuwunel:v2.1.0` verified 2026-12-07.
+
 ## Provisioning API v3 (WhatsApp + Telegram)
 
 Source: https://github.com/mautrix/go/blob/v0.33.0/bridgev2/matrix/provisioning.go. Mounted at **`/_matrix/provision`** on the bridge's appservice HTTP listener (fixed mount). Released bridges speak **v3** (v4 exists only on mautrix/go main).

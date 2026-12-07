@@ -1,0 +1,28 @@
+[global]
+server_name = "meld.example.ts.net"
+database_path = "/var/lib/tuwunel"
+
+[global.http]
+max_request_size = 25165824
+
+[global.http.listen]
+address = "0.0.0.0"
+port = 6167
+
+[global.registration]
+enable = true
+token = "replace-with-long-random-token"
+
+[global.federation]
+enable = false
+
+[global.presence]
+allow_local = false
+allow_incoming = false
+allow_outgoing = false
+
+[global.well_known]
+client = "https://meld.example.ts.net:8443"
+
+[global.client.sync]
+timeout_max = 90000
