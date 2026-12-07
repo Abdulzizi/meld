@@ -14,8 +14,9 @@ federation.
 | Service | Image | Role |
 | --- | --- | --- |
 | `tuwunel` | `ghcr.io/matrix-construct/tuwunel:v2.1.0` | Matrix homeserver. Listens on 6167 inside the compose network only. Loads appservice registrations from `TUWUNEL_APPSERVICE_DIR` (`/etc/tuwunel/appservices`, mounted from `server/data/appservices/`). |
-| `caddy` | `caddy:2.11.9` | Reverse proxy on `127.0.0.1:8080`, forwarding `/_matrix/*`, `/_tuwunel/*`, and `/.well-known/matrix/*` to Tuwunel, and `/_provision/tg/*` to the Telegram bridge. |
+| `caddy` | `caddy:2.11.9` | Reverse proxy on `127.0.0.1:8080`, forwarding `/_matrix/*`, `/_tuwunel/*`, and `/.well-known/matrix/*` to Tuwunel, `/_provision/tg/*` to the Telegram bridge, and `/_provision/wa/*` to the WhatsApp bridge. |
 | `telegram` | `dock.mau.dev/mautrix/telegram:v0.2611.0` | `mautrix-telegram` megabridge. Listens on 29317 inside the compose network only, provisioned via `/_provision/tg/*` through Caddy and backed by SQLite in `server/data/telegram/`. |
+| `whatsapp` | `dock.mau.dev/mautrix/whatsapp:v26.11` | `mautrix-whatsapp` megabridge. Listens on 29318 inside the compose network only, provisioned via `/_provision/wa/*` through Caddy and backed by SQLite in `server/data/whatsapp/`. |
 
 `tailscale serve` terminates TLS in front of Caddy, so nothing is published on a
 non-loopback interface. Federation is off, so no `/.well-known/matrix/server` is
@@ -284,6 +285,86 @@ feeds out of your room list by default. To bridge a specific channel or group
 later, run `!tg search <query>` and `!tg open <id>` in the bridge bot DM (or
 adjust `network.max_member_count` / `bridge.portal_create_filter` in
 `server/data/telegram/config.yaml`).
+
+## 7. WhatsApp bridge
+
+### 7.1 Provisioning secret & `.env`
+
+Generate a provisioning secret:
+
+```sh
+openssl rand -hex 32
+```
+
+Set `WHATSAPP_PROVISIONING_SECRET` in `server/.env`. If you have not yet
+created `server/data/appservices/doublepuppet.yaml` from section 6.2, do that
+once first — WhatsApp and Telegram share it.
+
+### 7.2 WhatsApp bridge config & registration
+
+Create the data directories and copy the template config (from the repo root):
+
+```sh
+mkdir -p server/data/whatsapp server/data/appservices
+cp server/bridges/whatsapp/config.yaml.example server/data/whatsapp/config.yaml
+```
+
+Edit `server/data/whatsapp/config.yaml`:
+
+- Replace `meld.example.ts.net` and `@you:meld.example.ts.net` in
+  `bridge.permissions` with your `SERVER_NAME` and Matrix user ID
+  (`@you:<server_name>`).
+- Set `double_puppet.secrets.<SERVER_NAME>` to
+  `as_token:<doublepuppet_as_token>` (using the `as_token` from
+  `doublepuppet.yaml`).
+
+Generate `registration.yaml` (run from `server/`):
+
+```sh
+docker compose run --rm --no-deps --entrypoint /usr/bin/mautrix-whatsapp whatsapp -g -c /data/config.yaml -r /data/registration.yaml
+```
+
+Copy `server/data/whatsapp/registration.yaml` to
+`server/data/appservices/whatsapp.yaml`.
+
+### 7.3 Restart Tuwunel and start the bridge
+
+Apply the updated stack, reload Caddy for the `/_provision/wa/*` route, and
+restart Tuwunel cleanly so it loads `whatsapp.yaml` (and `doublepuppet.yaml`)
+from `TUWUNEL_APPSERVICE_DIR` (never force-kill Tuwunel):
+
+```sh
+docker compose up -d
+docker compose restart tuwunel caddy
+```
+
+Verify `docker compose ps` shows `whatsapp` as `healthy` (checked via
+`/_matrix/mau/live`).
+
+### 7.4 Verify provisioning endpoint (Matrix auth)
+
+Query the bridge through Caddy using your Matrix `access_token` (no
+`shared_secret` is passed by the client):
+
+```sh
+curl -s -H "Authorization: Bearer <matrix_access_token>" \
+  "https://<machine>.<your-tailnet>.ts.net:8443/_provision/wa/_matrix/provision/v3/whoami?user_id=@you:<server_name>"
+```
+
+This should return JSON containing the WhatsApp bridge bot info and current
+login state.
+
+### 7.5 Pair via QR & test
+
+1. In Element X, start an unencrypted room with `@whatsappbot:<server_name>`,
+   send `!wa login qr`, and scan the QR code from WhatsApp → Linked Devices.
+2. Test round-trip messaging: send and receive a WhatsApp message in Element X,
+   then send a message from the WhatsApp phone app and confirm it appears as
+   your own Matrix user in Element X (double-puppeting).
+
+**Phase 1 defaults:** Full history sync is capped to 90 days (`days_limit: 90`),
+media downloads are lazy (`auto_request_media: false`), and WhatsApp Status
+updates are disabled (`enable_status_broadcast: false`).
 
 ## Optional: TOML configuration
 

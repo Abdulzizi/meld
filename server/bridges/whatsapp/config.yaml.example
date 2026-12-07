@@ -1,0 +1,108 @@
+network:
+  os_name: Mautrix-WhatsApp bridge
+  browser_name: unknown
+  displayname_template: '{{or .BusinessName .PushName .Phone .RedactedPhone "Unknown user"}} (WA)'
+  call_start_notices: true
+  identity_change_notices: false
+  send_presence_on_typing: false
+  enable_status_broadcast: false
+  disable_status_broadcast_send: true
+  mute_status_broadcast: true
+  pinned_tag: m.favourite
+  url_previews: false
+  extev_polls: false
+  history_sync:
+    max_initial_conversations: -1
+    request_full_sync: true
+    dispatch_wait: 1m
+    full_sync_config:
+      days_limit: 90
+      size_mb_limit: 500
+      storage_quota_mb: 1024
+    media_requests:
+      auto_request_media: false
+      request_method: immediate
+    backwards_on_demand: false
+
+bridge:
+  command_prefix: "!wa"
+  personal_filtering_spaces: false
+  private_chat_portal_meta: true
+  bridge_status_notices: errors
+  tag_only_on_create: true
+  only_bridge_tags:
+    - m.favourite
+    - m.lowpriority
+  mute_only_on_create: true
+  portal_create_filter:
+    mode: deny
+    list: []
+    always_deny_from_login: []
+  permissions:
+    "*": relay
+    "meld.example.ts.net": user
+    "@you:meld.example.ts.net": admin
+
+database:
+  type: sqlite3-fk-wal
+  uri: file:/data/mautrix-whatsapp.db?_txlock=immediate
+  max_open_conns: 5
+  max_idle_conns: 1
+
+homeserver:
+  address: http://caddy:8080
+  domain: meld.example.ts.net
+  software: standard
+
+appservice:
+  address: http://whatsapp:29318
+  hostname: 0.0.0.0
+  port: 29318
+  id: whatsapp
+  bot:
+    username: whatsappbot
+    displayname: WhatsApp bridge bot
+  ephemeral_events: true
+  async_transactions: false
+  as_token: generate
+  hs_token: generate
+  username_template: "whatsapp_{{.}}"
+
+matrix:
+  message_status_events: false
+  delivery_receipts: false
+  message_error_notices: true
+  sync_direct_chat_list: true
+  federate_rooms: false
+
+provisioning:
+  shared_secret: generate
+  allow_matrix_auth: true
+  debug_endpoints: false
+
+backfill:
+  enabled: true
+  max_initial_messages: 50
+  max_catchup_messages: 500
+  unread_hours_threshold: 720
+  threads:
+    max_initial_messages: 50
+
+double_puppet:
+  servers: {}
+  allow_discovery: false
+  secrets:
+    meld.example.ts.net: "as_token:replace-with-doublepuppet-as-token"
+
+encryption:
+  allow: false
+  default: false
+  require: false
+
+env_config_prefix: BRIDGE_
+
+logging:
+  min_level: info
+  writers:
+    - type: stdout
+      format: pretty-colored

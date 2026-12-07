@@ -6,6 +6,9 @@
 	handle_path /_provision/tg/* {
 		reverse_proxy telegram:29317
 	}
+	handle_path /_provision/wa/* {
+		reverse_proxy whatsapp:29318
+	}
 	handle {
 		respond 404
 	}
