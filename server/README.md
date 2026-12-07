@@ -17,6 +17,7 @@ federation.
 | `caddy` | `caddy:2.11.9` | Reverse proxy on `127.0.0.1:8080`, forwarding `/_matrix/*`, `/_tuwunel/*`, and `/.well-known/matrix/*` to Tuwunel, `/_provision/tg/*` to the Telegram bridge, and `/_provision/wa/*` to the WhatsApp bridge. |
 | `telegram` | `dock.mau.dev/mautrix/telegram:v0.2611.0` | `mautrix-telegram` megabridge. Listens on 29317 inside the compose network only, provisioned via `/_provision/tg/*` through Caddy and backed by SQLite in `server/data/telegram/`. |
 | `whatsapp` | `dock.mau.dev/mautrix/whatsapp:v26.11` | `mautrix-whatsapp` megabridge. Listens on 29318 inside the compose network only, provisioned via `/_provision/wa/*` through Caddy and backed by SQLite in `server/data/whatsapp/`. |
+| `sygnal` | `matrixdotorg/sygnal:v0.17.0` | Internal push gateway listening on 5000 inside the compose network only (no public proxy route). Enabled via the Compose `push` profile once Firebase is configured. |
 
 `tailscale serve` terminates TLS in front of Caddy, so nothing is published on a
 non-loopback interface. Federation is off, so no `/.well-known/matrix/server` is
@@ -365,6 +366,52 @@ login state.
 **Phase 1 defaults:** Full history sync is capped to 90 days (`days_limit: 90`),
 media downloads are lazy (`auto_request_media: false`), and WhatsApp Status
 updates are disabled (`enable_status_broadcast: false`).
+
+## 8. Push gateway (Sygnal + Firebase FCM v1)
+
+**Optional until Milestone 6:** `sygnal` uses Compose profile `push` so the rest
+of the stack runs without a Firebase project. Live Matrix pusher registration
+and Android push round-trip testing are wired in Milestone 6.
+
+### 8.1 Create your own free Firebase Spark project
+
+1. In the Firebase Console, create a free Spark project.
+2. Add an Android app with package name `org.meld.android` and download
+   `google-services.json` (gitignored; used for Milestone 6 Android builds).
+3. Generate a service-account private key JSON (**Project Settings → Service
+   accounts → Generate new private key**).
+
+### 8.2 Configure Sygnal
+
+Create the data directory, place the service-account JSON (gitignored; never
+commit), and copy the template config (from the repo root):
+
+```sh
+mkdir -p server/data/sygnal
+cp server/sygnal/sygnal.yaml.example server/data/sygnal/sygnal.yaml
+```
+
+Save the downloaded service-account key to
+`server/data/sygnal/firebase-service-account.json`.
+
+Edit `server/data/sygnal/sygnal.yaml` and replace
+`replace-with-firebase-project-id` with your Firebase `project_id`.
+
+### 8.3 Start and verify
+
+From `server/`:
+
+```sh
+docker compose --profile push up -d sygnal
+docker compose --profile push ps
+```
+
+Verify `docker compose --profile push ps` shows `sygnal` as `healthy` (checked
+via `GET /health` on internal port 5000).
+
+Once the Android client registers its FCM pusher in Milestone 6, Tuwunel calls
+Sygnal internally at `http://sygnal:5000/_matrix/push/v1/notify`. Sygnal is
+never exposed through Caddy or Tailscale.
 
 ## Optional: TOML configuration
 

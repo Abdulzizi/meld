@@ -1,0 +1,35 @@
+http:
+  bind_addresses:
+    - "0.0.0.0"
+  port: 5000
+
+log:
+  setup:
+    version: 1
+    formatters:
+      normal:
+        format: "%(asctime)s [%(process)d] %(levelname)-5s %(name)s %(message)s"
+    handlers:
+      stdout:
+        class: logging.StreamHandler
+        formatter: normal
+        stream: ext://sys.stdout
+    loggers:
+      sygnal.access:
+        handlers:
+          - stdout
+        level: INFO
+        propagate: false
+    root:
+      handlers:
+        - stdout
+      level: INFO
+  access:
+    x_forwarded_for: false
+
+apps:
+  org.meld.android:
+    type: gcm
+    api_version: v1
+    project_id: replace-with-firebase-project-id
+    service_account_file: /data/firebase-service-account.json

@@ -28,7 +28,7 @@ Goal: WA/TG round-trip through Element X/FluffyChat before any custom UI (Discor
   - Files: `server/provision-adapter/{Cargo.toml,Dockerfile,src/main.rs}`, compose service, Caddy `/_provision/dc/` route, `.env.example`.
   - Details: axum; contract table in ARCHITECTURE.md (whoami/logins/flows/start/step/cancel/logout/guilds + WS QR relay); Matrix-token validation via tuwunel whoami; secret stays server-side.
   - Done when: QR login completes through the adapter using only a Matrix access token (no secret client-side); `GET /v3/whoami` facade responds; guild list/set works through adapter.
-- [ ] **1.6 Sygnal service + Firebase template** (needs 1.1; ∥ with bridges)
+- [x] **1.6 Sygnal service + Firebase template** (needs 1.1; ∥ with bridges)
   - Files: `server/sygnal/sygnal.yaml.example`, compose service, `server/README.md` Firebase section, `.gitignore` check for service-account JSON.
   - Details: `matrixdotorg/sygnal:v0.17.0`; `gcm` app `org.meld.android` with `api_version: v1`, `project_id`, `service_account_file`; forker supplies own free Firebase project.
   - Done when: sygnal container healthy; config validates; pusher round-trip deferred to M6 (documented).

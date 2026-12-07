@@ -73,3 +73,19 @@ services:
     depends_on:
       tuwunel:
         condition: service_healthy
+
+  sygnal:
+    image: matrixdotorg/sygnal:v0.17.0
+    profiles:
+      - push
+    restart: unless-stopped
+    environment:
+      SYGNAL_CONF: /data/sygnal.yaml
+    volumes:
+      - ./data/sygnal:/data:ro
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=3).read()"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
