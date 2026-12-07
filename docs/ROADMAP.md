@@ -41,7 +41,7 @@ Goal: WA/TG round-trip through Element X/FluffyChat before any custom UI (Discor
   - Files: `package.json`, `vite.config.ts`, `index.html`, `src/main.ts`, `src/App.vue`, `src-tauri/{Cargo.toml,tauri.conf.json,capabilities/,src/main.rs}`, `.gitignore` additions.
   - Details: create-tauri-app Vue-TS template; tauri 2.13.0; matrix-sdk 0.20.0 (+ui, +sqlite) deps compile; pnpm.
   - Done when: `pnpm tauri dev` opens a window on macOS; `cargo check` clean.
-- [ ] **2.2 Core: login + live room list** (needs 2.1)
+- [x] **2.2 Core: login + live room list** (needs 2.1)
   - Files: `src-tauri/src/core/`, `src-tauri/src/commands/`, `src-tauri/src/dto.rs`, `src/lib/ipc.ts`, minimal room-list view in `src/`.
   - Details: Client builder + SQLite store; `SyncService` (MSC4186); `login`/`restore_session`/`rooms_snapshot` commands; `rooms_updated`/`sync_state` events; DTOs per ARCHITECTURE.
   - Done when: log in against the M1 stack from the dev app; merged room list updates live when a message arrives from any network; restart restores session from SQLite.

@@ -1,23 +1,50 @@
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import {
+  getFolders,
   login,
   logout,
+  markRead,
   onRoomsUpdated,
   onSyncState,
+  onTimelineItems,
+  openRoom,
+  paginateBack,
   restoreSession,
   roomsSnapshot,
+  saveFolders,
+  sendText,
+  setRoomArchived,
+  setRoomMuted,
+  setRoomPinned,
+  type Folder,
   type RoomSummary,
   type Session,
   type SyncStateEvent,
+  type TimelineItem,
 } from "../lib/ipc";
 
 const session = ref<Session | null>(null);
 const rooms = ref<RoomSummary[]>([]);
+const folders = ref<Folder[]>([]);
 const syncState = ref<SyncStateEvent>({ state: "offline" });
 const booting = ref(true);
 const submitting = ref(false);
 const error = ref<string | null>(null);
+
+const selectedRoomId = ref<string | null>(null);
+const timelineItems = ref<TimelineItem[]>([]);
+const timelineLoading = ref(false);
+const paginating = ref(false);
+const reachedStart = ref(false);
+const sending = ref(false);
+
+const selectedRoom = computed(() => {
+  if (!selectedRoomId.value) {
+    return null;
+  }
+  return rooms.value.find((r) => r.room_id === selectedRoomId.value) ?? null;
+});
 
 function formatError(err: unknown): string {
   if (err instanceof Error) {
@@ -29,8 +56,29 @@ function formatError(err: unknown): string {
   return "Unexpected error";
 }
 
+function sortRooms(list: RoomSummary[]): RoomSummary[] {
+  return [...list].sort((a, b) => {
+    if (a.is_pinned !== b.is_pinned) {
+      return a.is_pinned ? -1 : 1;
+    }
+    const tsDiff = (b.last_ts ?? 0) - (a.last_ts ?? 0);
+    if (tsDiff !== 0) {
+      return tsDiff;
+    }
+    return a.name.localeCompare(b.name);
+  });
+}
+
 function setRooms(next: RoomSummary[]): void {
-  rooms.value = [...next].sort((a, b) => (b.last_ts ?? 0) - (a.last_ts ?? 0));
+  rooms.value = sortRooms(next);
+}
+
+async function loadFoldersSafe(): Promise<void> {
+  try {
+    folders.value = await getFolders();
+  } catch {
+    folders.value = [];
+  }
 }
 
 function bootstrap(): () => void {
@@ -41,7 +89,7 @@ function bootstrap(): () => void {
     booting.value = true;
     error.value = null;
     try {
-      const [unlistenRooms, unlistenSync] = await Promise.all([
+      const [unlistenRooms, unlistenSync, unlistenTimeline] = await Promise.all([
         onRoomsUpdated((next) => {
           if (active) {
             setRooms(next);
@@ -52,14 +100,20 @@ function bootstrap(): () => void {
             syncState.value = next;
           }
         }),
+        onTimelineItems((update) => {
+          if (active && update.room_id === selectedRoomId.value) {
+            timelineItems.value = update.items;
+          }
+        }),
       ]);
 
       if (!active) {
         unlistenRooms();
         unlistenSync();
+        unlistenTimeline();
         return;
       }
-      unlisteners.push(unlistenRooms, unlistenSync);
+      unlisteners.push(unlistenRooms, unlistenSync, unlistenTimeline);
 
       const restored = await restoreSession();
       if (!active) {
@@ -67,7 +121,7 @@ function bootstrap(): () => void {
       }
       session.value = restored;
       if (restored) {
-        const snapshot = await roomsSnapshot();
+        const [snapshot] = await Promise.all([roomsSnapshot(), loadFoldersSafe()]);
         if (active) {
           setRooms(snapshot);
         }
@@ -110,7 +164,7 @@ async function signIn(
   try {
     const nextSession = await login(url, user, password);
     session.value = nextSession;
-    const snapshot = await roomsSnapshot();
+    const [snapshot] = await Promise.all([roomsSnapshot(), loadFoldersSafe()]);
     setRooms(snapshot);
     return true;
   } catch (err) {
@@ -128,6 +182,9 @@ async function signOut(): Promise<void> {
     await logout();
     session.value = null;
     rooms.value = [];
+    folders.value = [];
+    selectedRoomId.value = null;
+    timelineItems.value = [];
     syncState.value = { state: "offline" };
   } catch (err) {
     error.value = formatError(err);
@@ -136,16 +193,214 @@ async function signOut(): Promise<void> {
   }
 }
 
+async function selectRoom(roomId: string): Promise<void> {
+  if (selectedRoomId.value === roomId && timelineItems.value.length > 0) {
+    return;
+  }
+  selectedRoomId.value = roomId;
+  timelineItems.value = [];
+  timelineLoading.value = true;
+  reachedStart.value = false;
+  error.value = null;
+
+  try {
+    const items = await openRoom(roomId, 40);
+    if (selectedRoomId.value === roomId) {
+      timelineItems.value = items;
+      void markRead(roomId).catch(() => {});
+    }
+  } catch (err) {
+    if (selectedRoomId.value === roomId) {
+      error.value = formatError(err);
+    }
+  } finally {
+    if (selectedRoomId.value === roomId) {
+      timelineLoading.value = false;
+    }
+  }
+}
+
+async function loadOlderMessages(): Promise<void> {
+  const roomId = selectedRoomId.value;
+  if (!roomId || paginating.value || reachedStart.value) {
+    return;
+  }
+  paginating.value = true;
+  try {
+    const hitStart = await paginateBack(roomId);
+    if (selectedRoomId.value === roomId && hitStart) {
+      reachedStart.value = true;
+    }
+  } catch (err) {
+    error.value = formatError(err);
+  } finally {
+    paginating.value = false;
+  }
+}
+
+async function sendMessage(body: string): Promise<boolean> {
+  const roomId = selectedRoomId.value;
+  const trimmed = body.trim();
+  if (!roomId || !trimmed || sending.value) {
+    return false;
+  }
+  sending.value = true;
+  error.value = null;
+  try {
+    await sendText(roomId, body);
+    return true;
+  } catch (err) {
+    error.value = formatError(err);
+    return false;
+  } finally {
+    sending.value = false;
+  }
+}
+
+function patchRoom(roomId: string, patch: Partial<RoomSummary>): void {
+  const next = rooms.value.map((r) =>
+    r.room_id === roomId ? { ...r, ...patch } : r,
+  );
+  rooms.value = sortRooms(next);
+}
+
+async function togglePin(roomId: string): Promise<void> {
+  const room = rooms.value.find((r) => r.room_id === roomId);
+  if (!room) {
+    return;
+  }
+  const next = !room.is_pinned;
+  patchRoom(roomId, { is_pinned: next });
+  try {
+    await setRoomPinned(roomId, next);
+  } catch (err) {
+    patchRoom(roomId, { is_pinned: !next });
+    error.value = formatError(err);
+  }
+}
+
+async function toggleArchive(roomId: string): Promise<void> {
+  const room = rooms.value.find((r) => r.room_id === roomId);
+  if (!room) {
+    return;
+  }
+  const next = !room.is_archived;
+  patchRoom(roomId, { is_archived: next });
+  try {
+    await setRoomArchived(roomId, next);
+  } catch (err) {
+    patchRoom(roomId, { is_archived: !next });
+    error.value = formatError(err);
+  }
+}
+
+async function toggleMute(roomId: string): Promise<void> {
+  const room = rooms.value.find((r) => r.room_id === roomId);
+  if (!room) {
+    return;
+  }
+  const next = !room.is_muted;
+  patchRoom(roomId, { is_muted: next });
+  try {
+    await setRoomMuted(roomId, next);
+  } catch (err) {
+    patchRoom(roomId, { is_muted: !next });
+    error.value = formatError(err);
+  }
+}
+
+async function persistFolders(next: Folder[]): Promise<void> {
+  const prev = folders.value;
+  folders.value = next;
+  try {
+    await saveFolders(next);
+  } catch (err) {
+    folders.value = prev;
+    error.value = formatError(err);
+  }
+}
+
+async function createFolder(name: string): Promise<Folder | null> {
+  const trimmed = name.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const id = `f_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  const folder: Folder = {
+    id,
+    name: trimmed,
+    position: folders.value.length,
+    rooms: [],
+  };
+  await persistFolders([...folders.value, folder]);
+  return folder;
+}
+
+async function renameFolder(folderId: string, name: string): Promise<void> {
+  const trimmed = name.trim();
+  if (!trimmed) {
+    return;
+  }
+  const next = folders.value.map((f) =>
+    f.id === folderId ? { ...f, name: trimmed } : f,
+  );
+  await persistFolders(next);
+}
+
+async function deleteFolder(folderId: string): Promise<void> {
+  const next = folders.value
+    .filter((f) => f.id !== folderId)
+    .map((f, idx) => ({ ...f, position: idx }));
+  await persistFolders(next);
+}
+
+async function toggleRoomInFolder(
+  folderId: string,
+  roomId: string,
+): Promise<void> {
+  const next = folders.value.map((f) => {
+    if (f.id !== folderId) {
+      return f;
+    }
+    const exists = f.rooms.includes(roomId);
+    return {
+      ...f,
+      rooms: exists
+        ? f.rooms.filter((id) => id !== roomId)
+        : [...f.rooms, roomId],
+    };
+  });
+  await persistFolders(next);
+}
+
 export function useSessionStore() {
   return {
     session,
     rooms,
+    folders,
     syncState,
     booting,
     submitting,
     error,
+    selectedRoomId,
+    selectedRoom,
+    timelineItems,
+    timelineLoading,
+    paginating,
+    reachedStart,
+    sending,
     bootstrap,
     signIn,
     signOut,
+    selectRoom,
+    loadOlderMessages,
+    sendMessage,
+    togglePin,
+    toggleArchive,
+    toggleMute,
+    createFolder,
+    renameFolder,
+    deleteFolder,
+    toggleRoomInFolder,
   };
 }

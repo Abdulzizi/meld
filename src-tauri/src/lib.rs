@@ -18,6 +18,15 @@ pub fn run() {
             commands::logout,
             commands::restore_session,
             commands::rooms_snapshot,
+            commands::open_room,
+            commands::paginate_back,
+            commands::send_text,
+            commands::mark_read,
+            commands::set_room_pinned,
+            commands::set_room_archived,
+            commands::set_room_muted,
+            commands::get_folders,
+            commands::save_folders,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

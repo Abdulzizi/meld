@@ -1,6 +1,7 @@
 pub mod bridge;
 pub mod session;
 pub mod sync;
+pub mod timeline;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -22,6 +23,7 @@ use self::{
     bridge::load_bridge_cache,
     session::bridge_cache_path,
     sync::{spawn_bridge_probe_worker, spawn_room_list_watcher, spawn_sync_state_watcher},
+    timeline::ActiveTimeline,
 };
 
 pub struct ActiveSession {
@@ -29,11 +31,15 @@ pub struct ActiveSession {
     pub client: Client,
     pub sync_service: SyncService,
     pub bridge_cache: Arc<RwLock<HashMap<String, Network>>>,
+    pub active_timeline: Arc<Mutex<Option<ActiveTimeline>>>,
     pub tasks: Vec<JoinHandle<()>>,
 }
 
 impl ActiveSession {
     pub async fn shutdown(self) -> Client {
+        if let Some(tl) = self.active_timeline.lock().await.take() {
+            tl.abort();
+        }
         self.sync_service.stop().await;
         for handle in self.tasks {
             handle.abort();
@@ -84,6 +90,7 @@ pub async fn start_active_session(
     );
     let room_list_task = spawn_room_list_watcher(
         app,
+        client.clone(),
         &sync_service,
         bridge_cache.clone(),
         probing,
@@ -96,6 +103,7 @@ pub async fn start_active_session(
         client,
         sync_service,
         bridge_cache,
+        active_timeline: Arc::new(Mutex::new(None)),
         tasks: vec![sync_state_task, room_list_task, probe_task],
     })
 }

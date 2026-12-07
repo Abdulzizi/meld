@@ -8,6 +8,7 @@ use std::{
 use futures_util::StreamExt;
 use matrix_sdk::{
     latest_events::LatestEventValue,
+    notification_settings::{NotificationSettings, RoomNotificationMode},
     ruma::events::{
         room::message::SyncRoomMessageEvent, AnyMessageLikeEventContent, AnySyncMessageLikeEvent,
         AnySyncTimelineEvent,
@@ -30,10 +31,19 @@ use crate::dto::{Network, RoomSummary, SyncStateEvent};
 use super::bridge::{probe_room_network, save_bridge_cache};
 
 pub fn sort_room_summaries(summaries: &mut [RoomSummary]) {
-    summaries.sort_by(|a, b| b.last_ts.cmp(&a.last_ts).then_with(|| a.name.cmp(&b.name)));
+    summaries.sort_by(|a, b| {
+        b.is_pinned
+            .cmp(&a.is_pinned)
+            .then_with(|| b.last_ts.cmp(&a.last_ts))
+            .then_with(|| a.name.cmp(&b.name))
+    });
 }
 
-pub async fn build_room_summary(room: &Room, network: Network) -> RoomSummary {
+pub async fn build_room_summary(
+    room: &Room,
+    network: Network,
+    notif_settings: &NotificationSettings,
+) -> RoomSummary {
     let name = match room.cached_display_name() {
         Some(d) => d.to_string(),
         None => match room.display_name().await {
@@ -44,6 +54,12 @@ pub async fn build_room_summary(room: &Room, network: Network) -> RoomSummary {
 
     let avatar_url = room.avatar_url().map(|u| u.to_string());
     let is_dm = room.is_direct().await.unwrap_or(false);
+    let is_pinned = room.is_favourite();
+    let is_archived = room.is_low_priority();
+    let is_muted = notif_settings
+        .get_user_defined_room_notification_mode(room.room_id())
+        .await
+        == Some(RoomNotificationMode::Mute);
     let counts = room.unread_notification_counts();
 
     let latest = room.latest_event();
@@ -74,6 +90,9 @@ pub async fn build_room_summary(room: &Room, network: Network) -> RoomSummary {
         avatar_url,
         network,
         is_dm,
+        is_pinned,
+        is_archived,
+        is_muted,
         unread_count: counts.notification_count,
         highlight_count: counts.highlight_count,
         last_preview,
@@ -85,6 +104,7 @@ pub async fn collect_joined_summaries(
     client: &Client,
     bridge_cache: &RwLock<HashMap<String, Network>>,
 ) -> Vec<RoomSummary> {
+    let notif_settings = client.notification_settings().await;
     let joined = client.joined_rooms();
     let mut summaries = Vec::with_capacity(joined.len());
 
@@ -96,7 +116,7 @@ pub async fn collect_joined_summaries(
                 .copied()
                 .unwrap_or(Network::Matrix)
         };
-        summaries.push(build_room_summary(&room, network).await);
+        summaries.push(build_room_summary(&room, network, &notif_settings).await);
     }
 
     sort_room_summaries(&mut summaries);
@@ -167,6 +187,7 @@ pub fn spawn_bridge_probe_worker(
 
 pub async fn spawn_room_list_watcher(
     app: AppHandle,
+    client: Client,
     sync_service: &SyncService,
     bridge_cache: Arc<RwLock<HashMap<String, Network>>>,
     probing: Arc<Mutex<HashSet<String>>>,
@@ -191,6 +212,7 @@ pub async fn spawn_room_list_watcher(
                 diff.apply(&mut rooms);
             }
 
+            let notif_settings = client.notification_settings().await;
             let mut summaries = Vec::new();
             let mut to_probe = Vec::new();
 
@@ -217,7 +239,7 @@ pub async fn spawn_room_list_watcher(
                     }
                 };
 
-                summaries.push(build_room_summary(room, network).await);
+                summaries.push(build_room_summary(room, network, &notif_settings).await);
             }
 
             sort_room_summaries(&mut summaries);

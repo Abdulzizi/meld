@@ -24,12 +24,45 @@ pub struct RoomSummary {
     pub avatar_url: Option<String>,
     pub network: Network,
     pub is_dm: bool,
+    pub is_pinned: bool,
+    pub is_archived: bool,
+    pub is_muted: bool,
     pub unread_count: u64,
     pub highlight_count: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_preview: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_ts: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Folder {
+    pub id: String,
+    pub name: String,
+    pub position: u32,
+    pub rooms: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TimelineItem {
+    pub event_id: String,
+    pub sender: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sender_name: Option<String>,
+    pub is_own: bool,
+    pub ts: i64,
+    pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    pub edited: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub send_state: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TimelineUpdateEvent {
+    pub room_id: String,
+    pub items: Vec<TimelineItem>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

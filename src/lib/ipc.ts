@@ -15,10 +15,45 @@ export interface RoomSummary {
   avatar_url?: string;
   network: Network;
   is_dm: boolean;
+  is_pinned: boolean;
+  is_archived: boolean;
+  is_muted: boolean;
   unread_count: number;
   highlight_count: number;
   last_preview?: string;
   last_ts?: number;
+}
+
+export interface Folder {
+  id: string;
+  name: string;
+  position: number;
+  rooms: string[];
+}
+
+export interface TimelineItem {
+  event_id: string;
+  sender: string;
+  sender_name?: string;
+  is_own: boolean;
+  ts: number;
+  kind:
+    | "text"
+    | "image"
+    | "video"
+    | "file"
+    | "audio"
+    | "notice"
+    | "redacted"
+    | "unsupported";
+  body?: string;
+  edited: boolean;
+  send_state?: "sending" | "sent" | "failed";
+}
+
+export interface TimelineUpdateEvent {
+  room_id: string;
+  items: TimelineItem[];
 }
 
 export interface SyncStateEvent {
@@ -46,10 +81,54 @@ export function roomsSnapshot(): Promise<RoomSummary[]> {
   return invoke<RoomSummary[]>("rooms_snapshot");
 }
 
+export function openRoom(roomId: string, limit?: number): Promise<TimelineItem[]> {
+  return invoke<TimelineItem[]>("open_room", { roomId, limit });
+}
+
+export function paginateBack(roomId: string): Promise<boolean> {
+  return invoke<boolean>("paginate_back", { roomId });
+}
+
+export function sendText(roomId: string, body: string): Promise<void> {
+  return invoke<void>("send_text", { roomId, body });
+}
+
+export function markRead(roomId: string): Promise<void> {
+  return invoke<void>("mark_read", { roomId });
+}
+
+export function setRoomPinned(roomId: string, pinned: boolean): Promise<void> {
+  return invoke<void>("set_room_pinned", { roomId, pinned });
+}
+
+export function setRoomArchived(roomId: string, archived: boolean): Promise<void> {
+  return invoke<void>("set_room_archived", { roomId, archived });
+}
+
+export function setRoomMuted(roomId: string, muted: boolean): Promise<void> {
+  return invoke<void>("set_room_muted", { roomId, muted });
+}
+
+export function getFolders(): Promise<Folder[]> {
+  return invoke<Folder[]>("get_folders");
+}
+
+export function saveFolders(folders: Folder[]): Promise<void> {
+  return invoke<void>("save_folders", { folders });
+}
+
 export function onRoomsUpdated(
   handler: (rooms: RoomSummary[]) => void,
 ): Promise<UnlistenFn> {
   return listen<RoomSummary[]>("rooms_updated", (event) =>
+    handler(event.payload),
+  );
+}
+
+export function onTimelineItems(
+  handler: (update: TimelineUpdateEvent) => void,
+): Promise<UnlistenFn> {
+  return listen<TimelineUpdateEvent>("timeline_items", (event) =>
     handler(event.payload),
   );
 }
