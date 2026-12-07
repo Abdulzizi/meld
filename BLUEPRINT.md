@@ -1,6 +1,6 @@
 # Meld — Phase 1 Blueprint
 
-Unified personal chat client (`macOS` + `Android`) built on self-hosted Matrix + `mautrix` bridges.
+Free, 0 USD-budget personal unified chat client (`macOS` + `Android`) built on self-hosted Matrix + `mautrix` bridges. Public on GitHub so anyone can fork and run their own instance.
 
 ## Competitive Landscape (2026)
 
@@ -18,25 +18,24 @@ Unified personal chat client (`macOS` + `Android`) built on self-hosted Matrix +
 
 | Area | Decision |
 | :--- | :--- |
+| **Model & Budget** | Personal open-source tool, 0 USD/mo forever — public on GitHub; anyone can fork and run their own stack (personal self-hosted only, no multi-tenant cloud or billing) |
 | **Phase 1 Platforms** | macOS + Android |
 | **Core Model** | Two-way chat, merged message feed across apps |
-| **Backend** | Self-hosted Matrix + `mautrix` bridges (Docker Compose) |
-| **Release / ToS Model** | Hosted SaaS (phased) — Phase 1 personal-only on 1 VPS (build in public on GitHub); Phase 2 consumer SaaS (client repo separate from bridge deployment configs) |
+| **Backend** | Self-hosted Matrix + `mautrix` bridges via portable Docker Compose |
 | **Phase 1 Networks** | WhatsApp, Telegram, Discord (1 account each) |
 | **Noisy Channels** | DMs + mentions auto-synced; server/broadcast channels opt-in |
 | **UI Direction** | Minimal native-feeling 2-pane chat (Telegram / Apple Messages feel) |
 | **Chat Parity (Phase 1)** | Text, quote-replies, slide-over threads, images/video/files, voice notes, reactions, edit/delete, read receipts, typing |
 | **Deferred (Phase 2)** | Multi-account, calls, stickers, polls, WA Status, Megolm E2EE |
 | **Power Tools (Phase 1)** | Universal search + network/unread filter pills + custom folders |
-| **Power Tools (Phase 2 / Pro)** | Incognito read, snooze/archive/send-later, merged contacts, AI summaries/transcription, Obsidian/task capture |
-| **Encryption (Phase 1)** | TLS + encrypted VPS disk in Phase 1 (personal only, enables server-side `/search`); Megolm E2EE + local SQLite search required in Phase 2 before onboarding public users |
+| **Power Tools (Phase 2)** | Incognito read, snooze/archive/send-later, merged contacts, local/free AI summaries & voice transcription, Obsidian/task capture |
+| **Encryption (Phase 1)** | TLS / Tailscale WireGuard + private host disk (single-user, enables instant server-side `/search`); Megolm E2EE strictly optional in Phase 2 |
 | **Client Stack** | Tauri v2 + Vue 3 / TypeScript UI + Rust `matrix-rust-sdk` core |
-| **Android Push** | FCM + Sygnal from day one |
+| **Android Push** | FCM (Firebase Spark free tier, 0 USD) + Sygnal in Docker Compose (each forker uses their own free Firebase project); optional UnifiedPush / `ntfy` in Phase 2 |
 | **History & Offline** | 30–90 day backfill, lazy media loading, offline read + `send_queue` |
 | **Account Linking** | Custom in-app setup wizard via `mautrix` provisioning APIs |
-| **Hosting** | Phase 1: 1 Linux VPS (~2 GB RAM, 4–6 USD/mo) + domain + Caddy auto-TLS. Phase 1.5 beta (1–10 friends): ~12–20 USD/mo. Phase 2: multi-tenant VPS + Cloudflare R2 media |
-| **Future Pricing** | Recurring subscription in Phase 2 (covers 24/7 per-user RAM, media, and bandwidth); no billing code in Phase 1 |
-| **Distribution & Landing Page** | Static landing page on Cloudflare Pages/Vercel/Netlify; installers (`.dmg`, `.exe`, `.AppImage`, `.apk`) via GitHub Releases / Cloudflare R2 + Google Play (25 USD one-time); future iOS via App Store (99 USD/yr) |
+| **Hosting (0 USD)** | Portable `docker-compose.yml`. Default (no credit card): Mac (Docker / OrbStack) + Tailscale free tier (MagicDNS + auto-HTTPS via `tailscale serve`, 0 USD domain). Always-on 0 USD upgrade: spare old laptop / Raspberry Pi + Tailscale, or Oracle Cloud Always Free VM + DuckDNS/Tailscale |
+| **Distribution (0 USD)** | GitHub Releases via free GitHub Actions (unsigned/ad-hoc macOS `.dmg` + sideloaded Android `.apk`); optional GitHub Pages for download links. No paid Play Store or Apple Developer accounts |
 
 ## System Architecture
 
@@ -46,7 +45,7 @@ Unified personal chat client (`macOS` + `Android`) built on self-hosted Matrix +
      ↕ Tauri IPC (normalized DTOs & events)
    Rust core (matrix-rust-sdk: MSC4186 Sliding Sync, SQLite cache, send_queue)
      │
-     ├── HTTPS + Sliding Sync ──► [ Caddy (auto-TLS) ] on ~2 GB VPS
+     ├── HTTPS + Sliding Sync ──► [ Caddy / Tailscale Serve (auto-HTTPS) ] — 0 USD host (Mac / Pi / Free VM)
      │                               ├─► Matrix Homeserver (Tuwunel / Continuwuity)
      │                               ├─► Sygnal ──► FCM ──► Android Kotlin push service
      │                               ├─► /_provision/wa/ ──► mautrix-whatsapp (bridgev2, Go)
@@ -57,11 +56,11 @@ Unified personal chat client (`macOS` + `Android`) built on self-hosted Matrix +
 - **Homeserver choice:** Pick **Tuwunel** or **Continuwuity** (Rust, low idle RAM, native **MSC4186 Simplified Sliding Sync**). Keep tuned **Synapse** as fallback if double-puppeting or backfill hits any edge case.
 - **Bridge badge detection:** Read room bridge state (`m.bridge` / bridge bot tags) to render subtle WhatsApp/Telegram/Discord badges without hardcoding room names.
 - **Custom folders:** Store user folders in Matrix account data (`m.tag` or custom event type) so folders sync automatically between macOS and Android with no extra backend database.
-- **Provisioning auth:** Enable `allow_matrix_auth: true` on each bridge behind Caddy. Never embed bridge `shared_secret` inside the client binary.
+- **Provisioning auth:** Enable `allow_matrix_auth: true` on each bridge behind Caddy / Tailscale Serve. Never embed bridge `shared_secret` inside the client binary.
 
 ## Phase 1 Build Milestones
 
-- [ ] **1. Docker self-host stack** — `docker-compose.yml` with Caddy, Tuwunel/Continuwuity, Postgres/SQLite, Sygnal, and the 3 `mautrix` bridges (backfill capped at 30–90 days; Discord guilds manual opt-in).
+- [ ] **1. 0 USD local/portable Docker stack** — `docker-compose.yml` + `.env.example` template for forkers (`docker compose up -d`) with Caddy / Tailscale Serve, Tuwunel/Continuwuity, Postgres/SQLite, Sygnal, and the 3 `mautrix` bridges (backfill capped at 30–90 days; Discord guilds manual opt-in).
   - *Verify:* Link WhatsApp, Telegram, and Discord and send messages via an existing Matrix client (Element X / FluffyChat) first to isolate server bugs from client bugs.
 - [ ] **2. Tauri v2 + `matrix-rust-sdk` skeleton (macOS + Android)** — Sliding Sync room list, SQLite store, thin IPC DTOs, Android cross-compile (`aarch64-linux-android` via `cargo-ndk`).
   - *Verify:* Log in and render a live merged room list on macOS and a physical Android phone.
@@ -74,15 +73,17 @@ Unified personal chat client (`macOS` + `Android`) built on self-hosted Matrix +
 - [ ] **6. Android FCM + Sygnal push** — Small Kotlin `FirebaseMessagingService` in `src-tauri/gen/android`, register Matrix pusher via `/_matrix/client/v3/pushers/set`, and deep-link tap into the exact room.
   - *Verify:* Instant notification with sender/network label arrives while the app is swiped closed in Android Doze mode.
 
-## Phase 2: Public Hosted SaaS Requirements
+## Phase 2: Optional Personal Power Tools
 
-- [ ] Enable Matrix Megolm E2EE (`matrix-rust-sdk`) + local on-device SQLite search (never store public users' plaintext DMs).
-- [ ] Add user signup/auth, abuse/rate limits, and in-app account deletion (required for Google Play).
-- [ ] Add recurring subscription billing (one-time pricing loses money on 24/7 bridge infrastructure).
-- [ ] Move media to Cloudflare R2 (10 GB free, 0 USD egress) with per-user storage quotas and retention rules.
-- [ ] Address datacenter IP blocks before scaling past tiny beta (move bridges on-device so traffic uses each user's residential/mobile IP, or isolate IPs).
-- [ ] Launch static landing page + binary release pipeline (GitHub Releases / R2) with macOS Apple Developer ID notarization (99 USD/yr) and Windows code signing.
-- [ ] Publish Privacy Policy and Terms of Service with explicit third-party bridge warnings.
+- [ ] Multi-account support per network.
+- [ ] Incognito read (read messages without sending read receipts).
+- [ ] Inbox tools: archive, snooze, reminders, and send-later scheduling.
+- [ ] Merged contacts (group one person's WA, TG, and Discord chats into one view).
+- [ ] Local/free AI summaries and voice note transcription.
+- [ ] Obsidian / task quick capture from any message.
+- [ ] UnifiedPush / `ntfy` zero-Google push option.
+- [ ] Optional Megolm E2EE + local on-device SQLite search index.
+- [ ] Calls, sticker packs, polls, and WhatsApp Status.
 
 ## Key Pitfalls & Risks
 
@@ -91,18 +92,18 @@ Unified personal chat client (`macOS` + `Android`) built on self-hosted Matrix +
 > - **WhatsApp (Critical risk):** Meta bans unauthorized third-party clients and unofficial QR-synced wrappers, often permanently. EU DMA third-party chat interoperability (1:1 and group) is EEA-only and does not grant global unified inbox access.
 > - **Discord (High to Critical risk):** Discord prohibits unauthorized third-party clients and user-token logins ("self-bots"); custom client auth frequently triggers automated account termination.
 > - **Telegram (Low to Moderate risk):** Official MTProto / `TDLib` third-party clients are allowed, though fresh accounts, scraping, spam, or bypassing `FloodWait` still trigger bans.
-> - **Mitigation:** Keep Phase 1 single-user on a private VPS while building the client in public on GitHub; before opening public SaaS, show explicit in-wizard ToS/ban warnings and address datacenter IP isolation / on-device bridging.
-
-- **Shared-IP bans on Hosted SaaS:** Hundreds of users sharing datacenter IPs trigger Meta/Discord flags, captchas, disconnects, or mass account bans; migrate bridges on-device or isolate IPs before public scale.
-- **Public repo secret hygiene:** Never commit `.env`, bridge `shared_secret`, `registration*.yaml`, VPS keys, or Firebase `google-services.json` to `Abdulzizi/meld`.
+> - **Mitigation:** Single-user personal self-hosting keeps traffic on your own IP (avoiding shared datacenter mass bans); include a clear in-wizard and README disclaimer for anyone who forks and runs Meld.
 
 - **`mautrix-discord` provisioning gap:** `mautrix-whatsapp` and the Go rewrite of `mautrix-telegram` use `bridgev2` with `/_matrix/provision/v3/`, while legacy `mautrix-discord` differs (`megadiscord` `bridgev2` rewrite ongoing). Keep a thin network adapter so Discord supports `bridgev2` or legacy provisioning cleanly.
 - **Double-puppeting & backfill on Rust homeservers:** Validate `mautrix` double-puppeting and 30–90 day backfill compatibility on the chosen Tuwunel/Continuwuity tag in Milestone 1 before locking the compose setup (Synapse is the fallback).
-- **Never ship `shared_secret` in client:** Always rely on Matrix user access tokens (`allow_matrix_auth: true`) behind Caddy.
+- **Never ship or commit secrets:** Rely on Matrix user access tokens (`allow_matrix_auth: true`) behind Caddy / Tailscale Serve, and never commit `.env`, `shared_secret`, `registration*.yaml`, or Firebase `google-services.json`.
 - **Android cross-compile & WebView feel:** `matrix-rust-sdk` + SQLite has slow clean Android builds; keep Rust crates minimal, avoid heavy per-frame IPC chatter, and test voice recording plus keyboard-inset animations early on physical hardware.
+- **Mac sleep downtime (if hosted on laptop):** Android stops syncing while your Mac sleeps; move the same `docker-compose.yml` to a spare old laptop, Raspberry Pi, or free-tier cloud VM (such as Oracle Cloud Always Free) for 24/7 sync.
+- **Unsigned desktop installs:** Without a paid Apple Developer account (99 USD/yr), macOS `.dmg` releases trigger Gatekeeper ("unverified developer"); users open via right-click → Open or `xattr -cr` (or build from source).
 
 ## Open Items Before Milestone 1
 
 - Verify exact current Docker image tags for Tuwunel/Continuwuity, Sygnal, `mautrix-whatsapp`, `mautrix-telegram`, and `mautrix-discord`.
 - Check `megadiscord` `bridgev2` merge status to pick the right Discord bridge image and provisioning flow.
-- Provision the ~2 GB RAM Linux VPS and point a domain for Caddy auto-TLS.
+- Confirm initial 0 USD host choice (Mac + Tailscale vs spare Linux machine / Oracle Always Free VM).
+- Pick an open-source license (`MIT`, `Apache-2.0`, or `AGPL-3.0`).
