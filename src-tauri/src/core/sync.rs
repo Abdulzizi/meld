@@ -1,0 +1,250 @@
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    pin::pin,
+    sync::Arc,
+};
+
+use futures_util::StreamExt;
+use matrix_sdk::{
+    latest_events::LatestEventValue,
+    ruma::events::{
+        room::message::SyncRoomMessageEvent, AnyMessageLikeEventContent, AnySyncMessageLikeEvent,
+        AnySyncTimelineEvent,
+    },
+    Client, Room, RoomState,
+};
+use matrix_sdk_ui::{
+    eyeball_im::Vector,
+    room_list_service::RoomListItem,
+    sync_service::{State, SyncService},
+};
+use tauri::{AppHandle, Emitter};
+use tokio::{
+    sync::{mpsc, Mutex, RwLock},
+    task::JoinHandle,
+};
+
+use crate::dto::{Network, RoomSummary, SyncStateEvent};
+
+use super::bridge::{probe_room_network, save_bridge_cache};
+
+pub fn sort_room_summaries(summaries: &mut [RoomSummary]) {
+    summaries.sort_by(|a, b| b.last_ts.cmp(&a.last_ts).then_with(|| a.name.cmp(&b.name)));
+}
+
+pub async fn build_room_summary(room: &Room, network: Network) -> RoomSummary {
+    let name = match room.cached_display_name() {
+        Some(d) => d.to_string(),
+        None => match room.display_name().await {
+            Ok(d) => d.to_string(),
+            Err(_) => room.room_id().to_string(),
+        },
+    };
+
+    let avatar_url = room.avatar_url().map(|u| u.to_string());
+    let is_dm = room.is_direct().await.unwrap_or(false);
+    let counts = room.unread_notification_counts();
+
+    let latest = room.latest_event();
+    let last_ts = latest
+        .timestamp()
+        .map(|ts| u64::from(ts.get()) as i64)
+        .or_else(|| room.recency_stamp().map(|s| u64::from(s) as i64));
+
+    let last_preview = match latest {
+        LatestEventValue::Remote(ev) => match ev.raw().deserialize() {
+            Ok(AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(
+                SyncRoomMessageEvent::Original(m),
+            ))) => Some(m.content.body().to_owned()),
+            _ => None,
+        },
+        LatestEventValue::LocalIsSending(local)
+        | LatestEventValue::LocalHasBeenSent { value: local, .. }
+        | LatestEventValue::LocalCannotBeSent(local) => match local.content.deserialize() {
+            Ok(AnyMessageLikeEventContent::RoomMessage(m)) => Some(m.body().to_owned()),
+            _ => None,
+        },
+        LatestEventValue::RemoteInvite { .. } | LatestEventValue::None => None,
+    };
+
+    RoomSummary {
+        room_id: room.room_id().to_string(),
+        name,
+        avatar_url,
+        network,
+        is_dm,
+        unread_count: counts.notification_count,
+        highlight_count: counts.highlight_count,
+        last_preview,
+        last_ts,
+    }
+}
+
+pub async fn collect_joined_summaries(
+    client: &Client,
+    bridge_cache: &RwLock<HashMap<String, Network>>,
+) -> Vec<RoomSummary> {
+    let joined = client.joined_rooms();
+    let mut summaries = Vec::with_capacity(joined.len());
+
+    for room in joined {
+        let network = {
+            let cache = bridge_cache.read().await;
+            cache
+                .get(room.room_id().as_str())
+                .copied()
+                .unwrap_or(Network::Matrix)
+        };
+        summaries.push(build_room_summary(&room, network).await);
+    }
+
+    sort_room_summaries(&mut summaries);
+    summaries
+}
+
+pub fn spawn_sync_state_watcher(app: AppHandle, sync_service: &SyncService) -> JoinHandle<()> {
+    let mut state_sub = sync_service.state();
+
+    tokio::spawn(async move {
+        let initial = map_sync_state(state_sub.get());
+        let _ = app.emit("sync_state", initial);
+
+        while let Some(state) = state_sub.next().await {
+            let payload = map_sync_state(state);
+            let _ = app.emit("sync_state", payload);
+        }
+    })
+}
+
+pub fn spawn_bridge_probe_worker(
+    app: AppHandle,
+    client: Client,
+    bridge_cache: Arc<RwLock<HashMap<String, Network>>>,
+    probing: Arc<Mutex<HashSet<String>>>,
+    cache_path: PathBuf,
+) -> (mpsc::UnboundedSender<Vec<Room>>, JoinHandle<()>) {
+    let (tx, mut rx) = mpsc::unbounded_channel::<Vec<Room>>();
+
+    let handle = tokio::spawn(async move {
+        while let Some(batch) = rx.recv().await {
+            let mut updated_cache = false;
+            let mut any_non_matrix = false;
+
+            for room in batch {
+                let room_id = room.room_id().to_string();
+                let resolved = probe_room_network(&client, &room).await;
+
+                {
+                    let mut probing_guard = probing.lock().await;
+                    probing_guard.remove(&room_id);
+                }
+
+                if let Some(network) = resolved {
+                    if network != Network::Matrix {
+                        any_non_matrix = true;
+                    }
+                    let mut cache_guard = bridge_cache.write().await;
+                    cache_guard.insert(room_id, network);
+                    updated_cache = true;
+                }
+            }
+
+            if updated_cache {
+                let cache_guard = bridge_cache.read().await;
+                save_bridge_cache(&cache_path, &cache_guard);
+            }
+
+            if any_non_matrix {
+                let summaries = collect_joined_summaries(&client, &bridge_cache).await;
+                let _ = app.emit("rooms_updated", summaries);
+            }
+        }
+    });
+
+    (tx, handle)
+}
+
+pub async fn spawn_room_list_watcher(
+    app: AppHandle,
+    sync_service: &SyncService,
+    bridge_cache: Arc<RwLock<HashMap<String, Network>>>,
+    probing: Arc<Mutex<HashSet<String>>>,
+    probe_tx: mpsc::UnboundedSender<Vec<Room>>,
+) -> Result<JoinHandle<()>, String> {
+    let room_list = sync_service
+        .room_list_service()
+        .all_rooms()
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let handle = tokio::spawn(async move {
+        let (entries_stream, controller) = room_list.entries_with_dynamic_adapters(200);
+        controller.set_filter(Box::new(|_| true));
+        let _controller = controller;
+
+        let mut rooms: Vector<RoomListItem> = Default::default();
+        let mut entries_stream = pin!(entries_stream);
+
+        while let Some(diffs) = entries_stream.next().await {
+            for diff in diffs {
+                diff.apply(&mut rooms);
+            }
+
+            let mut summaries = Vec::new();
+            let mut to_probe = Vec::new();
+
+            for item in rooms.iter() {
+                if item.state() != RoomState::Joined {
+                    continue;
+                }
+                let room: &Room = item;
+                let room_id = room.room_id().as_str();
+
+                let cached_network = {
+                    let cache_guard = bridge_cache.read().await;
+                    cache_guard.get(room_id).copied()
+                };
+
+                let network = match cached_network {
+                    Some(n) => n,
+                    None => {
+                        let mut probing_guard = probing.lock().await;
+                        if probing_guard.insert(room_id.to_owned()) {
+                            to_probe.push(room.clone());
+                        }
+                        Network::Matrix
+                    }
+                };
+
+                summaries.push(build_room_summary(room, network).await);
+            }
+
+            sort_room_summaries(&mut summaries);
+            let _ = app.emit("rooms_updated", summaries);
+
+            if !to_probe.is_empty() {
+                let _ = probe_tx.send(to_probe);
+            }
+        }
+    });
+
+    Ok(handle)
+}
+
+fn map_sync_state(state: State) -> SyncStateEvent {
+    match state {
+        State::Running => SyncStateEvent {
+            state: "running".to_owned(),
+            detail: None,
+        },
+        State::Error(err) => SyncStateEvent {
+            state: "error".to_owned(),
+            detail: Some(err.to_string()),
+        },
+        State::Offline | State::Idle | State::Terminated => SyncStateEvent {
+            state: "offline".to_owned(),
+            detail: None,
+        },
+    }
+}
