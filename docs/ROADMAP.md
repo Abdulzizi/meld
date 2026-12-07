@@ -12,7 +12,7 @@ Goal: WA/TG/Discord round-trip through Element X/FluffyChat before any custom UI
   - Files: `server/docker-compose.yml` (tuwunel + caddy services first), `server/.env.example`, `server/caddy/Caddyfile`, `server/tuwunel/tuwunel.toml.example`, `server/README.md`, `.gitignore` (add `server/data/`).
   - Details: single serve mount → Caddy 8080; `/_matrix/*` → tuwunel:6167; verify Tuwunel registration/config keys against its docs at package time; first user created via Tuwunel admin or tailnet-restricted registration.
   - Done when: `docker compose config` passes; `tailscale serve` up; `curl https://<host>.<tailnet>.ts.net/_matrix/client/versions` returns versions from a second tailnet device; account created and logged in via Element X.
-- [ ] **1.2 WhatsApp bridge** (needs 1.1)
+- [x] **1.2 WhatsApp bridge** (needs 1.1)
   - Files: `server/bridges/whatsapp/config.yaml.example`, compose service + registration generation steps in `server/README.md`, `.env.example` additions.
   - Details: `dock.mau.dev/mautrix/whatsapp:v26.11`; `allow_matrix_auth: true`; generated ≥16-char `shared_secret` in `.env`; backfill/history caps per ARCHITECTURE; Caddy `/_provision/wa/` route.
   - Done when: QR-paired via bridge bot or provisioning curl with a Matrix token; WA message received in Element X and reply delivered back to WhatsApp; double-puppeting shows own sends as self.
