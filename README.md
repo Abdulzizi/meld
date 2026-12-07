@@ -6,7 +6,7 @@ Built as a personal tool in public on GitHub — fork it and run your own privat
 
 ## Status
 
-Research complete (2026-12-07); execution docs in place. Next: Milestone 1, package 1.1 — Docker stack scaffold (see [docs/ROADMAP.md](./docs/ROADMAP.md)).
+Milestone 1 in progress: package 1.1 done (Tuwunel + Caddy + Tailscale live). Next: 1.2 WhatsApp bridge (see [docs/ROADMAP.md](./docs/ROADMAP.md)).
 
 ## Stack
 

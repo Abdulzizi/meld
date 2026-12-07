@@ -8,7 +8,7 @@ Rules for every package: minimal surgical diff · no code comments · Convention
 
 Goal: WA/TG/Discord round-trip through Element X/FluffyChat before any custom UI. Host: Mac + OrbStack + Tailscale (decided). All images pinned in RESEARCH.md.
 
-- [ ] **1.1 Stack scaffold: homeserver + proxy** ∥ start here
+- [x] **1.1 Stack scaffold: homeserver + proxy** ∥ start here
   - Files: `server/docker-compose.yml` (tuwunel + caddy services first), `server/.env.example`, `server/caddy/Caddyfile`, `server/tuwunel/tuwunel.toml.example`, `server/README.md`, `.gitignore` (add `server/data/`).
   - Details: single serve mount → Caddy 8080; `/_matrix/*` → tuwunel:6167; verify Tuwunel registration/config keys against its docs at package time; first user created via Tuwunel admin or tailnet-restricted registration.
   - Done when: `docker compose config` passes; `tailscale serve` up; `curl https://<host>.<tailnet>.ts.net/_matrix/client/versions` returns versions from a second tailnet device; account created and logged in via Element X.
