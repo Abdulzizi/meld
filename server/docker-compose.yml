@@ -7,6 +7,7 @@ services:
     stop_grace_period: 30m
     volumes:
       - ./data/tuwunel:/var/lib/tuwunel
+      - ./data/appservices:/etc/tuwunel/appservices:ro
     environment:
       TUWUNEL_SERVER_NAME: ${SERVER_NAME}
       TUWUNEL_DATABASE_PATH: /var/lib/tuwunel
@@ -18,6 +19,29 @@ services:
       TUWUNEL_ALLOW_FEDERATION: "false"
       TUWUNEL_IP_SOURCE: rightmost_x_forwarded_for
       TUWUNEL_WELL_KNOWN__CLIENT: ${PUBLIC_URL}
+      TUWUNEL_APPSERVICE_DIR: /etc/tuwunel/appservices
+
+  telegram:
+    image: dock.mau.dev/mautrix/telegram:v0.2611.0
+    restart: unless-stopped
+    volumes:
+      - ./data/telegram:/data
+    environment:
+      BRIDGE_HOMESERVER__DOMAIN: ${SERVER_NAME}
+      BRIDGE_NETWORK__API_ID: ${TELEGRAM_API_ID:-12345}
+      BRIDGE_NETWORK__API_HASH: ${TELEGRAM_API_HASH:-tjyd5yge35lbodk1xwzw2jstp90k55qz}
+      BRIDGE_PROVISIONING__SHARED_SECRET: ${TELEGRAM_PROVISIONING_SECRET:-generate}
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:29317/_matrix/mau/live"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    depends_on:
+      tuwunel:
+        condition: service_healthy
+      caddy:
+        condition: service_started
 
   caddy:
     image: caddy:2.11.9

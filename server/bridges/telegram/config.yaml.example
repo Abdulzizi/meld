@@ -1,0 +1,104 @@
+network:
+  api_id: 12345
+  api_hash: tjyd5yge35lbodk1xwzw2jstp90k55qz
+  device_info:
+    device_model: mautrix-telegram
+    system_version: ""
+    app_version: auto
+    lang_code: en
+    system_lang_code: en
+  member_list:
+    max_initial_sync: 100
+    sync_broadcast_channels: false
+    skip_deleted: true
+  sync:
+    update_limit: 100
+    create_limit: 0
+    login_sync_limit: 15
+    direct_chats: true
+  max_member_count: 200
+  bridge_communities: false
+  always_tombstone_on_supergroup_migration: false
+
+bridge:
+  command_prefix: "!tg"
+  personal_filtering_spaces: false
+  private_chat_portal_meta: true
+  bridge_status_notices: errors
+  tag_only_on_create: true
+  only_bridge_tags:
+    - m.favourite
+    - m.lowpriority
+  mute_only_on_create: true
+  portal_create_filter:
+    mode: deny
+    list: []
+    always_deny_from_login: []
+  permissions:
+    "*": relay
+    "meld.example.ts.net": user
+    "@you:meld.example.ts.net": admin
+
+database:
+  type: sqlite3-fk-wal
+  uri: file:/data/mautrix-telegram.db?_txlock=immediate
+  max_open_conns: 5
+  max_idle_conns: 1
+
+homeserver:
+  address: http://caddy:8080
+  domain: meld.example.ts.net
+  software: standard
+
+appservice:
+  address: http://telegram:29317
+  hostname: 0.0.0.0
+  port: 29317
+  id: telegram
+  bot:
+    username: telegrambot
+    displayname: Telegram bridge bot
+  ephemeral_events: true
+  async_transactions: false
+  as_token: generate
+  hs_token: generate
+  username_template: "telegram_{{.}}"
+
+matrix:
+  message_status_events: false
+  delivery_receipts: false
+  message_error_notices: true
+  sync_direct_chat_list: true
+  federate_rooms: false
+
+provisioning:
+  shared_secret: generate
+  allow_matrix_auth: true
+  debug_endpoints: false
+
+backfill:
+  enabled: true
+  max_initial_messages: 50
+  max_catchup_messages: 500
+  unread_hours_threshold: 720
+  threads:
+    max_initial_messages: 50
+
+double_puppet:
+  servers: {}
+  allow_discovery: false
+  secrets:
+    meld.example.ts.net: "as_token:replace-with-doublepuppet-as-token"
+
+encryption:
+  allow: false
+  default: false
+  require: false
+
+env_config_prefix: BRIDGE_
+
+logging:
+  min_level: info
+  writers:
+    - type: stdout
+      format: pretty-colored

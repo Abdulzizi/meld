@@ -3,6 +3,9 @@
 	handle @matrix {
 		reverse_proxy tuwunel:6167
 	}
+	handle_path /_provision/tg/* {
+		reverse_proxy telegram:29317
+	}
 	handle {
 		respond 404
 	}

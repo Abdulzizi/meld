@@ -13,8 +13,9 @@ federation.
 
 | Service | Image | Role |
 | --- | --- | --- |
-| `tuwunel` | `ghcr.io/matrix-construct/tuwunel:v2.1.0` | Matrix homeserver. Listens on 6167 inside the compose network only. |
-| `caddy` | `caddy:2.11.9` | Reverse proxy on `127.0.0.1:8080`, forwarding `/_matrix/*`, `/_tuwunel/*` and `/.well-known/matrix/*` to Tuwunel. |
+| `tuwunel` | `ghcr.io/matrix-construct/tuwunel:v2.1.0` | Matrix homeserver. Listens on 6167 inside the compose network only. Loads appservice registrations from `TUWUNEL_APPSERVICE_DIR` (`/etc/tuwunel/appservices`, mounted from `server/data/appservices/`). |
+| `caddy` | `caddy:2.11.9` | Reverse proxy on `127.0.0.1:8080`, forwarding `/_matrix/*`, `/_tuwunel/*`, and `/.well-known/matrix/*` to Tuwunel, and `/_provision/tg/*` to the Telegram bridge. |
+| `telegram` | `dock.mau.dev/mautrix/telegram:v0.2611.0` | `mautrix-telegram` megabridge. Listens on 29317 inside the compose network only, provisioned via `/_provision/tg/*` through Caddy and backed by SQLite in `server/data/telegram/`. |
 
 `tailscale serve` terminates TLS in front of Caddy, so nothing is published on a
 non-loopback interface. Federation is off, so no `/.well-known/matrix/server` is
@@ -175,6 +176,114 @@ password, not SSO:
 The phone must be on the same tailnet (Tailscale app logged into the same
 account). Element X uses Matrix's native sliding sync (MSC4186) which Tuwunel
 serves directly; no proxy or websocket tuning is needed.
+
+## 6. Telegram bridge
+
+### 6.1 Telegram API credentials & `.env`
+
+1. Sign in at `https://my.telegram.org/apps` and create an app to obtain your
+   personal `api_id` and `api_hash`.
+2. Generate a provisioning secret:
+
+```sh
+openssl rand -hex 32
+```
+
+3. Set `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`, and
+   `TELEGRAM_PROVISIONING_SECRET` in `server/.env`.
+
+### 6.2 Shared double-puppeting appservice (one-time setup)
+
+Create `server/data/appservices/doublepuppet.yaml` (reusable by both the
+WhatsApp and Telegram bridges). Generate two separate tokens with
+`openssl rand -hex 32` for `as_token` and `hs_token`:
+
+```yaml
+id: doublepuppet
+url: null
+as_token: <doublepuppet_as_token>
+hs_token: <doublepuppet_hs_token>
+sender_localpart: doublepuppet
+rate_limited: false
+namespaces:
+  users:
+    - exclusive: false
+      regex: '@.*:<escaped-server-name>'
+```
+
+Dots in `SERVER_NAME` must be escaped with `\.` in the regex (for example,
+`meld.<your-tailnet-name>.ts.net` becomes `meld\.<your-tailnet-name>\.ts\.net`).
+
+### 6.3 Telegram bridge config & registration
+
+Create the data directories and copy the template config (from the repo root):
+
+```sh
+mkdir -p server/data/telegram server/data/appservices
+cp server/bridges/telegram/config.yaml.example server/data/telegram/config.yaml
+```
+
+Edit `server/data/telegram/config.yaml`:
+
+- Replace `meld.example.ts.net` and `@you:meld.example.ts.net` in
+  `bridge.permissions` with your `SERVER_NAME` and Matrix user ID
+  (`@you:<server_name>`).
+- Set `double_puppet.secrets.<SERVER_NAME>` to
+  `as_token:<doublepuppet_as_token>` (using the `as_token` from
+  `doublepuppet.yaml`).
+
+Generate `registration.yaml` (run from `server/`):
+
+```sh
+docker compose run --rm --no-deps --entrypoint /usr/bin/mautrix-telegram telegram -g -c /data/config.yaml -r /data/registration.yaml
+```
+
+Copy `server/data/telegram/registration.yaml` to
+`server/data/appservices/telegram.yaml`.
+
+### 6.4 Restart Tuwunel and start the bridge
+
+Apply the updated stack, reload Caddy for the `/_provision/tg/*` route, and
+restart Tuwunel cleanly so it loads both `doublepuppet.yaml` and
+`telegram.yaml` from `TUWUNEL_APPSERVICE_DIR` (never force-kill Tuwunel):
+
+```sh
+docker compose up -d
+docker compose restart tuwunel caddy
+```
+
+Verify `docker compose ps` shows `telegram` as `healthy` (checked via
+`/_matrix/mau/live`).
+
+### 6.5 Verify provisioning endpoint (Matrix auth)
+
+Query the bridge through Caddy using your Matrix `access_token` (no
+`shared_secret` is passed by the client):
+
+```sh
+curl -s -H "Authorization: Bearer <matrix_access_token>" \
+  "https://<machine>.<your-tailnet>.ts.net:8443/_provision/tg/_matrix/provision/v3/whoami?user_id=@you:<server_name>"
+```
+
+This should return JSON containing the Telegram bridge bot info and current
+login state.
+
+### 6.6 Pair your Telegram account & test
+
+1. In Element X, start a DM with `@telegrambot:<server_name>` and send `login`
+   (supports phone + OTP + optional 2FA, or QR code).
+2. Test round-trip messaging: send and receive a Telegram DM in Element X, then
+   send a message from the official Telegram app and confirm it appears as your
+   own Matrix user in Element X (double-puppeting).
+
+**Channel opt-in behavior:** `network.sync.direct_chats: true`,
+`network.sync.create_limit: 0`, `network.max_member_count: 200`,
+`network.member_list.sync_broadcast_channels: false`, and
+`network.bridge_communities: false` keep large Telegram channels and broadcast
+feeds out of your room list by default. To bridge a specific channel or group
+later, run `!tg search <query>` and `!tg open <id>` in the bridge bot DM (or
+adjust `network.max_member_count` / `bridge.portal_create_filter` in
+`server/data/telegram/config.yaml`).
 
 ## Optional: TOML configuration
 
