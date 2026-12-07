@@ -6,13 +6,13 @@ Built as a personal tool in public on GitHub — fork it and run your own privat
 
 ## Status
 
-Planning / pre-Milestone 1.
+Research complete (2026-12-07); execution docs in place. Next: Milestone 1, package 1.1 — Docker stack scaffold (see [docs/ROADMAP.md](./docs/ROADMAP.md)).
 
 ## Stack
 
 - **Client:** Tauri v2 (macOS + Android), Vue 3 + TypeScript
 - **Matrix Core:** Rust `matrix-rust-sdk` with MSC4186 Simplified Sliding Sync and SQLite cache
-- **Backend:** Self-hosted Matrix (Tuwunel / Continuwuity) + `mautrix` bridges (`mautrix-whatsapp`, `mautrix-telegram`, `mautrix-discord`)
+- **Backend:** Self-hosted Matrix (**Tuwunel v2.1.0**, Synapse fallback) + `mautrix` bridges (`mautrix-whatsapp`, `mautrix-telegram`, `mautrix-discord` + server-side provisioning adapter)
 - **Push & Transport:** Sygnal + FCM for Android push, Tailscale Serve / Caddy for auto-HTTPS
 
 ## 0 USD Setup Model
@@ -23,7 +23,15 @@ Planning / pre-Milestone 1.
 
 ## Documentation
 
-See [BLUEPRINT.md](./BLUEPRINT.md) for the full architecture, locked decisions, Phase 1 milestones, and optional Phase 2 personal power tools.
+- [BLUEPRINT.md](./BLUEPRINT.md) — product scope, locked decisions, milestones, Phase 2 ideas.
+- [docs/RESEARCH.md](./docs/RESEARCH.md) — pinned image/crate/package versions, provisioning API maps, verification dates (2026-12-07).
+- [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) — directory layout, proxy topology, Discord adapter contract, IPC DTOs, push sequence.
+- [docs/ROADMAP.md](./docs/ROADMAP.md) — batched work packages, exit checks, stop gates; single source of execution status.
+- [AGENTS.md](./AGENTS.md) — guide for coding agents (constraints, secret safety, commands).
+
+## License
+
+[MIT](./LICENSE)
 
 ## Disclaimer
 
