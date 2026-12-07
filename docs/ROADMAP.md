@@ -16,7 +16,7 @@ Goal: WA/TG/Discord round-trip through Element X/FluffyChat before any custom UI
   - Files: `server/bridges/whatsapp/config.yaml.example`, compose service + registration generation steps in `server/README.md`, `.env.example` additions.
   - Details: `dock.mau.dev/mautrix/whatsapp:v26.11`; `allow_matrix_auth: true`; generated ≥16-char `shared_secret` in `.env`; backfill/history caps per ARCHITECTURE; Caddy `/_provision/wa/` route.
   - Done when: QR-paired via bridge bot or provisioning curl with a Matrix token; WA message received in Element X and reply delivered back to WhatsApp; double-puppeting shows own sends as self.
-- [ ] **1.3 Telegram bridge** (needs 1.1; ∥ with 1.2)
+- [x] **1.3 Telegram bridge** (needs 1.1; ∥ with 1.2)
   - Files: `server/bridges/telegram/config.yaml.example`, compose service, `.env.example`, Caddy `/_provision/tg/` route.
   - Details: `dock.mau.dev/mautrix/telegram:v0.2611.0` (Go bridgev2); same auth/backfill pattern; phone+OTP(+2FA) login.
   - Done when: TG logged in; round-trip TG ↔ Element X; large channels stay out until opted in.
