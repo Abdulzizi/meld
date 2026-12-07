@@ -37,7 +37,7 @@ Goal: WA/TG round-trip through Element X/FluffyChat before any custom UI (Discor
 
 ## Batch 2 — Milestone 2: Tauri + matrix-rust-sdk skeleton
 
-- [ ] **2.1 App scaffold (macOS)** (needs M1 gate)
+- [x] **2.1 App scaffold (macOS)** (needs M1 gate)
   - Files: `package.json`, `vite.config.ts`, `index.html`, `src/main.ts`, `src/App.vue`, `src-tauri/{Cargo.toml,tauri.conf.json,capabilities/,src/main.rs}`, `.gitignore` additions.
   - Details: create-tauri-app Vue-TS template; tauri 2.13.0; matrix-sdk 0.20.0 (+ui, +sqlite) deps compile; pnpm.
   - Done when: `pnpm tauri dev` opens a window on macOS; `cargo check` clean.
