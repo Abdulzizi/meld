@@ -31,6 +31,7 @@ const {
   signIn,
   signOut,
   selectRoom,
+  clearSelectedRoom,
   loadOlderMessages,
   sendMessage,
   togglePin,
@@ -198,8 +199,8 @@ function formatTimestamp(ts?: number): string {
 function openRoomMenu(event: MouseEvent, roomId: string): void {
   event.preventDefault();
   event.stopPropagation();
-  const menuW = 210;
-  const menuH = 260;
+  const menuW = Math.min(210, window.innerWidth - 16);
+  const menuH = Math.min(260, window.innerHeight - 16);
   const x = Math.min(event.clientX, window.innerWidth - menuW - 8);
   const y = Math.min(event.clientY, window.innerHeight - menuH - 8);
   contextMenu.value = { roomId, x: Math.max(8, x), y: Math.max(8, y) };
@@ -283,7 +284,7 @@ async function handleSignIn(): Promise<void> {
     </section>
   </main>
 
-  <main v-else class="workspace">
+  <main v-else class="workspace" :class="{ 'has-selection': Boolean(selectedRoom) }">
     <aside class="sidebar">
       <header class="top-bar">
         <div class="top-bar-left">
@@ -495,6 +496,7 @@ async function handleSignIn(): Promise<void> {
       :paginating="paginating"
       :reached-start="reachedStart"
       :sending="sending"
+      @back="clearSelectedRoom"
       @send="sendMessage"
       @load-older="loadOlderMessages"
       @toggle-pin="togglePin"
@@ -657,7 +659,7 @@ body,
   min-height: 100dvh;
   display: grid;
   place-items: center;
-  padding: 24px;
+  padding: calc(24px + env(safe-area-inset-top)) calc(24px + env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom)) calc(24px + env(safe-area-inset-left));
 }
 
 .muted-state {
@@ -783,7 +785,7 @@ body,
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 10px 12px;
+  padding: calc(10px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) 10px calc(12px + env(safe-area-inset-left));
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
 }
@@ -954,7 +956,7 @@ body,
 .room-list {
   flex: 1;
   margin: 0;
-  padding: 6px;
+  padding: 6px calc(6px + env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) calc(6px + env(safe-area-inset-left));
   list-style: none;
   overflow-y: auto;
 }
@@ -1118,6 +1120,9 @@ body,
 .context-menu {
   position: fixed;
   min-width: 196px;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  overflow-y: auto;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -1178,5 +1183,41 @@ body,
 
 .menu-check-item:hover {
   background: var(--row-hover);
+}
+
+@media (hover: none), (max-width: 720px) {
+  .row-menu-btn {
+    opacity: 1;
+    min-width: 28px;
+    height: 24px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+}
+
+@media (max-width: 720px) {
+  .sidebar {
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+    border-right: none;
+  }
+
+  .workspace:not(.has-selection) .chat-pane {
+    display: none;
+  }
+
+  .workspace.has-selection .sidebar {
+    display: none;
+  }
+
+  .top-bar-right {
+    gap: 6px;
+  }
+
+  .ghost-btn {
+    padding: 0 8px;
+  }
 }
 </style>

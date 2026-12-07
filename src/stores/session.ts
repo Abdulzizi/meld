@@ -220,6 +220,14 @@ async function selectRoom(roomId: string): Promise<void> {
   }
 }
 
+function clearSelectedRoom(): void {
+  selectedRoomId.value = null;
+  timelineItems.value = [];
+  timelineLoading.value = false;
+  paginating.value = false;
+  reachedStart.value = false;
+}
+
 async function loadOlderMessages(): Promise<void> {
   const roomId = selectedRoomId.value;
   if (!roomId || paginating.value || reachedStart.value) {
@@ -393,6 +401,7 @@ export function useSessionStore() {
     signIn,
     signOut,
     selectRoom,
+    clearSelectedRoom,
     loadOlderMessages,
     sendMessage,
     togglePin,

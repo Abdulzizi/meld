@@ -13,6 +13,7 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
+  (e: "back"): void;
   (e: "send", body: string): void;
   (e: "load-older"): void;
   (e: "toggle-pin", roomId: string): void;
@@ -195,6 +196,14 @@ function isRoomInFolder(folder: Folder): boolean {
     <template v-else>
       <header class="chat-header">
         <div class="chat-header-left">
+          <button
+            type="button"
+            class="back-btn"
+            aria-label="Back to chats"
+            @click="emit('back')"
+          >
+            ‹ Back
+          </button>
           <span class="network-badge" :data-network="room.network">
             {{ networkBadge(room.network) }}
           </span>
@@ -396,10 +405,31 @@ function isRoomInFolder(folder: Folder): boolean {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 10px 16px;
+  padding: calc(10px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) 10px calc(16px + env(safe-area-inset-left));
   background: var(--surface);
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
+}
+
+.back-btn {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  padding: 0 9px 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.back-btn:hover {
+  background: var(--row-hover);
 }
 
 .chat-header-left {
@@ -621,7 +651,7 @@ function isRoomInFolder(folder: Folder): boolean {
   display: flex;
   align-items: flex-end;
   gap: 8px;
-  padding: 10px 14px;
+  padding: 10px calc(14px + env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) calc(14px + env(safe-area-inset-left));
   background: var(--surface);
   border-top: 1px solid var(--border);
   flex-shrink: 0;
@@ -664,5 +694,51 @@ function isRoomInFolder(folder: Folder): boolean {
 .send-btn:disabled {
   opacity: 0.5;
   cursor: default;
+}
+
+@media (max-width: 720px) {
+  .back-btn {
+    display: inline-flex;
+  }
+
+  .chat-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: calc(10px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) 10px calc(12px + env(safe-area-inset-left));
+  }
+
+  .chat-header-left {
+    gap: 8px;
+  }
+
+  .chat-header-actions {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .action-btn {
+    padding: 0 9px;
+  }
+
+  .popover-anchor {
+    margin-left: auto;
+  }
+
+  .category-popover {
+    max-width: calc(100vw - 24px);
+  }
+
+  .timeline-scroll {
+    padding: 12px 10px;
+  }
+
+  .message-bubble {
+    max-width: 85%;
+  }
+
+  .composer {
+    padding: 8px calc(10px + env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) calc(10px + env(safe-area-inset-left));
+  }
 }
 </style>

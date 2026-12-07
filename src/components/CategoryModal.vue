@@ -109,13 +109,15 @@ function commitEdit(folderId: string): void {
   background: rgba(0, 0, 0, 0.42);
   display: grid;
   place-items: center;
-  padding: 16px;
+  padding: calc(16px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));
   z-index: 40;
 }
 
 .modal-card {
   width: 100%;
   max-width: 420px;
+  max-height: calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  overflow-y: auto;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 14px;
@@ -145,6 +147,7 @@ function commitEdit(folderId: string): void {
 
 .modal-input {
   flex: 1;
+  min-width: 0;
   height: 34px;
   padding: 0 10px;
   border: 1px solid var(--border);
@@ -171,6 +174,7 @@ function commitEdit(folderId: string): void {
   font-size: 0.8125rem;
   font-weight: 500;
   cursor: pointer;
+  flex-shrink: 0;
 }
 
 .primary-small-btn:disabled {
@@ -204,6 +208,7 @@ function commitEdit(folderId: string): void {
 }
 
 .folder-info {
+  flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -231,5 +236,15 @@ function commitEdit(folderId: string): void {
 
 .danger-btn {
   color: var(--danger);
+}
+
+@media (max-width: 480px) {
+  .modal-card {
+    padding: 14px;
+  }
+
+  .folder-row {
+    padding: 8px;
+  }
 }
 </style>

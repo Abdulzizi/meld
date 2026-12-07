@@ -6,7 +6,7 @@ Built as a personal tool in public on GitHub — fork it and run your own privat
 
 ## Status
 
-Milestone 1 in progress: package 1.1 done (Tuwunel + Caddy + Tailscale live). Next: 1.2 WhatsApp bridge (see [docs/ROADMAP.md](./docs/ROADMAP.md)).
+Milestone 1 done for WhatsApp and Telegram (Tuwunel + Caddy + Tailscale + WA/TG bridges + Sygnal; Discord on hold). Milestone 2 macOS core and 2-pane UI done; Android build added in package 2.3 (see [docs/ROADMAP.md](./docs/ROADMAP.md)).
 
 ## Stack
 
@@ -20,6 +20,35 @@ Milestone 1 in progress: package 1.1 done (Tuwunel + Caddy + Tailscale live). Ne
 - **Host:** Portable `docker-compose.yml` running on your Mac (with Tailscale free tier MagicDNS + `tailscale serve` auto-HTTPS), or moved onto a spare Linux machine, Raspberry Pi, or free-tier cloud VM for 24/7 sync.
 - **Android Push:** Firebase Spark free tier (0 USD) + Sygnal — each user/forker plugs in their own free Firebase config.
 - **Releases:** Free GitHub Actions + GitHub Releases for macOS `.dmg` and sideloaded Android `.apk`.
+
+## Building locally
+
+### macOS
+
+Requires Rust, Node, pnpm, and Xcode Command Line Tools.
+
+```sh
+pnpm install
+pnpm tauri dev
+```
+
+### Android
+
+Requires the `aarch64-linux-android` Rust target (`rustup target add aarch64-linux-android`), JDK 21 (`JAVA_HOME`), Android SDK (`ANDROID_HOME`), and Android NDK (`NDK_HOME`).
+
+Debug APK:
+
+```sh
+pnpm tauri android build --apk --target aarch64 --debug
+```
+
+Release APK:
+
+```sh
+pnpm tauri android build --apk --target aarch64
+```
+
+Install the generated APK from `src-tauri/gen/android/app/build/outputs/apk/` via `adb install` or sideloading. With Tailscale active on your phone and `tailscale serve` running on the host, sign in using your `https://<host>.<tailnet>.ts.net` homeserver URL.
 
 ## Documentation
 

@@ -19,3 +19,13 @@ src-tauri/gen/schemas/
 server/data/
 *firebase-adminsdk*.json
 firebase-service-account*.json
+local.properties
+*.apk
+*.aab
+*.ap_
+src-tauri/gen/android/.gradle/
+src-tauri/gen/android/.cxx/
+src-tauri/gen/android/.idea/
+src-tauri/gen/android/captures/
+src-tauri/gen/android/**/build/
+src-tauri/gen/android/app/src/main/jniLibs/
