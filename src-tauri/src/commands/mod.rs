@@ -23,7 +23,9 @@ use matrix_sdk::{
     store::RoomLoadSettings,
     Client, Room,
 };
-use matrix_sdk_ui::timeline::{AttachmentConfig, AttachmentSource, TimelineEventItemId};
+use matrix_sdk_ui::timeline::{
+    AttachmentConfig, AttachmentSource, SendTarget, TimelineEventItemId,
+};
 use serde::{Deserialize, Serialize};
 use tauri::{
     ipc::{InvokeBody, Request, Response},
@@ -714,6 +716,59 @@ pub async fn mark_read(state: State<'_, AppState>, room_id: String) -> Result<()
         let _ = timeline.mark_as_read(ReceiptType::Read).await;
     }
     Ok(())
+}
+
+#[tauri::command]
+pub async fn set_typing(
+    state: State<'_, AppState>,
+    room_id: String,
+    typing: bool,
+) -> Result<(), String> {
+    let (client, _, _) = active_handles(&state).await?;
+    let room = resolve_room(&client, &room_id)?;
+    let _ = room.typing_notice(typing).await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn retry_send(
+    state: State<'_, AppState>,
+    room_id: String,
+    local_echo_id: String,
+) -> Result<bool, String> {
+    let trimmed = local_echo_id.trim();
+    if trimmed.is_empty() {
+        return Err("missing local echo id".to_owned());
+    }
+    let (client, _, active_timeline) = active_handles(&state).await?;
+    let room = resolve_room(&client, &room_id)?;
+    client.send_queue().set_enabled(true).await;
+    room.send_queue().set_enabled(true);
+    let timeline = require_active_timeline(&active_timeline, &room_id).await?;
+    let item_id = TimelineEventItemId::TransactionId(trimmed.to_owned().into());
+    timeline
+        .retry_send(&item_id, SendTarget::Event)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn cancel_send(
+    state: State<'_, AppState>,
+    room_id: String,
+    local_echo_id: String,
+) -> Result<bool, String> {
+    let trimmed = local_echo_id.trim();
+    if trimmed.is_empty() {
+        return Err("missing local echo id".to_owned());
+    }
+    let (_, _, active_timeline) = active_handles(&state).await?;
+    let timeline = require_active_timeline(&active_timeline, &room_id).await?;
+    let item_id = TimelineEventItemId::TransactionId(trimmed.to_owned().into());
+    timeline
+        .abort_send(&item_id, SendTarget::Event)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

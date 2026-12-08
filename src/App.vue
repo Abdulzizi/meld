@@ -21,6 +21,7 @@ const {
   selectedRoomId,
   selectedRoom,
   timelineItems,
+  typingUsers,
   timelineLoading,
   paginating,
   reachedStart,
@@ -37,6 +38,10 @@ const {
   toggleReaction,
   editMessage,
   deleteMessage,
+  retryMessageSend,
+  cancelMessageSend,
+  sendTypingNotice,
+  markRoomRead,
   togglePin,
   toggleArchive,
   toggleMute,
@@ -141,6 +146,8 @@ async function handleSignIn(payload: {
         <ChatPane
           :room="selectedRoom"
           :items="timelineItems"
+          :typing-users="typingUsers"
+          :sync-state="syncState"
           :folders="folders"
           :loading="timelineLoading"
           :paginating="paginating"
@@ -154,6 +161,10 @@ async function handleSignIn(payload: {
           @react="toggleReaction"
           @edit="editMessage"
           @delete="deleteMessage"
+          @retry-send="retryMessageSend"
+          @cancel-send="cancelMessageSend"
+          @typing="sendTypingNotice"
+          @mark-read="markRoomRead"
           @load-older="loadOlderMessages"
           @toggle-pin="togglePin"
           @toggle-mute="toggleMute"

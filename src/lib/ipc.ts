@@ -44,6 +44,22 @@ export interface ReactionGroup {
   mine: boolean;
 }
 
+export interface ReadReceipt {
+  user_id: string;
+  display_name?: string;
+  ts?: number;
+}
+
+export interface TypingUser {
+  user_id: string;
+  display_name?: string;
+}
+
+export interface TypingUpdateEvent {
+  room_id: string;
+  users: TypingUser[];
+}
+
 export interface MediaAttachment {
   source: string;
   thumbnail_source?: string;
@@ -81,8 +97,11 @@ export interface TimelineItem {
   media?: MediaAttachment;
   reply_to?: ReplyTo;
   reactions: ReactionGroup[];
+  read_by: ReadReceipt[];
   edited: boolean;
-  send_state?: "sending" | "sent" | "failed";
+  local_echo_id?: string;
+  send_state?: "queued" | "sending" | "sent" | "failed";
+  send_error?: string;
 }
 
 export interface TimelineUpdateEvent {
@@ -305,6 +324,18 @@ export function markRead(roomId: string): Promise<void> {
   return invoke<void>("mark_read", { roomId });
 }
 
+export function setTyping(roomId: string, typing: boolean): Promise<void> {
+  return invoke<void>("set_typing", { roomId, typing });
+}
+
+export function retrySend(roomId: string, localEchoId: string): Promise<boolean> {
+  return invoke<boolean>("retry_send", { roomId, localEchoId });
+}
+
+export function cancelSend(roomId: string, localEchoId: string): Promise<boolean> {
+  return invoke<boolean>("cancel_send", { roomId, localEchoId });
+}
+
 export function setRoomPinned(roomId: string, pinned: boolean): Promise<void> {
   return invoke<void>("set_room_pinned", { roomId, pinned });
 }
@@ -402,6 +433,14 @@ export function onSyncState(
   handler: (state: SyncStateEvent) => void,
 ): Promise<UnlistenFn> {
   return listen<SyncStateEvent>("sync_state", (event) =>
+    handler(event.payload),
+  );
+}
+
+export function onTypingUpdate(
+  handler: (update: TypingUpdateEvent) => void,
+): Promise<UnlistenFn> {
+  return listen<TypingUpdateEvent>("typing_update", (event) =>
     handler(event.payload),
   );
 }

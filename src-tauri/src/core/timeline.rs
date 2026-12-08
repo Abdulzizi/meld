@@ -1,4 +1,8 @@
-use std::{collections::HashSet, pin::pin, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    pin::pin,
+    sync::Arc,
+};
 
 use futures_util::StreamExt;
 use matrix_sdk::{
@@ -16,6 +20,7 @@ use matrix_sdk_ui::{
     timeline::{
         EmbeddedEvent, EventSendState, InReplyToDetails, MsgLikeKind, RoomExt, Timeline,
         TimelineDetails, TimelineItem as SdkItem, TimelineItemContent, TimelineItemKind,
+        TimelineReadReceiptTracking,
     },
 };
 use tauri::{AppHandle, Emitter};
@@ -23,18 +28,23 @@ use tokio::task::JoinHandle;
 
 use crate::{
     core::media::encode_source,
-    dto::{MediaAttachment, ReactionGroup, ReplyTo, TimelineItem, TimelineUpdateEvent},
+    dto::{
+        MediaAttachment, ReactionGroup, ReadReceipt, ReplyTo, TimelineItem, TimelineUpdateEvent,
+        TypingUpdateEvent, TypingUser,
+    },
 };
 
 pub struct ActiveTimeline {
     pub room_id: String,
     pub timeline: Arc<Timeline>,
     pub watcher: JoinHandle<()>,
+    pub typing_watcher: JoinHandle<()>,
 }
 
 impl ActiveTimeline {
     pub fn abort(self) {
         self.watcher.abort();
+        self.typing_watcher.abort();
     }
 }
 
@@ -245,6 +255,24 @@ fn spawn_missing_reply_fetches(
     });
 }
 
+async fn resolve_member_name(
+    room: &Room,
+    user_id: &UserId,
+    cache: &mut HashMap<OwnedUserId, Option<String>>,
+) -> Option<String> {
+    if let Some(cached) = cache.get(user_id) {
+        return cached.clone();
+    }
+    let name = room
+        .get_member_no_sync(user_id)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|m| m.display_name().map(str::to_owned));
+    cache.insert(user_id.to_owned(), name.clone());
+    name
+}
+
 pub async fn open_room_timeline(
     app: AppHandle,
     room: Room,
@@ -252,10 +280,16 @@ pub async fn open_room_timeline(
 ) -> Result<(ActiveTimeline, Vec<TimelineItem>), String> {
     let room_id = room.room_id().to_string();
     let own_user_id: OwnedUserId = room.own_user_id().to_owned();
-    let timeline = Arc::new(room.timeline().await.map_err(|e| e.to_string())?);
+    let timeline = Arc::new(
+        room.timeline_builder()
+            .track_read_marker_and_receipts(TimelineReadReceiptTracking::MessageLikeEvents)
+            .build()
+            .await
+            .map_err(|e| e.to_string())?,
+    );
 
     let (initial_items, stream) = timeline.subscribe().await;
-    let mut mapped = map_timeline_items(&initial_items, &own_user_id);
+    let mut mapped = map_timeline_items(&room, &initial_items, &own_user_id).await;
 
     if mapped.len() < initial_limit as usize {
         let _ = timeline.paginate_backwards(initial_limit).await;
@@ -264,7 +298,7 @@ pub async fn open_room_timeline(
     let (refreshed_items, stream) = if mapped.len() < initial_limit as usize {
         drop(stream);
         let (items, next_stream) = timeline.subscribe().await;
-        mapped = map_timeline_items(&items, &own_user_id);
+        mapped = map_timeline_items(&room, &items, &own_user_id).await;
         (items, next_stream)
     } else {
         (initial_items, stream)
@@ -275,6 +309,8 @@ pub async fn open_room_timeline(
 
     let emit_room_id = room_id.clone();
     let watcher_timeline = timeline.clone();
+    let watcher_room = room.clone();
+    let watcher_app = app.clone();
     let watcher = tokio::spawn(async move {
         let mut items: Vector<Arc<SdkItem>> = refreshed_items;
         let mut stream = pin!(stream);
@@ -286,9 +322,34 @@ pub async fn open_room_timeline(
             spawn_missing_reply_fetches(&watcher_timeline, &items, &mut requested_replies);
             let payload = TimelineUpdateEvent {
                 room_id: emit_room_id.clone(),
-                items: map_timeline_items(&items, &own_user_id),
+                items: map_timeline_items(&watcher_room, &items, &own_user_id).await,
             };
-            let _ = app.emit("timeline_items", payload);
+            let _ = watcher_app.emit("timeline_items", payload);
+        }
+    });
+
+    let typing_room_id = room_id.clone();
+    let typing_room = room.clone();
+    let (typing_guard, mut typing_rx) = room.subscribe_to_typing_notifications();
+    let typing_watcher = tokio::spawn(async move {
+        let _guard = typing_guard;
+        let mut name_cache: HashMap<OwnedUserId, Option<String>> = HashMap::new();
+        while let Ok(user_ids) = typing_rx.recv().await {
+            let mut users = Vec::with_capacity(user_ids.len());
+            for uid in user_ids {
+                let display_name = resolve_member_name(&typing_room, &uid, &mut name_cache).await;
+                users.push(TypingUser {
+                    user_id: uid.to_string(),
+                    display_name,
+                });
+            }
+            let _ = app.emit(
+                "typing_update",
+                TypingUpdateEvent {
+                    room_id: typing_room_id.clone(),
+                    users,
+                },
+            );
         }
     });
 
@@ -297,13 +358,20 @@ pub async fn open_room_timeline(
             room_id,
             timeline,
             watcher,
+            typing_watcher,
         },
         mapped,
     ))
 }
 
-pub fn map_timeline_items(items: &Vector<Arc<SdkItem>>, own_user_id: &UserId) -> Vec<TimelineItem> {
+pub async fn map_timeline_items(
+    room: &Room,
+    items: &Vector<Arc<SdkItem>>,
+    own_user_id: &UserId,
+) -> Vec<TimelineItem> {
     let mut out = Vec::with_capacity(items.len());
+    let mut member_names: HashMap<OwnedUserId, Option<String>> = HashMap::new();
+    let queue_enabled = room.send_queue().is_enabled();
 
     for item in items.iter() {
         let TimelineItemKind::Event(ev) = item.kind() else {
@@ -618,11 +686,35 @@ pub fn map_timeline_items(items: &Vector<Arc<SdkItem>>, own_user_id: &UserId) ->
             })
             .collect();
 
-        let send_state = ev.send_state().map(|s| match s {
-            EventSendState::NotSentYet { .. } => "sending".to_owned(),
-            EventSendState::SendingFailed { .. } => "failed".to_owned(),
-            EventSendState::Sent { .. } => "sent".to_owned(),
-        });
+        let mut read_by = Vec::new();
+        for (reader_id, receipt) in ev.read_receipts() {
+            if reader_id.as_str() == own_user_id.as_str() {
+                continue;
+            }
+            let display_name = resolve_member_name(room, reader_id, &mut member_names).await;
+            read_by.push(ReadReceipt {
+                user_id: reader_id.to_string(),
+                display_name,
+                ts: receipt.ts.map(|t| u64::from(t.get()) as i64),
+            });
+        }
+
+        let local_echo_id = ev.transaction_id().map(|t| t.to_string());
+        let (send_state, send_error) = match ev.send_state() {
+            Some(EventSendState::NotSentYet { .. }) => (
+                Some(if queue_enabled { "sending" } else { "queued" }.to_owned()),
+                None,
+            ),
+            Some(EventSendState::SendingFailed {
+                error,
+                is_recoverable,
+            }) => (
+                Some(if *is_recoverable { "queued" } else { "failed" }.to_owned()),
+                Some(error.to_string()),
+            ),
+            Some(EventSendState::Sent { .. }) => (Some("sent".to_owned()), None),
+            None => (None, None),
+        };
 
         out.push(TimelineItem {
             event_id,
@@ -636,8 +728,11 @@ pub fn map_timeline_items(items: &Vector<Arc<SdkItem>>, own_user_id: &UserId) ->
             media,
             reply_to,
             reactions,
+            read_by,
             edited,
+            local_echo_id,
             send_state,
+            send_error,
         });
     }
 

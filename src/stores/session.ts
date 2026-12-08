@@ -1,6 +1,7 @@
 import { computed, ref } from "vue";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import {
+  cancelSend as ipcCancelSend,
   deleteMessage as ipcDeleteMessage,
   editMessage as ipcEditMessage,
   getFolders,
@@ -10,9 +11,11 @@ import {
   onRoomsUpdated,
   onSyncState,
   onTimelineItems,
+  onTypingUpdate,
   openRoom,
   paginateBack,
   restoreSession,
+  retrySend as ipcRetrySend,
   roomsSnapshot,
   saveFolders,
   sendMedia as ipcSendMedia,
@@ -22,11 +25,13 @@ import {
   setRoomArchived,
   setRoomMuted,
   setRoomPinned,
+  setTyping as ipcSetTyping,
   type Folder,
   type RoomSummary,
   type Session,
   type SyncStateEvent,
   type TimelineItem,
+  type TypingUser,
 } from "../lib/ipc";
 import {
   clearMediaCache,
@@ -48,6 +53,7 @@ const error = ref<string | null>(null);
 
 const selectedRoomId = ref<string | null>(null);
 const timelineItems = ref<TimelineItem[]>([]);
+const typingUsers = ref<TypingUser[]>([]);
 const timelineLoading = ref(false);
 const paginating = ref(false);
 const reachedStart = ref(false);
@@ -103,31 +109,38 @@ function bootstrap(): () => void {
     booting.value = true;
     error.value = null;
     try {
-      const [unlistenRooms, unlistenSync, unlistenTimeline] = await Promise.all([
-        onRoomsUpdated((next) => {
-          if (active) {
-            setRooms(next);
-          }
-        }),
-        onSyncState((next) => {
-          if (active) {
-            syncState.value = next;
-          }
-        }),
-        onTimelineItems((update) => {
-          if (active && update.room_id === selectedRoomId.value) {
-            timelineItems.value = update.items;
-          }
-        }),
-      ]);
+      const [unlistenRooms, unlistenSync, unlistenTimeline, unlistenTyping] =
+        await Promise.all([
+          onRoomsUpdated((next) => {
+            if (active) {
+              setRooms(next);
+            }
+          }),
+          onSyncState((next) => {
+            if (active) {
+              syncState.value = next;
+            }
+          }),
+          onTimelineItems((update) => {
+            if (active && update.room_id === selectedRoomId.value) {
+              timelineItems.value = update.items;
+            }
+          }),
+          onTypingUpdate((update) => {
+            if (active && update.room_id === selectedRoomId.value) {
+              typingUsers.value = update.users;
+            }
+          }),
+        ]);
 
       if (!active) {
         unlistenRooms();
         unlistenSync();
         unlistenTimeline();
+        unlistenTyping();
         return;
       }
-      unlisteners.push(unlistenRooms, unlistenSync, unlistenTimeline);
+      unlisteners.push(unlistenRooms, unlistenSync, unlistenTimeline, unlistenTyping);
 
       const restored = await restoreSession();
       if (!active) {
@@ -200,6 +213,7 @@ async function signOut(): Promise<void> {
     folders.value = [];
     selectedRoomId.value = null;
     timelineItems.value = [];
+    typingUsers.value = [];
     syncState.value = { state: "offline" };
   } catch (err) {
     error.value = formatError(err);
@@ -214,6 +228,7 @@ async function selectRoom(roomId: string): Promise<void> {
   }
   selectedRoomId.value = roomId;
   timelineItems.value = [];
+  typingUsers.value = [];
   timelineLoading.value = true;
   reachedStart.value = false;
   error.value = null;
@@ -238,6 +253,7 @@ async function selectRoom(roomId: string): Promise<void> {
 function clearSelectedRoom(): void {
   selectedRoomId.value = null;
   timelineItems.value = [];
+  typingUsers.value = [];
   timelineLoading.value = false;
   paginating.value = false;
   reachedStart.value = false;
@@ -415,6 +431,40 @@ async function deleteMessage(eventId: string): Promise<void> {
   }
 }
 
+async function retryMessageSend(localEchoId: string): Promise<void> {
+  const roomId = selectedRoomId.value;
+  if (!roomId || !localEchoId) {
+    return;
+  }
+  error.value = null;
+  try {
+    await ipcRetrySend(roomId, localEchoId);
+  } catch (err) {
+    error.value = formatError(err);
+  }
+}
+
+async function cancelMessageSend(localEchoId: string): Promise<void> {
+  const roomId = selectedRoomId.value;
+  if (!roomId || !localEchoId) {
+    return;
+  }
+  error.value = null;
+  try {
+    await ipcCancelSend(roomId, localEchoId);
+  } catch (err) {
+    error.value = formatError(err);
+  }
+}
+
+function sendTypingNotice(roomId: string, typing: boolean): void {
+  void ipcSetTyping(roomId, typing).catch(() => {});
+}
+
+function markRoomRead(roomId: string): void {
+  void markRead(roomId).catch(() => {});
+}
+
 function patchRoom(roomId: string, patch: Partial<RoomSummary>): void {
   const next = rooms.value.map((r) =>
     r.room_id === roomId ? { ...r, ...patch } : r,
@@ -543,6 +593,7 @@ export function useSessionStore() {
     selectedRoomId,
     selectedRoom,
     timelineItems,
+    typingUsers,
     timelineLoading,
     paginating,
     reachedStart,
@@ -559,6 +610,10 @@ export function useSessionStore() {
     toggleReaction,
     editMessage,
     deleteMessage,
+    retryMessageSend,
+    cancelMessageSend,
+    sendTypingNotice,
+    markRoomRead,
     togglePin,
     toggleArchive,
     toggleMute,

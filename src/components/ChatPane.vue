@@ -10,6 +10,8 @@ import ArrowUp02Icon from "@hugeicons/core-free-icons/ArrowUp02Icon";
 import Attachment01Icon from "@hugeicons/core-free-icons/Attachment01Icon";
 import BubbleChatIcon from "@hugeicons/core-free-icons/BubbleChatIcon";
 import Cancel01Icon from "@hugeicons/core-free-icons/Cancel01Icon";
+import Clock01Icon from "@hugeicons/core-free-icons/Clock01Icon";
+import CloudOffIcon from "@hugeicons/core-free-icons/CloudOffIcon";
 import Copy01Icon from "@hugeicons/core-free-icons/Copy01Icon";
 import Delete02Icon from "@hugeicons/core-free-icons/Delete02Icon";
 import File01Icon from "@hugeicons/core-free-icons/File01Icon";
@@ -24,8 +26,10 @@ import PauseIcon from "@hugeicons/core-free-icons/PauseIcon";
 import PencilEdit01Icon from "@hugeicons/core-free-icons/PencilEdit01Icon";
 import PinIcon from "@hugeicons/core-free-icons/PinIcon";
 import PinOffIcon from "@hugeicons/core-free-icons/PinOffIcon";
+import RefreshIcon from "@hugeicons/core-free-icons/RefreshIcon";
 import SmileIcon from "@hugeicons/core-free-icons/SmileIcon";
 import Tick02Icon from "@hugeicons/core-free-icons/Tick02Icon";
+import TickDouble02Icon from "@hugeicons/core-free-icons/TickDouble02Icon";
 import Video01Icon from "@hugeicons/core-free-icons/Video01Icon";
 import {
   checkPermission as checkMicPermission,
@@ -42,7 +46,9 @@ import {
   type Folder,
   type ReplyTo,
   type RoomSummary,
+  type SyncStateEvent,
   type TimelineItem,
+  type TypingUser,
 } from "@/lib/ipc";
 import {
   dateKey,
@@ -114,6 +120,8 @@ const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🙏"] as co
 const props = defineProps<{
   room: RoomSummary | null;
   items: TimelineItem[];
+  typingUsers: TypingUser[];
+  syncState: SyncStateEvent;
   folders: Folder[];
   loading: boolean;
   paginating: boolean;
@@ -130,6 +138,10 @@ const emit = defineEmits<{
   (e: "react", eventId: string, key: string): void;
   (e: "edit", eventId: string, body: string): void;
   (e: "delete", eventId: string): void;
+  (e: "retry-send", localEchoId: string): void;
+  (e: "cancel-send", localEchoId: string): void;
+  (e: "typing", roomId: string, typing: boolean): void;
+  (e: "mark-read", roomId: string): void;
   (e: "load-older"): void;
   (e: "toggle-pin", roomId: string): void;
   (e: "toggle-mute", roomId: string): void;
@@ -162,6 +174,10 @@ let recordingTimer: number | null = null;
 let recordingStartedAt = 0;
 let recordingAccumulatedMs = 0;
 let recordingOutputBase: string | null = null;
+let typingStopTimer: number | null = null;
+let lastTypingSentAt = 0;
+let typingActiveRoomId: string | null = null;
+let lastMarkedEventId: string | null = null;
 
 let pinnedToBottom = true;
 let pendingAnchor: ScrollAnchor | null = null;
@@ -171,6 +187,135 @@ let dragDepth = 0;
 const roomTitle = computed(() =>
   props.room ? props.room.name || props.room.room_id : "",
 );
+
+function formatUserLabel(userId: string, displayName?: string): string {
+  const trimmed = displayName?.trim();
+  if (trimmed) {
+    return trimmed;
+  }
+  const stripped = userId.startsWith("@") ? userId.slice(1) : userId;
+  const colon = stripped.indexOf(":");
+  return colon > 0 ? stripped.slice(0, colon) : stripped || "Someone";
+}
+
+const typingSubtitle = computed(() => {
+  const list = props.typingUsers;
+  if (!list || list.length === 0) {
+    return "";
+  }
+  if (props.room?.is_dm && list.length === 1) {
+    return "typing...";
+  }
+  const names = list.map((u) => formatUserLabel(u.user_id, u.display_name));
+  if (names.length === 1) {
+    return `${names[0]} is typing...`;
+  }
+  if (names.length === 2) {
+    return `${names[0]} and ${names[1]} are typing...`;
+  }
+  return `${names.length} people are typing...`;
+});
+
+const readStatusMap = computed(() => {
+  const readEventIds = new Set<string>();
+  let latestReadOwnId: string | null = null;
+  let latestReaders: string[] = [];
+  const seenReaderIds = new Set<string>();
+
+  for (let i = props.items.length - 1; i >= 0; i -= 1) {
+    const item = props.items[i];
+    if (!item) continue;
+    for (const receipt of item.read_by ?? []) {
+      if (!seenReaderIds.has(receipt.user_id)) {
+        seenReaderIds.add(receipt.user_id);
+        latestReaders.push(formatUserLabel(receipt.user_id, receipt.display_name));
+      }
+    }
+    if (
+      seenReaderIds.size > 0 &&
+      item.is_own &&
+      item.kind !== "redacted" &&
+      item.event_id.startsWith("$")
+    ) {
+      readEventIds.add(item.event_id);
+      if (latestReadOwnId === null) {
+        latestReadOwnId = item.event_id;
+      }
+    }
+  }
+
+  return { readEventIds, latestReadOwnId, latestReaders };
+});
+
+watch(
+  () => {
+    const last = props.items[props.items.length - 1];
+    return [props.room?.room_id ?? null, last?.event_id ?? null, last?.is_own ?? true] as const;
+  },
+  ([roomId, eventId, isOwn]) => {
+    if (
+      !roomId ||
+      !eventId ||
+      isOwn ||
+      !eventId.startsWith("$") ||
+      !pinnedToBottom ||
+      eventId === lastMarkedEventId
+    ) {
+      return;
+    }
+    if (typeof document !== "undefined" && document.hidden) {
+      return;
+    }
+    lastMarkedEventId = eventId;
+    emit("mark-read", roomId);
+  },
+);
+
+function readReceiptLabel(readers: string[]): string {
+  if (props.room?.is_dm || readers.length <= 1) {
+    return props.room?.is_dm || readers.length === 0
+      ? "Read"
+      : `Read by ${readers[0]}`;
+  }
+  return `Read by ${readers.length}`;
+}
+
+function clearTypingNotice(): void {
+  if (typingStopTimer !== null) {
+    window.clearTimeout(typingStopTimer);
+    typingStopTimer = null;
+  }
+  if (typingActiveRoomId) {
+    const prevRoom = typingActiveRoomId;
+    typingActiveRoomId = null;
+    lastTypingSentAt = 0;
+    emit("typing", prevRoom, false);
+  }
+}
+
+function handleComposerTyping(): void {
+  const roomId = props.room?.room_id;
+  if (!roomId || editTarget.value) {
+    clearTypingNotice();
+    return;
+  }
+  if (draft.value.trim().length === 0) {
+    clearTypingNotice();
+    return;
+  }
+  const now = Date.now();
+  if (typingActiveRoomId !== roomId || now - lastTypingSentAt > 4000) {
+    typingActiveRoomId = roomId;
+    lastTypingSentAt = now;
+    emit("typing", roomId, true);
+  }
+  if (typingStopTimer !== null) {
+    window.clearTimeout(typingStopTimer);
+  }
+  typingStopTimer = window.setTimeout(() => {
+    clearTypingNotice();
+  }, 4500);
+}
 
 const roomSubtitle = computed(() => {
   if (!props.room) {
@@ -365,6 +510,7 @@ async function finishVoiceRecording(): Promise<void> {
 }
 
 onUnmounted(() => {
+  clearTypingNotice();
   void discardVoiceRecording();
 });
 
@@ -537,6 +683,7 @@ function showInlineMeta(entry: GroupedTimelineEntry): boolean {
   return (
     entry.isLast ||
     entry.item.edited ||
+    entry.item.send_state === "queued" ||
     entry.item.send_state === "sending" ||
     entry.item.send_state === "failed"
   );
@@ -924,6 +1071,7 @@ function handleSend(): void {
   }
 
   const replyId = replyTarget.value?.event_id;
+  clearTypingNotice();
   replyTarget.value = null;
   draft.value = "";
   resetComposerHeight();
@@ -1007,8 +1155,10 @@ watch(
     showJumpButton.value = false;
     pinnedToBottom = true;
     replyTarget.value = null;
+    clearTypingNotice();
     clearPendingFile();
     void discardVoiceRecording();
+    lastMarkedEventId = null;
     lightboxItem.value = null;
     activeVideoControls.value = {};
     dragDepth = 0;
@@ -1151,8 +1301,11 @@ watch(
                 <h2 class="text-[0.9375rem] font-semibold tracking-[-0.01em] text-foreground truncate leading-tight">
                   {{ roomTitle }}
                 </h2>
-                <span class="text-[0.75rem] text-muted-foreground truncate leading-tight">
-                  {{ roomSubtitle }}
+                <span
+                  class="text-[0.75rem] truncate leading-tight"
+                  :class="typingSubtitle ? 'text-accent-text font-medium' : 'text-muted-foreground'"
+                >
+                  {{ typingSubtitle || roomSubtitle }}
                 </span>
               </div>
             </div>
@@ -1802,16 +1955,52 @@ watch(
                               ]"
                             >
                               <span v-if="entry.item.edited">edited</span>
-                              <span v-if="entry.item.send_state === 'sending'">sending...</span>
                               <span
-                                v-else-if="entry.item.send_state === 'failed'"
-                                class="rounded px-1.5 py-0.5 text-[0.6875rem] font-semibold bg-destructive-subtle text-destructive"
+                                v-if="entry.item.send_state === 'queued'"
+                                :title="entry.item.send_error || 'Queued until back online'"
+                                class="inline-flex items-center gap-0.5"
                               >
-                                Failed
+                                <HugeiconsIcon
+                                  :icon="Clock01Icon"
+                                  :size="11"
+                                  :stroke-width="2"
+                                  aria-hidden="true"
+                                />
+                                <span>Queued</span>
+                              </span>
+                              <span
+                                v-else-if="entry.item.send_state === 'sending'"
+                                class="inline-flex items-center gap-0.5"
+                              >
+                                <HugeiconsIcon
+                                  :icon="Clock01Icon"
+                                  :size="11"
+                                  :stroke-width="2"
+                                  aria-hidden="true"
+                                />
+                                <span>Sending</span>
                               </span>
                               <time :datetime="toIsoString(entry.item.ts)">
                                 {{ formatTime(entry.item.ts) }}
                               </time>
+                              <HugeiconsIcon
+                                v-if="
+                                  entry.item.is_own &&
+                                  entry.item.kind !== 'redacted' &&
+                                  entry.item.event_id.startsWith('$') &&
+                                  entry.item.send_state !== 'queued' &&
+                                  entry.item.send_state !== 'sending' &&
+                                  entry.item.send_state !== 'failed'
+                                "
+                                :icon="
+                                  readStatusMap.readEventIds.has(entry.item.event_id)
+                                    ? TickDouble02Icon
+                                    : Tick02Icon
+                                "
+                                :size="13"
+                                :stroke-width="2"
+                                aria-hidden="true"
+                              />
                             </div>
                           </div>
                         </ContextMenuTrigger>
@@ -2073,6 +2262,79 @@ watch(
                         <span>{{ reaction.count }}</span>
                       </button>
                     </div>
+
+                    <div
+                      v-if="entry.item.is_own && entry.item.send_state === 'failed'"
+                      role="alert"
+                      class="mt-1 flex items-center justify-end gap-2 px-1 text-[0.75rem] text-destructive"
+                    >
+                      <span
+                        class="inline-flex items-center gap-1 font-medium"
+                        :title="entry.item.send_error || 'Message could not be delivered'"
+                      >
+                        <HugeiconsIcon
+                          :icon="AlertCircleIcon"
+                          :size="13"
+                          :stroke-width="1.9"
+                          aria-hidden="true"
+                        />
+                        <span>Not delivered</span>
+                      </span>
+                      <button
+                        v-if="entry.item.local_echo_id"
+                        type="button"
+                        class="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-medium text-foreground hover:bg-row-hover focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+                        @click="emit('retry-send', entry.item.local_echo_id)"
+                      >
+                        <HugeiconsIcon
+                          :icon="RefreshIcon"
+                          :size="12"
+                          :stroke-width="2"
+                          aria-hidden="true"
+                        />
+                        <span>Retry</span>
+                      </button>
+                      <button
+                        v-if="entry.item.local_echo_id"
+                        type="button"
+                        class="rounded-md px-1.5 py-0.5 text-muted-foreground hover:bg-row-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+                        @click="emit('cancel-send', entry.item.local_echo_id)"
+                      >
+                        Discard
+                      </button>
+                    </div>
+
+                    <div
+                      v-else-if="
+                        entry.item.is_own &&
+                        entry.item.send_state === 'queued' &&
+                        syncState.state === 'running' &&
+                        entry.item.local_echo_id
+                      "
+                      class="mt-1 flex items-center justify-end gap-2 px-1 text-[0.6875rem] text-muted-foreground"
+                    >
+                      <span :title="entry.item.send_error || 'Pending retry'">
+                        Waiting to send
+                      </span>
+                      <button
+                        type="button"
+                        class="font-medium text-accent-text hover:underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+                        @click="emit('retry-send', entry.item.local_echo_id)"
+                      >
+                        Retry now
+                      </button>
+                    </div>
+
+                    <div
+                      v-else-if="
+                        entry.item.is_own &&
+                        readStatusMap.latestReadOwnId === entry.item.event_id
+                      "
+                      :title="readStatusMap.latestReaders.join(', ')"
+                      class="mt-0.5 px-1 text-right text-[0.6875rem] font-medium leading-tight text-muted-foreground"
+                    >
+                      {{ readReceiptLabel(readStatusMap.latestReaders) }}
+                    </div>
                   </div>
                 </template>
               </div>
@@ -2136,6 +2398,27 @@ watch(
                 aria-hidden="true"
               />
             </button>
+          </div>
+
+          <div
+            v-if="syncState.state !== 'running'"
+            role="status"
+            class="mb-2 flex items-center gap-2 rounded-[10px] border border-border bg-sidebar px-3 py-1.5 text-[0.75rem] text-muted-foreground"
+          >
+            <HugeiconsIcon
+              :icon="CloudOffIcon"
+              :size="14"
+              :stroke-width="1.75"
+              class="shrink-0"
+              aria-hidden="true"
+            />
+            <span class="min-w-0 truncate">
+              {{
+                syncState.state === "offline"
+                  ? "Offline. Messages will send when you reconnect."
+                  : syncState.detail || "Reconnecting to homeserver. Messages stay queued."
+              }}
+            </span>
           </div>
 
           <div
@@ -2335,7 +2618,7 @@ watch(
               :disabled="sending"
               class="flex-1 min-w-0 min-h-[36px] md:min-h-[32px] max-h-[120px] resize-none bg-transparent py-[7px] md:py-[6px] text-[0.9375rem] md:text-[0.875rem] leading-[22px] md:leading-[20px] text-foreground placeholder:text-muted-foreground overflow-y-auto focus-visible:outline-none"
               :class="editTarget ? 'pl-2.5' : undefined"
-              @input="resizeComposer"
+              @input="resizeComposer(); handleComposerTyping()"
               @keydown="handleKeydown"
               @paste="handlePaste"
             ></textarea>

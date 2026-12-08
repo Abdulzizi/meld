@@ -60,6 +60,28 @@ pub struct ReactionGroup {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReadReceipt {
+    pub user_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ts: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TypingUser {
+    pub user_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TypingUpdateEvent {
+    pub room_id: String,
+    pub users: Vec<TypingUser>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MediaAttachment {
     pub source: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -103,9 +125,14 @@ pub struct TimelineItem {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reply_to: Option<ReplyTo>,
     pub reactions: Vec<ReactionGroup>,
+    pub read_by: Vec<ReadReceipt>,
     pub edited: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub local_echo_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub send_state: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub send_error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

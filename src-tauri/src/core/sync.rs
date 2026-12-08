@@ -176,14 +176,24 @@ pub async fn collect_joined_summaries(
     summaries
 }
 
-pub fn spawn_sync_state_watcher(app: AppHandle, sync_service: &SyncService) -> JoinHandle<()> {
+pub fn spawn_sync_state_watcher(
+    app: AppHandle,
+    client: Client,
+    sync_service: &SyncService,
+) -> JoinHandle<()> {
     let mut state_sub = sync_service.state();
 
     tokio::spawn(async move {
-        let initial = map_sync_state(state_sub.get());
-        let _ = app.emit("sync_state", initial);
+        let initial_state = state_sub.get();
+        if matches!(initial_state, State::Running) {
+            client.send_queue().set_enabled(true).await;
+        }
+        let _ = app.emit("sync_state", map_sync_state(initial_state));
 
         while let Some(state) = state_sub.next().await {
+            if matches!(state, State::Running) {
+                client.send_queue().set_enabled(true).await;
+            }
             let payload = map_sync_state(state);
             let _ = app.emit("sync_state", payload);
         }

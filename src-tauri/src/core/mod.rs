@@ -94,7 +94,7 @@ pub async fn start_active_session(
     let bridge_cache = Arc::new(RwLock::new(load_bridge_cache(&cache_path)));
     let probing = Arc::new(Mutex::new(HashSet::new()));
 
-    let sync_state_task = spawn_sync_state_watcher(app.clone(), &sync_service);
+    let sync_state_task = spawn_sync_state_watcher(app.clone(), client.clone(), &sync_service);
     let (probe_tx, probe_task) = spawn_bridge_probe_worker(
         app.clone(),
         client.clone(),
