@@ -32,6 +32,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: "open-lightbox", item: TimelineItem): void;
+  (e: "video-controls", active: boolean): void;
 }>();
 
 const rootEl = ref<HTMLElement | null>(null);
@@ -81,6 +82,12 @@ const shouldAutoLoadGifVideo = computed(
     (media.value?.size === undefined ||
       media.value.size <= GIF_AUTOLOAD_MAX_BYTES),
 );
+const hasNativeVideoControls = computed(
+  () =>
+    props.item.kind === "video" &&
+    Boolean(fullUrl.value) &&
+    (!media.value?.is_gif || reducedMotion.value),
+);
 
 const stickerBox = computed(() => {
   const maxDim = 168;
@@ -103,18 +110,31 @@ const stickerBox = computed(() => {
   return { width: scaledW, height: scaledH };
 });
 
-const frameAspectRatio = computed(() => {
+const frameBoxStyle = computed(() => {
+  const maxW = props.item.kind === "video" ? 320 : 300;
+  const maxH = 360;
+  const minW = 168;
   const w = media.value?.width;
   const h = media.value?.height;
   if (!w || !h || w <= 0 || h <= 0) {
-    return props.item.kind === "video" ? 16 / 9 : 4 / 3;
+    const ratio = props.item.kind === "video" ? 16 / 9 : 4 / 3;
+    return {
+      width: `min(${maxW}px, 68vw)`,
+      aspectRatio: String(ratio),
+    };
   }
-  return Math.min(2.2, Math.max(0.6, w / h));
+  const clampedRatio = Math.min(2.2, Math.max(0.45, w / h));
+  let targetW = maxW;
+  let targetH = targetW / clampedRatio;
+  if (targetH > maxH) {
+    targetH = maxH;
+    targetW = Math.max(minW, Math.round(targetH * clampedRatio));
+  }
+  return {
+    width: `min(${Math.round(targetW)}px, 68vw)`,
+    aspectRatio: String(clampedRatio),
+  };
 });
-
-const frameStyle = computed(() => ({
-  aspectRatio: String(frameAspectRatio.value),
-}));
 
 const displayFilename = computed(
   () =>
@@ -439,6 +459,13 @@ onUnmounted(() => {
   observer?.disconnect();
   observer = null;
   tokenCounter += 1;
+  if (hasNativeVideoControls.value) {
+    emit("video-controls", false);
+  }
+});
+
+watch(hasNativeVideoControls, (active) => {
+  emit("video-controls", active);
 });
 
 watch(
@@ -578,8 +605,8 @@ watch(
 
       <div
         v-else
-        class="relative w-[min(268px,64vw)] sm:w-[300px] max-w-full max-h-[360px] overflow-hidden rounded-[14px] bg-sidebar/70"
-        :style="frameStyle"
+        class="relative min-w-full max-w-full max-h-[360px] overflow-hidden bg-sidebar/70"
+        :style="frameBoxStyle"
       >
         <button
           v-if="previewUrl"
@@ -593,7 +620,7 @@ watch(
             :alt="item.body || displayFilename"
             :width="media.width"
             :height="media.height"
-            class="h-full w-full object-cover"
+            class="block h-full w-full object-cover"
             @error="previewError = true"
           />
         </button>
@@ -625,7 +652,7 @@ watch(
 
         <span
           v-if="media.is_gif"
-          class="pointer-events-none absolute left-2 top-2 rounded-md bg-black/70 px-1.5 py-0.5 text-[0.6875rem] font-semibold leading-none text-white"
+          class="pointer-events-none absolute left-2 top-2 rounded-full bg-black/65 px-2 py-0.5 text-[0.6875rem] font-semibold leading-none text-white"
         >
           GIF
         </span>
@@ -648,8 +675,8 @@ watch(
 
       <div
         v-else
-        class="relative w-[min(268px,64vw)] sm:w-[320px] max-w-full max-h-[360px] overflow-hidden rounded-[14px] bg-black"
-        :style="frameStyle"
+        class="relative min-w-full max-w-full max-h-[360px] overflow-hidden bg-black"
+        :style="frameBoxStyle"
       >
         <video
           v-if="fullUrl && media.is_gif"
@@ -722,8 +749,8 @@ watch(
         </template>
 
         <span
-          v-if="videoBadgeLine && (!fullUrl || media.is_gif)"
-          class="pointer-events-none absolute bottom-2 left-2 rounded-md bg-black/75 px-2 py-0.5 text-[0.6875rem] font-medium leading-none text-white tabular-nums"
+          v-if="videoBadgeLine && !hasNativeVideoControls"
+          class="pointer-events-none absolute bottom-2 left-2 max-w-[calc(100%-5.25rem)] truncate rounded-full bg-black/65 px-2 py-1 text-[0.6875rem] font-medium leading-none text-white tabular-nums"
         >
           {{ videoBadgeLine }}
         </span>

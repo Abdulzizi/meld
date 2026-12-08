@@ -1,22 +1,26 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { HugeiconsIcon } from "@hugeicons/vue";
-import Download01Icon from "@hugeicons/core-free-icons/Download01Icon";
-import RefreshIcon from "@hugeicons/core-free-icons/RefreshIcon";
-import { Button } from "@/components/ui/button";
 import {
-  Dialog,
+  DialogClose,
   DialogContent,
   DialogDescription,
-  DialogHeader,
+  DialogOverlay,
+  DialogPortal,
+  DialogRoot,
   DialogTitle,
-} from "@/components/ui/dialog";
+} from "reka-ui";
+import { HugeiconsIcon } from "@hugeicons/vue";
+import Cancel01Icon from "@hugeicons/core-free-icons/Cancel01Icon";
+import Download01Icon from "@hugeicons/core-free-icons/Download01Icon";
+import RefreshIcon from "@hugeicons/core-free-icons/RefreshIcon";
 import type { TimelineItem } from "@/lib/ipc";
 import {
   downloadMediaFile,
   formatFileSize,
   loadMediaUrl,
 } from "@/lib/media";
+
+const GENERIC_IMAGE_NAME = /^(image|photo|img|picture|media)\.[a-z0-9]{2,5}$/i;
 
 const props = defineProps<{
   item: TimelineItem | null;
@@ -33,9 +37,17 @@ const downloading = ref(false);
 
 let loadToken = 0;
 
-const filename = computed(
-  () => props.item?.media?.filename?.trim() || "image",
+const downloadFilename = computed(
+  () => props.item?.media?.filename?.trim() || "image.jpg",
 );
+
+const visibleFilename = computed(() => {
+  const raw = props.item?.media?.filename?.trim() ?? "";
+  if (!raw || GENERIC_IMAGE_NAME.test(raw)) {
+    return "";
+  }
+  return raw;
+});
 
 const details = computed(() => {
   const media = props.item?.media;
@@ -43,6 +55,9 @@ const details = computed(() => {
     return "";
   }
   const parts: string[] = [];
+  if (visibleFilename.value) {
+    parts.push(visibleFilename.value);
+  }
   if (media.width && media.height) {
     parts.push(`${media.width} x ${media.height}`);
   }
@@ -52,6 +67,8 @@ const details = computed(() => {
   }
   return parts.join(" · ");
 });
+
+const caption = computed(() => props.item?.body?.trim() ?? "");
 
 function loadFull(): void {
   const media = props.item?.media;
@@ -92,10 +109,10 @@ async function handleDownload(): Promise<void> {
   }
   downloading.value = true;
   try {
-    await downloadMediaFile(media.source, filename.value, media.mime);
+    await downloadMediaFile(media.source, downloadFilename.value, media.mime);
   } catch (err) {
     error.value =
-      err instanceof Error ? err.message : "Could not download file.";
+      err instanceof Error ? err.message : "Could not download photo.";
   } finally {
     downloading.value = false;
   }
@@ -118,93 +135,125 @@ watch(
 </script>
 
 <template>
-  <Dialog
+  <DialogRoot
     :open="Boolean(item)"
     @update:open="(open) => { if (!open) emit('close'); }"
   >
-    <DialogContent
-      class="w-[calc(100%-1.5rem)] max-w-[920px] max-h-[calc(100dvh-2rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] gap-3 p-4 sm:p-5"
-    >
-      <DialogHeader class="pr-10">
-        <div class="flex items-center justify-between gap-3">
-          <div class="min-w-0 flex-1">
-            <DialogTitle class="text-[0.9375rem] font-semibold truncate">
-              {{ filename }}
-            </DialogTitle>
-            <DialogDescription
-              v-if="details"
-              class="text-[0.75rem] text-muted-foreground tabular-nums"
-            >
-              {{ details }}
-            </DialogDescription>
-            <DialogDescription v-else class="sr-only">
-              Full resolution photo preview
-            </DialogDescription>
-          </div>
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            :disabled="downloading || !item?.media?.source"
-            @click="handleDownload"
-          >
-            <HugeiconsIcon
-              :icon="Download01Icon"
-              :size="15"
-              :stroke-width="1.75"
-              aria-hidden="true"
-            />
-            <span>{{ downloading ? "Saving..." : "Download" }}</span>
-          </Button>
-        </div>
-      </DialogHeader>
-
-      <div
-        class="flex min-h-[220px] max-h-[70dvh] w-full items-center justify-center overflow-hidden rounded-[12px] border border-border bg-sidebar"
+    <DialogPortal>
+      <DialogOverlay
+        class="fixed inset-0 z-50 bg-black/90 motion-safe:data-[state=open]:animate-in motion-safe:data-[state=closed]:animate-out motion-safe:data-[state=closed]:fade-out-0 motion-safe:data-[state=open]:fade-in-0 duration-150"
+      />
+      <DialogContent
+        class="fixed inset-0 z-50 flex flex-col justify-between outline-none pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] motion-safe:data-[state=open]:animate-in motion-safe:data-[state=closed]:animate-out motion-safe:data-[state=closed]:fade-out-0 motion-safe:data-[state=open]:fade-in-0 duration-150"
+        @click.self="emit('close')"
       >
-        <p
-          v-if="loading"
-          role="status"
-          class="text-[0.8125rem] text-muted-foreground"
-        >
-          Loading full photo...
-        </p>
+        <DialogTitle class="sr-only">
+          {{ visibleFilename || "Photo preview" }}
+        </DialogTitle>
+        <DialogDescription class="sr-only">
+          {{ details || "Full resolution photo preview" }}
+        </DialogDescription>
 
         <div
-          v-else-if="error"
-          role="alert"
-          class="flex flex-col items-center gap-2.5 p-6 text-center"
+          class="flex h-14 shrink-0 items-center justify-between gap-3 px-4"
+          @click.self="emit('close')"
         >
-          <p class="text-[0.8125rem] text-destructive [overflow-wrap:anywhere]">
-            {{ error }}
-          </p>
-          <Button type="button" variant="outline" size="sm" @click="loadFull">
-            <HugeiconsIcon
-              :icon="RefreshIcon"
-              :size="15"
-              :stroke-width="1.75"
-              aria-hidden="true"
-            />
-            <span>Retry</span>
-          </Button>
+          <span
+            v-if="details"
+            class="min-w-0 truncate text-[0.8125rem] text-white/80 tabular-nums select-none"
+          >
+            {{ details }}
+          </span>
+          <span v-else />
+
+          <div class="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              :disabled="downloading || !item?.media?.source"
+              :aria-label="downloading ? 'Saving photo' : 'Download photo'"
+              :title="downloading ? 'Saving photo' : 'Download photo'"
+              class="inline-flex h-11 w-11 md:h-9 md:w-9 items-center justify-center rounded-full bg-white/14 text-white transition-colors duration-150 hover:bg-white/24 active:bg-white/30 disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+              @click="handleDownload"
+            >
+              <HugeiconsIcon
+                :icon="Download01Icon"
+                :size="18"
+                :stroke-width="1.75"
+                aria-hidden="true"
+              />
+            </button>
+            <DialogClose
+              aria-label="Close photo preview"
+              title="Close"
+              class="inline-flex h-11 w-11 md:h-9 md:w-9 items-center justify-center rounded-full bg-white/14 text-white transition-colors duration-150 hover:bg-white/24 active:bg-white/30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+            >
+              <HugeiconsIcon
+                :icon="Cancel01Icon"
+                :size="18"
+                :stroke-width="1.75"
+                aria-hidden="true"
+              />
+            </DialogClose>
+          </div>
         </div>
 
-        <img
-          v-else-if="fullUrl"
-          :src="fullUrl"
-          :alt="item?.body || filename"
-          :width="item?.media?.width"
-          :height="item?.media?.height"
-          class="max-h-[70dvh] w-auto max-w-full object-contain"
-        />
-      </div>
+        <div
+          class="flex flex-1 min-h-0 items-center justify-center px-4 py-2 sm:px-8"
+          @click.self="emit('close')"
+        >
+          <p
+            v-if="loading"
+            role="status"
+            class="text-[0.875rem] text-white/80"
+          >
+            Loading photo...
+          </p>
 
-      <p
-        v-if="item?.body && item.body.trim().length > 0"
-        class="text-[0.875rem] leading-[1.42] text-foreground whitespace-pre-wrap [overflow-wrap:anywhere]"
-      >
-        {{ item.body }}
-      </p>
-    </DialogContent>
-  </Dialog>
+          <div
+            v-else-if="error"
+            role="alert"
+            class="flex flex-col items-center gap-3 rounded-[14px] bg-white/10 px-6 py-5 text-center text-white"
+          >
+            <p class="max-w-[320px] text-[0.8125rem] [overflow-wrap:anywhere]">
+              {{ error }}
+            </p>
+            <button
+              type="button"
+              class="inline-flex h-9 items-center gap-1.5 rounded-full bg-white/18 px-3.5 text-[0.8125rem] font-medium text-white transition-colors hover:bg-white/28 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+              @click="loadFull"
+            >
+              <HugeiconsIcon
+                :icon="RefreshIcon"
+                :size="15"
+                :stroke-width="1.75"
+                aria-hidden="true"
+              />
+              <span>Retry</span>
+            </button>
+          </div>
+
+          <img
+            v-else-if="fullUrl"
+            :src="fullUrl"
+            :alt="caption || visibleFilename || 'Photo'"
+            :width="item?.media?.width"
+            :height="item?.media?.height"
+            class="block max-h-full max-w-full w-auto h-auto rounded-[10px] object-contain shadow-[0_20px_60px_rgba(0,0,0,0.6)] select-none"
+          />
+        </div>
+
+        <div
+          class="flex min-h-10 shrink-0 items-center justify-center px-6 pb-4 pt-1"
+          @click.self="emit('close')"
+        >
+          <p
+            v-if="caption"
+            class="max-w-[600px] text-center text-[0.875rem] leading-[1.45] text-white whitespace-pre-wrap [overflow-wrap:anywhere]"
+          >
+            {{ caption }}
+          </p>
+        </div>
+      </DialogContent>
+    </DialogPortal>
+  </DialogRoot>
 </template>

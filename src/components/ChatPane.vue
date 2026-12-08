@@ -128,6 +128,7 @@ const replyTarget = ref<TimelineItem | null>(null);
 const editTarget = ref<TimelineItem | null>(null);
 const deleteTarget = ref<TimelineItem | null>(null);
 const lightboxItem = ref<TimelineItem | null>(null);
+const activeVideoControls = ref<Record<string, boolean>>({});
 const pendingFile = ref<File | null>(null);
 const pendingPreviewUrl = ref<string | null>(null);
 const pendingMime = ref("");
@@ -244,6 +245,14 @@ function isFramedVisual(item: TimelineItem): boolean {
   return (item.kind === "image" || item.kind === "video") && Boolean(item.media);
 }
 
+function isStandaloneVisual(item: TimelineItem): boolean {
+  return (
+    isFramedVisual(item) &&
+    !hasMediaCaption(item) &&
+    !item.reply_to
+  );
+}
+
 function hasMediaCaption(item: TimelineItem): boolean {
   return (
     (item.kind === "image" ||
@@ -302,7 +311,29 @@ const groupedItems = computed<GroupedTimelineEntry[]>(() => {
   return result;
 });
 
+function setVideoControls(eventId: string, active: boolean): void {
+  if (active) {
+    activeVideoControls.value = {
+      ...activeVideoControls.value,
+      [eventId]: true,
+    };
+    return;
+  }
+  if (!activeVideoControls.value[eventId]) {
+    return;
+  }
+  const next = { ...activeVideoControls.value };
+  delete next[eventId];
+  activeVideoControls.value = next;
+}
+
 function showInlineMeta(entry: GroupedTimelineEntry): boolean {
+  if (
+    isStandaloneVisual(entry.item) &&
+    activeVideoControls.value[entry.item.event_id]
+  ) {
+    return false;
+  }
   return (
     entry.isLast ||
     entry.item.edited ||
@@ -341,11 +372,19 @@ function bubbleSurfaceClass(item: TimelineItem): string {
   if (item.kind === "redacted") {
     return "bg-sidebar border border-border text-muted-foreground px-3.5 py-2";
   }
-  const pad = isFramedVisual(item) ? "p-1" : "px-3.5 py-2";
-  if (item.is_own) {
-    return `bg-primary text-primary-foreground ${pad}`;
+  if (isStandaloneVisual(item)) {
+    return "relative overflow-hidden p-0 bg-transparent border border-border";
   }
-  return `bg-bubble-in text-bubble-in-foreground ${pad}`;
+  if (isFramedVisual(item)) {
+    const surface = item.is_own
+      ? "bg-primary text-primary-foreground"
+      : "bg-bubble-in text-bubble-in-foreground";
+    return `w-min overflow-hidden p-0 ${surface}`;
+  }
+  if (item.is_own) {
+    return "bg-primary text-primary-foreground px-3.5 py-2";
+  }
+  return "bg-bubble-in text-bubble-in-foreground px-3.5 py-2";
 }
 
 function mediaDescriptor(kind: TimelineItem["kind"]): MediaDescriptor {
@@ -770,6 +809,7 @@ watch(
     replyTarget.value = null;
     clearPendingFile();
     lightboxItem.value = null;
+    activeVideoControls.value = {};
     dragDepth = 0;
     dragActive.value = false;
     if (editTarget.value !== null) {
@@ -1467,9 +1507,9 @@ watch(
                             <button
                               v-if="entry.item.reply_to && entry.item.kind !== 'redacted'"
                               type="button"
-                              class="w-full text-left mb-1.5 rounded-[10px] border-l-2 px-2.5 py-1.5 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+                              class="min-w-0 text-left rounded-[10px] border-l-2 px-2.5 py-1.5 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
                               :class="[
-                                isFramedVisual(entry.item) ? 'w-auto mx-1 mt-1' : undefined,
+                                isFramedVisual(entry.item) ? 'mx-2.5 mt-2 mb-2' : 'w-full mb-1.5',
                                 entry.item.kind === 'sticker'
                                   ? 'bg-sidebar hover:bg-row-hover border-primary text-foreground border border-border'
                                   : entry.item.is_own
@@ -1524,13 +1564,14 @@ watch(
                               <MediaMessage
                                 :item="entry.item"
                                 @open-lightbox="lightboxItem = $event"
+                                @video-controls="setVideoControls(entry.item.event_id, $event)"
                               />
                               <div
                                 v-if="hasMediaCaption(entry.item)"
                                 class="rich-body text-[0.9375rem] md:text-[0.875rem] leading-[1.42]"
                                 :class="[
                                   entry.item.is_own ? 'rich-body-own' : undefined,
-                                  isFramedVisual(entry.item) ? 'px-2.5 pt-1.5' : 'mt-1.5',
+                                  isFramedVisual(entry.item) ? 'px-3 pt-2' : 'mt-1.5',
                                 ]"
                                 v-html="
                                   renderRichMessage(
@@ -1544,14 +1585,19 @@ watch(
 
                             <div
                               v-if="showInlineMeta(entry)"
-                              class="mt-1 flex items-center justify-end gap-1.5 text-[0.6875rem] leading-none tabular-nums"
+                              class="flex items-center justify-end gap-1.5 text-[0.6875rem] leading-none tabular-nums"
                               :class="[
-                                entry.item.kind === 'sticker'
-                                  ? 'px-1 text-muted-foreground'
-                                  : entry.item.is_own && entry.item.kind !== 'redacted'
-                                    ? 'text-bubble-out-meta'
-                                    : 'text-muted-foreground',
-                                isFramedVisual(entry.item) ? 'px-2.5 pb-1' : undefined,
+                                isStandaloneVisual(entry.item)
+                                  ? 'pointer-events-none absolute bottom-2 right-2 rounded-full bg-black/65 px-2 py-1 text-white'
+                                  : entry.item.kind === 'sticker'
+                                    ? 'mt-1 px-1 text-muted-foreground'
+                                    : entry.item.is_own && entry.item.kind !== 'redacted'
+                                      ? isFramedVisual(entry.item)
+                                        ? 'mt-1 px-3 pb-2 text-bubble-out-meta'
+                                        : 'mt-1 text-bubble-out-meta'
+                                      : isFramedVisual(entry.item)
+                                        ? 'mt-1 px-3 pb-2 text-muted-foreground'
+                                        : 'mt-1 text-muted-foreground',
                               ]"
                             >
                               <span v-if="entry.item.edited">edited</span>
