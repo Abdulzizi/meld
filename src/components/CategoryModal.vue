@@ -1,13 +1,31 @@
 <script setup lang="ts">
-import { ref } from "vue";
-import type { Folder } from "../lib/ipc";
+import { nextTick, ref, watch } from "vue";
+import { HugeiconsIcon } from "@hugeicons/vue";
+import Cancel01Icon from "@hugeicons/core-free-icons/Cancel01Icon";
+import Delete02Icon from "@hugeicons/core-free-icons/Delete02Icon";
+import Folder01Icon from "@hugeicons/core-free-icons/Folder01Icon";
+import PencilEdit01Icon from "@hugeicons/core-free-icons/PencilEdit01Icon";
+import PlusSignIcon from "@hugeicons/core-free-icons/PlusSignIcon";
+import Tick02Icon from "@hugeicons/core-free-icons/Tick02Icon";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import type { Folder } from "@/lib/ipc";
 
-defineProps<{
+const props = defineProps<{
+  open: boolean;
   folders: Folder[];
 }>();
 
 const emit = defineEmits<{
-  (e: "close"): void;
+  (e: "update:open", value: boolean): void;
   (e: "create", name: string): void;
   (e: "rename", folderId: string, name: string): void;
   (e: "delete", folderId: string): void;
@@ -16,6 +34,28 @@ const emit = defineEmits<{
 const newName = ref("");
 const editingId = ref<string | null>(null);
 const editValue = ref("");
+
+watch(
+  () => props.open,
+  (isOpen) => {
+    if (!isOpen) {
+      editingId.value = null;
+      editValue.value = "";
+    }
+  },
+);
+
+function toText(value: string | number | undefined): string {
+  return value === undefined ? "" : String(value);
+}
+
+function handleNewNameUpdate(value: string | number | undefined): void {
+  newName.value = toText(value);
+}
+
+function handleEditValueUpdate(value: string | number | undefined): void {
+  editValue.value = toText(value);
+}
 
 function handleCreate(): void {
   const trimmed = newName.value.trim();
@@ -26,225 +66,220 @@ function handleCreate(): void {
   newName.value = "";
 }
 
-function startEdit(folder: Folder): void {
+async function startEdit(folder: Folder): Promise<void> {
   editingId.value = folder.id;
   editValue.value = folder.name;
+  await nextTick();
+  const input = document.getElementById(`rename-${folder.id}`);
+  if (input instanceof HTMLInputElement) {
+    input.focus();
+    input.select();
+  } else {
+    input?.focus();
+  }
+}
+
+function cancelEdit(): void {
+  editingId.value = null;
+  editValue.value = "";
 }
 
 function commitEdit(folderId: string): void {
   const trimmed = editValue.value.trim();
-  if (trimmed) {
+  if (!trimmed) {
+    return;
+  }
+  const existing = props.folders.find((folder) => folder.id === folderId);
+  if (!existing || existing.name !== trimmed) {
     emit("rename", folderId, trimmed);
   }
   editingId.value = null;
+  editValue.value = "";
+}
+
+function handleDialogEscape(event: KeyboardEvent): void {
+  if (editingId.value !== null) {
+    event.preventDefault();
+    cancelEdit();
+  }
+}
+
+function formatRoomCount(count: number): string {
+  return `${count} ${count === 1 ? "chat" : "chats"}`;
 }
 </script>
 
 <template>
-  <div class="modal-backdrop" @click.self="emit('close')">
-    <section class="modal-card" role="dialog" aria-modal="true" aria-label="Manage categories">
-      <header class="modal-header">
-        <h2>Categories</h2>
-        <button type="button" class="ghost-btn" @click="emit('close')">Done</button>
-      </header>
+  <Dialog :open="open" @update:open="emit('update:open', $event)">
+    <DialogContent class="gap-5 p-5 sm:p-6" @escape-key-down="handleDialogEscape">
+      <DialogHeader class="pr-8">
+        <DialogTitle class="text-[1.0625rem] font-semibold tracking-[-0.02em]">
+          Categories
+        </DialogTitle>
+        <DialogDescription class="text-[0.8125rem] text-muted-foreground">
+          Group chats across networks into custom sidebar filters.
+        </DialogDescription>
+      </DialogHeader>
 
-      <form class="create-row" @submit.prevent="handleCreate">
-        <input
-          v-model="newName"
-          type="text"
-          placeholder="New category name (e.g. Work, Family)"
-          class="modal-input"
-        />
-        <button type="submit" class="primary-small-btn" :disabled="!newName.trim()">
-          Create
-        </button>
+      <form @submit.prevent="handleCreate">
+        <label
+          for="new-category-name"
+          class="block mb-1.5 text-[0.8125rem] font-medium text-foreground"
+        >
+          New category
+        </label>
+        <div class="flex items-center gap-2">
+          <Input
+            id="new-category-name"
+            :model-value="newName"
+            type="text"
+            placeholder="Work, Family, Projects"
+            class="flex-1 min-w-0"
+            @update:model-value="handleNewNameUpdate"
+          />
+          <Button
+            type="submit"
+            class="h-11 md:h-10 px-3.5 shrink-0"
+            :disabled="!newName.trim()"
+          >
+            <HugeiconsIcon
+              :icon="PlusSignIcon"
+              :size="16"
+              :stroke-width="1.75"
+              aria-hidden="true"
+            />
+            <span>Create</span>
+          </Button>
+        </div>
       </form>
 
-      <p v-if="folders.length === 0" class="muted-state empty-note">
-        No categories yet. Create one above, then right-click any chat or use the Category button inside a chat to assign it.
+      <p
+        v-if="folders.length === 0"
+        class="rounded-[10px] border border-border bg-sidebar p-4 text-[0.8125rem] leading-[1.45] text-muted-foreground"
+      >
+        No categories yet. Create one above, then right-click any chat or open the chat menu to assign it.
       </p>
 
-      <ul v-else class="folder-list">
-        <li v-for="folder in folders" :key="folder.id" class="folder-row">
+      <ul
+        v-else
+        class="flex flex-col gap-2 max-h-[280px] overflow-y-auto pr-0.5"
+      >
+        <li
+          v-for="folder in folders"
+          :key="folder.id"
+          class="flex min-h-[52px] items-center justify-between gap-2.5 rounded-[10px] border border-border bg-background px-3 py-2"
+        >
           <template v-if="editingId === folder.id">
-            <input
-              v-model="editValue"
+            <label :for="'rename-' + folder.id" class="sr-only">
+              Rename {{ folder.name }}
+            </label>
+            <Input
+              :id="'rename-' + folder.id"
+              :model-value="editValue"
               type="text"
-              class="modal-input"
+              class="flex-1 min-w-0 h-9 md:h-8 text-[0.875rem]"
+              @update:model-value="handleEditValueUpdate"
               @keydown.enter.prevent="commitEdit(folder.id)"
-              @keydown.esc.prevent="editingId = null"
+              @keydown.esc.stop.prevent="cancelEdit"
             />
-            <button type="button" class="ghost-btn" @click="commitEdit(folder.id)">
-              Save
-            </button>
+            <div class="flex items-center gap-1.5 md:gap-1 shrink-0">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                class="h-11 w-11 md:h-8 md:w-8"
+                aria-label="Save name"
+                :disabled="!editValue.trim()"
+                @click="commitEdit(folder.id)"
+              >
+                <HugeiconsIcon
+                  :icon="Tick02Icon"
+                  :size="16"
+                  :stroke-width="1.75"
+                  aria-hidden="true"
+                />
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                class="h-11 w-11 md:h-8 md:w-8"
+                aria-label="Cancel rename"
+                @click="cancelEdit"
+              >
+                <HugeiconsIcon
+                  :icon="Cancel01Icon"
+                  :size="16"
+                  :stroke-width="1.75"
+                  aria-hidden="true"
+                />
+              </Button>
+            </div>
           </template>
           <template v-else>
-            <div class="folder-info">
-              <span class="folder-name">{{ folder.name }}</span>
-              <span class="folder-count">{{ folder.rooms.length }} chats</span>
+            <div class="flex items-center gap-2.5 min-w-0 flex-1">
+              <HugeiconsIcon
+                :icon="Folder01Icon"
+                :size="16"
+                :stroke-width="1.75"
+                class="text-muted-foreground shrink-0"
+                aria-hidden="true"
+              />
+              <div class="min-w-0 flex-1 flex flex-col">
+                <span class="text-[0.875rem] font-medium text-foreground truncate">
+                  {{ folder.name }}
+                </span>
+                <span class="text-[0.75rem] text-muted-foreground tabular-nums">
+                  {{ formatRoomCount(folder.rooms.length) }}
+                </span>
+              </div>
             </div>
-            <div class="folder-actions">
-              <button type="button" class="ghost-btn" @click="startEdit(folder)">
-                Rename
-              </button>
-              <button
+            <div class="flex items-center gap-1.5 md:gap-1 shrink-0">
+              <Button
                 type="button"
-                class="ghost-btn danger-btn"
+                variant="ghost"
+                size="icon-sm"
+                class="h-11 w-11 md:h-8 md:w-8"
+                :aria-label="'Rename ' + folder.name"
+                @click="startEdit(folder)"
+              >
+                <HugeiconsIcon
+                  :icon="PencilEdit01Icon"
+                  :size="16"
+                  :stroke-width="1.75"
+                  aria-hidden="true"
+                />
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                size="icon-sm"
+                class="h-11 w-11 md:h-8 md:w-8"
+                :aria-label="'Delete ' + folder.name"
                 @click="emit('delete', folder.id)"
               >
-                Delete
-              </button>
+                <HugeiconsIcon
+                  :icon="Delete02Icon"
+                  :size="16"
+                  :stroke-width="1.75"
+                  aria-hidden="true"
+                />
+              </Button>
             </div>
           </template>
         </li>
       </ul>
-    </section>
-  </div>
+
+      <DialogFooter class="flex justify-end pt-1">
+        <Button
+          type="button"
+          variant="secondary"
+          class="h-11 md:h-9 px-4"
+          @click="emit('update:open', false)"
+        >
+          Done
+        </Button>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>
 </template>
-
-<style scoped>
-.modal-backdrop {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.42);
-  display: grid;
-  place-items: center;
-  padding: calc(16px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));
-  z-index: 40;
-}
-
-.modal-card {
-  width: 100%;
-  max-width: 420px;
-  max-height: calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
-  overflow-y: auto;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  padding: 16px;
-  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.28);
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.modal-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.modal-header h2 {
-  margin: 0;
-  font-size: 1rem;
-  font-weight: 600;
-}
-
-.create-row {
-  display: flex;
-  gap: 8px;
-}
-
-.modal-input {
-  flex: 1;
-  min-width: 0;
-  height: 34px;
-  padding: 0 10px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--input-bg);
-  color: var(--text);
-  font: inherit;
-  font-size: 0.8125rem;
-  outline: none;
-}
-
-.modal-input:focus {
-  border-color: var(--accent);
-}
-
-.primary-small-btn {
-  height: 34px;
-  padding: 0 12px;
-  border: none;
-  border-radius: 8px;
-  background: var(--accent);
-  color: var(--accent-text);
-  font: inherit;
-  font-size: 0.8125rem;
-  font-weight: 500;
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-.primary-small-btn:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
-
-.empty-note {
-  line-height: 1.45;
-}
-
-.folder-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  max-height: 280px;
-  overflow-y: auto;
-}
-
-.folder-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-}
-
-.folder-info {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.folder-name {
-  font-size: 0.875rem;
-  font-weight: 500;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.folder-count {
-  font-size: 0.75rem;
-  color: var(--text-muted);
-}
-
-.folder-actions {
-  display: flex;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-.danger-btn {
-  color: var(--danger);
-}
-
-@media (max-width: 480px) {
-  .modal-card {
-    padding: 14px;
-  }
-
-  .folder-row {
-    padding: 8px;
-  }
-}
-</style>
