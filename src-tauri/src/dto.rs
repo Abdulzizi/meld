@@ -60,6 +60,29 @@ pub struct ReactionGroup {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MediaAttachment {
+    pub source: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thumbnail_source: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thumbnail_mime: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mime: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub filename: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+    pub is_animated: bool,
+    pub is_gif: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TimelineItem {
     pub event_id: String,
     pub sender: String,
@@ -72,6 +95,8 @@ pub struct TimelineItem {
     pub body: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub formatted_body: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub media: Option<MediaAttachment>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reply_to: Option<ReplyTo>,
     pub reactions: Vec<ReactionGroup>,

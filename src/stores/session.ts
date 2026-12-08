@@ -15,6 +15,7 @@ import {
   restoreSession,
   roomsSnapshot,
   saveFolders,
+  sendMedia as ipcSendMedia,
   sendReaction,
   sendText,
   setRoomArchived,
@@ -26,6 +27,14 @@ import {
   type SyncStateEvent,
   type TimelineItem,
 } from "../lib/ipc";
+import {
+  clearMediaCache,
+  inferMimeFromFile,
+  MAX_UPLOAD_BYTES,
+  readAudioDuration,
+  readImageDimensions,
+  readVideoMetadata,
+} from "../lib/media";
 import { markdownToMatrixHtml } from "../lib/richtext";
 
 const session = ref<Session | null>(null);
@@ -184,6 +193,7 @@ async function signOut(): Promise<void> {
   error.value = null;
   try {
     await logout();
+    clearMediaCache();
     session.value = null;
     rooms.value = [];
     folders.value = [];
@@ -294,6 +304,72 @@ async function editMessage(eventId: string, body: string): Promise<boolean> {
   try {
     const formatted = markdownToMatrixHtml(body);
     await ipcEditMessage(roomId, eventId, body, formatted);
+    return true;
+  } catch (err) {
+    error.value = formatError(err);
+    return false;
+  } finally {
+    sending.value = false;
+  }
+}
+
+async function sendAttachment(
+  file: File,
+  caption?: string,
+  replyTo?: string,
+): Promise<boolean> {
+  const roomId = selectedRoomId.value;
+  if (!roomId || sending.value) {
+    return false;
+  }
+  if (file.size === 0) {
+    error.value = "Selected file is empty.";
+    return false;
+  }
+  if (file.size > MAX_UPLOAD_BYTES) {
+    error.value = "File exceeds the 24 MB homeserver limit.";
+    return false;
+  }
+
+  sending.value = true;
+  error.value = null;
+  try {
+    const mime = inferMimeFromFile(file);
+    let width: number | undefined;
+    let height: number | undefined;
+    let durationMs: number | undefined;
+
+    if (mime.startsWith("image/")) {
+      const dims = await readImageDimensions(file);
+      width = dims.width;
+      height = dims.height;
+    } else if (mime.startsWith("video/")) {
+      const meta = await readVideoMetadata(file);
+      width = meta.width;
+      height = meta.height;
+      durationMs = meta.durationMs;
+    } else if (mime.startsWith("audio/")) {
+      durationMs = await readAudioDuration(file);
+    }
+
+    const buffer = await file.arrayBuffer();
+    const trimmedCaption = caption?.trim() ? caption : undefined;
+    const formattedCaption = trimmedCaption
+      ? markdownToMatrixHtml(trimmedCaption)
+      : undefined;
+
+    await ipcSendMedia({
+      roomId,
+      bytes: new Uint8Array(buffer),
+      filename: file.name || "attachment",
+      mime,
+      caption: trimmedCaption,
+      formattedCaption,
+      replyTo,
+      width,
+      height,
+      durationMs,
+    });
     return true;
   } catch (err) {
     error.value = formatError(err);
@@ -455,6 +531,7 @@ export function useSessionStore() {
     clearSelectedRoom,
     loadOlderMessages,
     sendMessage,
+    sendAttachment,
     toggleReaction,
     editMessage,
     deleteMessage,

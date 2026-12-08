@@ -10,8 +10,8 @@ use matrix_sdk::{
     latest_events::LatestEventValue,
     notification_settings::{NotificationSettings, RoomNotificationMode},
     ruma::events::{
-        room::message::SyncRoomMessageEvent, AnyMessageLikeEventContent, AnySyncMessageLikeEvent,
-        AnySyncTimelineEvent,
+        room::message::{MessageType, SyncRoomMessageEvent},
+        AnyMessageLikeEventContent, AnySyncMessageLikeEvent, AnySyncTimelineEvent,
     },
     Client, Room, RoomState,
 };
@@ -68,17 +68,58 @@ pub async fn build_room_summary(
         .map(|ts| u64::from(ts.get()) as i64)
         .or_else(|| room.recency_stamp().map(|s| u64::from(s) as i64));
 
+    let preview_msg = |msgtype: &MessageType, fallback: &str| -> String {
+        match msgtype {
+            MessageType::Image(i) => i
+                .filename
+                .as_deref()
+                .filter(|f| !f.trim().is_empty() && f.trim() != i.body.trim())
+                .map(|_| i.body.clone())
+                .unwrap_or_else(|| {
+                    if i.info
+                        .as_ref()
+                        .and_then(|x| x.mimetype.as_deref())
+                        .is_some_and(|m| m.eq_ignore_ascii_case("image/gif"))
+                    {
+                        "GIF".to_owned()
+                    } else {
+                        "Photo".to_owned()
+                    }
+                }),
+            MessageType::Video(v) => v
+                .filename
+                .as_deref()
+                .filter(|f| !f.trim().is_empty() && f.trim() != v.body.trim())
+                .map(|_| v.body.clone())
+                .unwrap_or_else(|| "Video".to_owned()),
+            MessageType::Audio(_) => "Audio".to_owned(),
+            MessageType::File(f) => f
+                .filename
+                .as_deref()
+                .filter(|n| !n.trim().is_empty())
+                .unwrap_or("File")
+                .to_owned(),
+            _ => fallback.to_owned(),
+        }
+    };
+
     let last_preview = match latest {
         LatestEventValue::Remote(ev) => match ev.raw().deserialize() {
             Ok(AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(
                 SyncRoomMessageEvent::Original(m),
-            ))) => Some(m.content.body().to_owned()),
+            ))) => Some(preview_msg(&m.content.msgtype, m.content.body())),
+            Ok(AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::Sticker(_))) => {
+                Some("Sticker".to_owned())
+            }
             _ => None,
         },
         LatestEventValue::LocalIsSending(local)
         | LatestEventValue::LocalHasBeenSent { value: local, .. }
         | LatestEventValue::LocalCannotBeSent(local) => match local.content.deserialize() {
-            Ok(AnyMessageLikeEventContent::RoomMessage(m)) => Some(m.body().to_owned()),
+            Ok(AnyMessageLikeEventContent::RoomMessage(m)) => {
+                Some(preview_msg(&m.msgtype, m.body()))
+            }
+            Ok(AnyMessageLikeEventContent::Sticker(_)) => Some("Sticker".to_owned()),
             _ => None,
         },
         LatestEventValue::RemoteInvite { .. } | LatestEventValue::None => None,

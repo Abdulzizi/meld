@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { HugeiconsIcon } from "@hugeicons/vue";
 import UserGroupIcon from "@hugeicons/core-free-icons/UserGroupIcon";
 import UserIcon from "@hugeicons/core-free-icons/UserIcon";
@@ -10,6 +10,14 @@ import {
   networkIcon,
 } from "@/lib/format";
 import type { Network } from "@/lib/ipc";
+import { getCachedMediaUrl, loadMediaUrl } from "@/lib/media";
+
+const AVATAR_THUMB_OPTS = {
+  mode: "thumbnail" as const,
+  width: 96,
+  height: 96,
+  crop: true,
+};
 
 const props = withDefaults(
   defineProps<{
@@ -28,19 +36,94 @@ const props = withDefaults(
   },
 );
 
+const rootEl = ref<HTMLElement | null>(null);
+const resolvedUrl = ref<string | null>(null);
 const imgFailed = ref(false);
+const isVisible = ref(false);
+
+let observer: IntersectionObserver | null = null;
+let loadToken = 0;
+
+function syncAvatar(): void {
+  const raw = props.avatarUrl?.trim();
+  imgFailed.value = false;
+  loadToken += 1;
+  const currentToken = loadToken;
+
+  if (!raw) {
+    resolvedUrl.value = null;
+    return;
+  }
+  if (isRenderableImageUrl(raw)) {
+    resolvedUrl.value = raw;
+    return;
+  }
+  if (!raw.startsWith("mxc://")) {
+    resolvedUrl.value = null;
+    return;
+  }
+
+  const cached = getCachedMediaUrl(raw, AVATAR_THUMB_OPTS);
+  if (cached) {
+    resolvedUrl.value = cached;
+    return;
+  }
+
+  resolvedUrl.value = null;
+  if (!isVisible.value) {
+    return;
+  }
+
+  void loadMediaUrl(raw, "image/webp", AVATAR_THUMB_OPTS)
+    .then((url) => {
+      if (currentToken === loadToken) {
+        resolvedUrl.value = url;
+      }
+    })
+    .catch(() => {
+      if (currentToken === loadToken) {
+        imgFailed.value = true;
+      }
+    });
+}
+
+onMounted(() => {
+  const el = rootEl.value;
+  if (!el || typeof IntersectionObserver === "undefined") {
+    isVisible.value = true;
+    syncAvatar();
+    return;
+  }
+  observer = new IntersectionObserver(
+    (entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        isVisible.value = true;
+        observer?.disconnect();
+        observer = null;
+        syncAvatar();
+      }
+    },
+    { rootMargin: "160px" },
+  );
+  observer.observe(el);
+  syncAvatar();
+});
+
+onUnmounted(() => {
+  observer?.disconnect();
+  observer = null;
+  loadToken += 1;
+});
 
 watch(
   () => props.avatarUrl,
   () => {
-    imgFailed.value = false;
+    syncAvatar();
   },
 );
 
 const px = computed(() => (props.size === "sm" ? 36 : 40));
-const showImage = computed(
-  () => isRenderableImageUrl(props.avatarUrl) && !imgFailed.value,
-);
+const showImage = computed(() => Boolean(resolvedUrl.value) && !imgFailed.value);
 const tone = computed(() => avatarToneIndex(props.roomId || props.name));
 const initials = computed(() => avatarInitials(props.name));
 const badgeIcon = computed(() => networkIcon(props.network));
@@ -53,6 +136,7 @@ const fallbackStyle = computed(() => ({
 
 <template>
   <span
+    ref="rootEl"
     class="relative inline-flex shrink-0 items-center justify-center rounded-full"
     :class="
       props.size === 'sm'
@@ -61,8 +145,8 @@ const fallbackStyle = computed(() => ({
     "
   >
     <img
-      v-if="showImage"
-      :src="props.avatarUrl"
+      v-if="showImage && resolvedUrl"
+      :src="resolvedUrl"
       alt=""
       :width="px"
       :height="px"

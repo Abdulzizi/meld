@@ -31,6 +31,7 @@ const {
   clearSelectedRoom,
   loadOlderMessages,
   sendMessage,
+  sendAttachment,
   toggleReaction,
   editMessage,
   deleteMessage,
@@ -144,6 +145,7 @@ async function handleSignIn(payload: {
           :error="error"
           @back="clearSelectedRoom"
           @send="sendMessage"
+          @send-media="sendAttachment"
           @react="toggleReaction"
           @edit="editMessage"
           @delete="deleteMessage"

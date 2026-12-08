@@ -1,4 +1,5 @@
 pub mod bridge;
+pub mod media;
 pub mod session;
 pub mod sync;
 pub mod timeline;

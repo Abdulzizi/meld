@@ -1,6 +1,7 @@
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use matrix_sdk::{
+    attachment::{AttachmentInfo, BaseAudioInfo, BaseFileInfo, BaseImageInfo, BaseVideoInfo},
     notification_settings::RoomNotificationMode,
     room::edit::EditedContent,
     ruma::{
@@ -8,23 +9,28 @@ use matrix_sdk::{
         events::{
             room::message::{
                 MessageType, RoomMessageEventContent, RoomMessageEventContentWithoutRelation,
+                TextMessageEventContent,
             },
             AnyGlobalAccountDataEventContent, AnyMessageLikeEventContent,
             GlobalAccountDataEventType,
         },
         serde::Raw,
-        OwnedEventId, OwnedRoomId,
+        OwnedEventId, OwnedRoomId, UInt,
     },
     store::RoomLoadSettings,
     Client, Room,
 };
-use matrix_sdk_ui::timeline::TimelineEventItemId;
+use matrix_sdk_ui::timeline::{AttachmentConfig, AttachmentSource, TimelineEventItemId};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{
+    ipc::{InvokeBody, Request, Response},
+    AppHandle, Emitter, Manager, State,
+};
 use tokio::sync::{Mutex, RwLock};
 
 use crate::{
     core::{
+        media::{fetch_media_bytes, percent_decode, MAX_UPLOAD_BYTES},
         session::{
             build_client, clear_persisted_data, clear_store_and_bridge_cache,
             load_persisted_session, save_persisted_session, session_path, store_path,
@@ -355,6 +361,140 @@ pub async fn delete_message(
         .redact(&item_id, None)
         .await
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn fetch_media(
+    state: State<'_, AppState>,
+    source: String,
+    mode: Option<String>,
+    width: Option<u32>,
+    height: Option<u32>,
+    crop: Option<bool>,
+) -> Result<Response, String> {
+    let (client, _, _) = active_handles(&state).await?;
+    let bytes = fetch_media_bytes(
+        &client,
+        &state.data_dir,
+        &source,
+        mode.as_deref().unwrap_or("file"),
+        width,
+        height,
+        crop.unwrap_or(false),
+    )
+    .await?;
+    Ok(Response::new(bytes))
+}
+
+fn header_str(request: &Request<'_>, name: &str) -> Option<String> {
+    request
+        .headers()
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+#[tauri::command]
+pub async fn send_media(state: State<'_, AppState>, request: Request<'_>) -> Result<(), String> {
+    let bytes = match request.body() {
+        InvokeBody::Raw(data) => data.clone(),
+        InvokeBody::Json(_) => return Err("expected raw binary upload body".to_owned()),
+    };
+
+    if bytes.is_empty() {
+        return Err("file is empty".to_owned());
+    }
+    if bytes.len() > MAX_UPLOAD_BYTES {
+        return Err("File exceeds the 24 MB homeserver limit.".to_owned());
+    }
+
+    let room_id = header_str(&request, "x-room-id")
+        .map(|s| percent_decode(&s))
+        .ok_or_else(|| "missing room id".to_owned())?;
+    let filename = header_str(&request, "x-filename")
+        .map(|s| percent_decode(&s))
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "attachment".to_owned());
+    let mime_raw = header_str(&request, "x-mime")
+        .map(|s| percent_decode(&s))
+        .unwrap_or_else(|| "application/octet-stream".to_owned());
+    let mime_type: mime::Mime = mime_raw
+        .parse()
+        .unwrap_or(mime::APPLICATION_OCTET_STREAM);
+
+    let caption = header_str(&request, "x-caption")
+        .map(|s| percent_decode(&s))
+        .filter(|s| !s.trim().is_empty());
+    let formatted_caption = header_str(&request, "x-formatted-caption")
+        .map(|s| percent_decode(&s))
+        .filter(|s| !s.trim().is_empty());
+    let reply_to = header_str(&request, "x-reply-to")
+        .map(|s| percent_decode(&s))
+        .filter(|s| !s.trim().is_empty());
+    let width = header_str(&request, "x-width")
+        .and_then(|s| s.parse::<u32>().ok())
+        .map(UInt::from);
+    let height = header_str(&request, "x-height")
+        .and_then(|s| s.parse::<u32>().ok())
+        .map(UInt::from);
+    let duration = header_str(&request, "x-duration-ms")
+        .and_then(|s| s.parse::<u64>().ok())
+        .map(Duration::from_millis);
+    let size = UInt::try_from(bytes.len() as u64).ok();
+
+    let info = match mime_type.type_().as_str() {
+        "image" => AttachmentInfo::Image(BaseImageInfo {
+            height,
+            width,
+            size,
+            blurhash: None,
+            is_animated: Some(mime_type.subtype().as_str() == "gif"),
+        }),
+        "video" => AttachmentInfo::Video(BaseVideoInfo {
+            duration,
+            height,
+            width,
+            size,
+            blurhash: None,
+        }),
+        "audio" => AttachmentInfo::Audio(BaseAudioInfo {
+            duration,
+            size,
+            waveform: None,
+        }),
+        _ => AttachmentInfo::File(BaseFileInfo { size }),
+    };
+
+    let caption_content = caption.map(|cap| match formatted_caption {
+        Some(html) => TextMessageEventContent::html(cap, html),
+        None => TextMessageEventContent::plain(cap),
+    });
+    let in_reply_to = match reply_to {
+        Some(reply_id) => Some(
+            reply_id
+                .parse::<OwnedEventId>()
+                .map_err(|e| format!("invalid reply event id: {e}"))?,
+        ),
+        None => None,
+    };
+
+    let config = AttachmentConfig {
+        info: Some(info),
+        caption: caption_content,
+        in_reply_to,
+        ..Default::default()
+    };
+
+    let (_, _, active_timeline) = active_handles(&state).await?;
+    let timeline = require_active_timeline(&active_timeline, &room_id).await?;
+    timeline
+        .send_attachment(AttachmentSource::Data { bytes, filename }, mime_type, config)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    Ok(())
 }
 
 #[tauri::command]

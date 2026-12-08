@@ -44,6 +44,20 @@ export interface ReactionGroup {
   mine: boolean;
 }
 
+export interface MediaAttachment {
+  source: string;
+  thumbnail_source?: string;
+  thumbnail_mime?: string;
+  mime?: string;
+  filename?: string;
+  size?: number;
+  width?: number;
+  height?: number;
+  duration_ms?: number;
+  is_animated: boolean;
+  is_gif: boolean;
+}
+
 export interface TimelineItem {
   event_id: string;
   sender: string;
@@ -53,6 +67,7 @@ export interface TimelineItem {
   kind:
     | "text"
     | "image"
+    | "sticker"
     | "video"
     | "file"
     | "audio"
@@ -61,6 +76,7 @@ export interface TimelineItem {
     | "unsupported";
   body?: string;
   formatted_body?: string;
+  media?: MediaAttachment;
   reply_to?: ReplyTo;
   reactions: ReactionGroup[];
   edited: boolean;
@@ -143,6 +159,62 @@ export function editMessage(
 
 export function deleteMessage(roomId: string, eventId: string): Promise<void> {
   return invoke<void>("delete_message", { roomId, eventId });
+}
+
+export function fetchMedia(
+  source: string,
+  options?: {
+    mode?: "file" | "thumbnail";
+    width?: number;
+    height?: number;
+    crop?: boolean;
+  },
+): Promise<ArrayBuffer> {
+  return invoke<ArrayBuffer>("fetch_media", {
+    source,
+    mode: options?.mode ?? "file",
+    width: options?.width ?? null,
+    height: options?.height ?? null,
+    crop: options?.crop ?? false,
+  });
+}
+
+export function sendMedia(payload: {
+  roomId: string;
+  bytes: Uint8Array;
+  filename: string;
+  mime: string;
+  caption?: string;
+  formattedCaption?: string;
+  replyTo?: string;
+  width?: number;
+  height?: number;
+  durationMs?: number;
+}): Promise<void> {
+  const headers: Record<string, string> = {
+    "x-room-id": encodeURIComponent(payload.roomId),
+    "x-filename": encodeURIComponent(payload.filename),
+    "x-mime": encodeURIComponent(payload.mime),
+  };
+  if (payload.caption && payload.caption.trim().length > 0) {
+    headers["x-caption"] = encodeURIComponent(payload.caption);
+  }
+  if (payload.formattedCaption && payload.formattedCaption.trim().length > 0) {
+    headers["x-formatted-caption"] = encodeURIComponent(payload.formattedCaption);
+  }
+  if (payload.replyTo && payload.replyTo.trim().length > 0) {
+    headers["x-reply-to"] = encodeURIComponent(payload.replyTo);
+  }
+  if (payload.width && payload.width > 0) {
+    headers["x-width"] = String(Math.round(payload.width));
+  }
+  if (payload.height && payload.height > 0) {
+    headers["x-height"] = String(Math.round(payload.height));
+  }
+  if (payload.durationMs && payload.durationMs > 0) {
+    headers["x-duration-ms"] = String(Math.round(payload.durationMs));
+  }
+  return invoke<void>("send_media", payload.bytes, { headers });
 }
 
 export function markRead(roomId: string): Promise<void> {

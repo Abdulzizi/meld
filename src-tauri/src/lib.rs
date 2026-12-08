@@ -24,6 +24,8 @@ pub fn run() {
             commands::send_reaction,
             commands::edit_message,
             commands::delete_message,
+            commands::fetch_media,
+            commands::send_media,
             commands::mark_read,
             commands::set_room_pinned,
             commands::set_room_archived,

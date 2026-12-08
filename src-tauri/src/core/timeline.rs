@@ -3,8 +3,11 @@ use std::{collections::HashSet, pin::pin, sync::Arc};
 use futures_util::StreamExt;
 use matrix_sdk::{
     ruma::{
-        events::room::message::{FormattedBody, MessageFormat, MessageType},
-        OwnedEventId, OwnedUserId, UserId,
+        events::room::{
+            message::{FormattedBody, MessageFormat, MessageType},
+            MediaSource,
+        },
+        OwnedEventId, OwnedUserId, UInt, UserId,
     },
     Room,
 };
@@ -18,7 +21,10 @@ use matrix_sdk_ui::{
 use tauri::{AppHandle, Emitter};
 use tokio::task::JoinHandle;
 
-use crate::dto::{ReactionGroup, ReplyTo, TimelineItem, TimelineUpdateEvent};
+use crate::{
+    core::media::encode_source,
+    dto::{MediaAttachment, ReactionGroup, ReplyTo, TimelineItem, TimelineUpdateEvent},
+};
 
 pub struct ActiveTimeline {
     pub room_id: String,
@@ -38,6 +44,59 @@ fn html_formatted(formatted: Option<&FormattedBody>) -> Option<String> {
         .map(|f| f.body.clone())
 }
 
+fn uint_to_u32(val: Option<UInt>) -> Option<u32> {
+    val.and_then(|v| u32::try_from(u64::from(v)).ok())
+}
+
+fn uint_to_u64(val: Option<UInt>) -> Option<u64> {
+    val.map(u64::from)
+}
+
+fn media_caption(body: &str, filename: Option<&str>) -> Option<String> {
+    let trimmed_body = body.trim();
+    if trimmed_body.is_empty() {
+        return None;
+    }
+    match filename.map(str::trim).filter(|f| !f.is_empty()) {
+        Some(fname) if fname != trimmed_body => Some(body.to_owned()),
+        _ => None,
+    }
+}
+
+fn is_sticker_filename(name: &str, ext: &str) -> bool {
+    let lower = name.trim().to_ascii_lowercase();
+    lower.ends_with(ext) && (lower.starts_with("sticker") || lower.contains("_sticker"))
+}
+
+fn within_sticker_bounds(width: Option<u32>, height: Option<u32>) -> bool {
+    match (width, height) {
+        (Some(w), Some(h)) => w <= 512 && h <= 512,
+        _ => true,
+    }
+}
+
+fn raw_json_has_gif_flag(raw: Option<&str>) -> bool {
+    let Some(json) = raw else {
+        return false;
+    };
+    json.contains("\"fi.mau.gif\":true")
+        || json.contains("\"fi.mau.loop\":true")
+        || json.contains("\"xyz.amorgan.gif\":true")
+        || json.contains("\"com.beeper.gif\":true")
+}
+
+fn is_animated_sticker_mime(mime: Option<&str>) -> bool {
+    let Some(m) = mime.map(str::to_ascii_lowercase) else {
+        return false;
+    };
+    m == "image/gif"
+        || m == "image/apng"
+        || m == "image/webp"
+        || m.starts_with("video/")
+        || m == "application/x-tgsticker"
+        || m == "application/json"
+}
+
 fn summarize_embedded(embedded: &EmbeddedEvent) -> String {
     match &embedded.content {
         TimelineItemContent::MsgLike(msg_like) => match &msg_like.kind {
@@ -45,16 +104,30 @@ fn summarize_embedded(embedded: &EmbeddedEvent) -> String {
                 MessageType::Text(t) => t.body.clone(),
                 MessageType::Notice(n) => n.body.clone(),
                 MessageType::Emote(e) => format!("* {}", e.body),
-                MessageType::Image(_) => "Photo".to_owned(),
-                MessageType::Video(_) => "Video".to_owned(),
-                MessageType::Audio(_) => "Audio".to_owned(),
-                MessageType::File(f) => {
-                    if f.body.trim().is_empty() {
-                        "File".to_owned()
-                    } else {
-                        f.body.clone()
-                    }
+                MessageType::Image(i) => {
+                    media_caption(&i.body, i.filename.as_deref()).unwrap_or_else(|| {
+                        if i.info
+                            .as_ref()
+                            .and_then(|info| info.mimetype.as_deref())
+                            .is_some_and(|m| m.eq_ignore_ascii_case("image/gif"))
+                        {
+                            "GIF".to_owned()
+                        } else {
+                            "Photo".to_owned()
+                        }
+                    })
                 }
+                MessageType::Video(v) => {
+                    media_caption(&v.body, v.filename.as_deref()).unwrap_or_else(|| "Video".to_owned())
+                }
+                MessageType::Audio(_) => "Audio".to_owned(),
+                MessageType::File(f) => f
+                    .filename
+                    .as_deref()
+                    .filter(|n| !n.trim().is_empty())
+                    .or_else(|| (!f.body.trim().is_empty()).then_some(f.body.as_str()))
+                    .unwrap_or("File")
+                    .to_owned(),
                 _ => msg.body().to_owned(),
             },
             MsgLikeKind::Redacted => "Message deleted".to_owned(),
@@ -195,40 +268,263 @@ pub fn map_timeline_items(items: &Vector<Arc<SdkItem>>, own_user_id: &UserId) ->
             continue;
         };
 
-        let (kind, body, formatted_body, reply_to, edited) = match ev.content() {
+        let raw_json = ev.original_json().map(|r| r.json().get());
+
+        let (kind, body, formatted_body, media, reply_to, edited) = match ev.content() {
             TimelineItemContent::MsgLike(msg_like) => {
                 let reply_to = msg_like.in_reply_to.as_ref().map(map_reply_to);
                 match &msg_like.kind {
                     MsgLikeKind::Message(msg) => {
-                        let (kind, body, formatted_body) = match msg.msgtype() {
-                            MessageType::Text(t) => {
-                                ("text", Some(t.body.clone()), html_formatted(t.formatted.as_ref()))
-                            }
+                        let (kind, body, formatted_body, media) = match msg.msgtype() {
+                            MessageType::Text(t) => (
+                                "text",
+                                Some(t.body.clone()),
+                                html_formatted(t.formatted.as_ref()),
+                                None,
+                            ),
                             MessageType::Notice(n) => (
                                 "notice",
                                 Some(n.body.clone()),
                                 html_formatted(n.formatted.as_ref()),
+                                None,
                             ),
                             MessageType::Emote(e) => (
                                 "text",
                                 Some(format!("* {}", e.body)),
                                 html_formatted(e.formatted.as_ref()).map(|h| format!("* {h}")),
+                                None,
                             ),
-                            MessageType::Image(i) => ("image", Some(i.body.clone()), None),
-                            MessageType::Video(v) => ("video", Some(v.body.clone()), None),
-                            MessageType::Audio(a) => ("audio", Some(a.body.clone()), None),
-                            MessageType::File(f) => ("file", Some(f.body.clone()), None),
-                            _ => ("unsupported", Some(msg.body().to_owned()), None),
+                            MessageType::Image(i) => {
+                                let info = i.info.as_deref();
+                                let mime = info.and_then(|x| x.mimetype.clone());
+                                let width = uint_to_u32(info.and_then(|x| x.width));
+                                let height = uint_to_u32(info.and_then(|x| x.height));
+                                let size = uint_to_u64(info.and_then(|x| x.size));
+                                let caption = media_caption(&i.body, i.filename.as_deref());
+                                let display_name = i
+                                    .filename
+                                    .clone()
+                                    .filter(|f| !f.trim().is_empty())
+                                    .or_else(|| {
+                                        (!i.body.trim().is_empty()).then(|| i.body.clone())
+                                    });
+                                let is_gif = mime
+                                    .as_deref()
+                                    .is_some_and(|m| m.eq_ignore_ascii_case("image/gif"))
+                                    || raw_json_has_gif_flag(raw_json);
+                                let is_sticker = caption.is_none()
+                                    && mime
+                                        .as_deref()
+                                        .is_some_and(|m| m.eq_ignore_ascii_case("image/webp"))
+                                    && within_sticker_bounds(width, height)
+                                    && display_name
+                                        .as_deref()
+                                        .is_some_and(|n| is_sticker_filename(n, ".webp"));
+                                let is_animated = is_gif
+                                    || is_sticker
+                                    || mime
+                                        .as_deref()
+                                        .is_some_and(|m| m.eq_ignore_ascii_case("image/apng"));
+                                let attachment = encode_source(&i.source).map(|source| MediaAttachment {
+                                    source,
+                                    thumbnail_source: info
+                                        .and_then(|x| x.thumbnail_source.as_ref())
+                                        .and_then(encode_source),
+                                    thumbnail_mime: info
+                                        .and_then(|x| x.thumbnail_info.as_deref())
+                                        .and_then(|t| t.mimetype.clone()),
+                                    mime,
+                                    filename: display_name,
+                                    size,
+                                    width,
+                                    height,
+                                    duration_ms: None,
+                                    is_animated,
+                                    is_gif,
+                                });
+                                let formatted = if caption.is_some() {
+                                    html_formatted(i.formatted.as_ref())
+                                } else {
+                                    None
+                                };
+                                (
+                                    if is_sticker { "sticker" } else { "image" },
+                                    if is_sticker { Some(i.body.clone()) } else { caption },
+                                    formatted,
+                                    attachment,
+                                )
+                            }
+                            MessageType::Video(v) => {
+                                let info = v.info.as_deref();
+                                let mime = info.and_then(|x| x.mimetype.clone());
+                                let width = uint_to_u32(info.and_then(|x| x.width));
+                                let height = uint_to_u32(info.and_then(|x| x.height));
+                                let size = uint_to_u64(info.and_then(|x| x.size));
+                                let duration_ms = info
+                                    .and_then(|x| x.duration)
+                                    .and_then(|d| u64::try_from(d.as_millis()).ok());
+                                let caption = media_caption(&v.body, v.filename.as_deref());
+                                let display_name = v
+                                    .filename
+                                    .clone()
+                                    .filter(|f| !f.trim().is_empty())
+                                    .or_else(|| {
+                                        (!v.body.trim().is_empty()).then(|| v.body.clone())
+                                    });
+                                let is_sticker = caption.is_none()
+                                    && mime
+                                        .as_deref()
+                                        .is_some_and(|m| m.eq_ignore_ascii_case("video/webm"))
+                                    && within_sticker_bounds(width, height)
+                                    && display_name
+                                        .as_deref()
+                                        .is_some_and(|n| is_sticker_filename(n, ".webm"));
+                                let is_gif = !is_sticker
+                                    && (raw_json_has_gif_flag(raw_json)
+                                        || display_name.as_deref().is_some_and(|n| {
+                                            let lower = n.to_ascii_lowercase();
+                                            lower == "gif.mp4" || lower.ends_with(".gif.mp4")
+                                        }));
+                                let attachment = encode_source(&v.source).map(|source| MediaAttachment {
+                                    source,
+                                    thumbnail_source: info
+                                        .and_then(|x| x.thumbnail_source.as_ref())
+                                        .and_then(encode_source),
+                                    thumbnail_mime: info
+                                        .and_then(|x| x.thumbnail_info.as_deref())
+                                        .and_then(|t| t.mimetype.clone()),
+                                    mime,
+                                    filename: display_name,
+                                    size,
+                                    width,
+                                    height,
+                                    duration_ms,
+                                    is_animated: is_sticker || is_gif,
+                                    is_gif,
+                                });
+                                let formatted = if caption.is_some() {
+                                    html_formatted(v.formatted.as_ref())
+                                } else {
+                                    None
+                                };
+                                (
+                                    if is_sticker { "sticker" } else { "video" },
+                                    if is_sticker { Some(v.body.clone()) } else { caption },
+                                    formatted,
+                                    attachment,
+                                )
+                            }
+                            MessageType::Audio(a) => {
+                                let info = a.info.as_deref();
+                                let caption = media_caption(&a.body, a.filename.as_deref());
+                                let display_name = a
+                                    .filename
+                                    .clone()
+                                    .filter(|f| !f.trim().is_empty())
+                                    .or_else(|| {
+                                        (!a.body.trim().is_empty()).then(|| a.body.clone())
+                                    });
+                                let duration_ms = info
+                                    .and_then(|x| x.duration)
+                                    .and_then(|d| u64::try_from(d.as_millis()).ok());
+                                let attachment = encode_source(&a.source).map(|source| MediaAttachment {
+                                    source,
+                                    thumbnail_source: None,
+                                    thumbnail_mime: None,
+                                    mime: info.and_then(|x| x.mimetype.clone()),
+                                    filename: display_name,
+                                    size: uint_to_u64(info.and_then(|x| x.size)),
+                                    width: None,
+                                    height: None,
+                                    duration_ms,
+                                    is_animated: false,
+                                    is_gif: false,
+                                });
+                                let formatted = if caption.is_some() {
+                                    html_formatted(a.formatted.as_ref())
+                                } else {
+                                    None
+                                };
+                                ("audio", caption, formatted, attachment)
+                            }
+                            MessageType::File(f) => {
+                                let info = f.info.as_deref();
+                                let caption = media_caption(&f.body, f.filename.as_deref());
+                                let display_name = f
+                                    .filename
+                                    .clone()
+                                    .filter(|n| !n.trim().is_empty())
+                                    .or_else(|| {
+                                        (!f.body.trim().is_empty()).then(|| f.body.clone())
+                                    });
+                                let attachment = encode_source(&f.source).map(|source| MediaAttachment {
+                                    source,
+                                    thumbnail_source: info
+                                        .and_then(|x| x.thumbnail_source.as_ref())
+                                        .and_then(encode_source),
+                                    thumbnail_mime: info
+                                        .and_then(|x| x.thumbnail_info.as_deref())
+                                        .and_then(|t| t.mimetype.clone()),
+                                    mime: info.and_then(|x| x.mimetype.clone()),
+                                    filename: display_name,
+                                    size: uint_to_u64(info.and_then(|x| x.size)),
+                                    width: None,
+                                    height: None,
+                                    duration_ms: None,
+                                    is_animated: false,
+                                    is_gif: false,
+                                });
+                                let formatted = if caption.is_some() {
+                                    html_formatted(f.formatted.as_ref())
+                                } else {
+                                    None
+                                };
+                                ("file", caption, formatted, attachment)
+                            }
+                            _ => ("unsupported", Some(msg.body().to_owned()), None, None),
                         };
-                        (kind, body, formatted_body, reply_to, msg.is_edited())
+                        (kind, body, formatted_body, media, reply_to, msg.is_edited())
                     }
-                    MsgLikeKind::Redacted => ("redacted", None, None, None, false),
+                    MsgLikeKind::Redacted => ("redacted", None, None, None, None, false),
                     MsgLikeKind::Sticker(s) => {
-                        ("image", Some(s.content().body.clone()), None, reply_to, false)
+                        let content = s.content();
+                        let info = &content.info;
+                        let mime = info.mimetype.clone();
+                        let is_animated = is_animated_sticker_mime(mime.as_deref());
+                        let media_source: MediaSource = content.source.clone().into();
+                        let attachment = encode_source(&media_source).map(|source| MediaAttachment {
+                            source,
+                            thumbnail_source: info
+                                .thumbnail_source
+                                .as_ref()
+                                .and_then(encode_source),
+                            thumbnail_mime: info
+                                .thumbnail_info
+                                .as_deref()
+                                .and_then(|t| t.mimetype.clone()),
+                            mime,
+                            filename: (!content.body.trim().is_empty())
+                                .then(|| content.body.clone()),
+                            size: uint_to_u64(info.size),
+                            width: uint_to_u32(info.width),
+                            height: uint_to_u32(info.height),
+                            duration_ms: None,
+                            is_animated,
+                            is_gif: false,
+                        });
+                        (
+                            "sticker",
+                            Some(content.body.clone()),
+                            None,
+                            attachment,
+                            reply_to,
+                            false,
+                        )
                     }
                     MsgLikeKind::Poll(p) => (
                         "unsupported",
                         Some(p.results().question.clone()),
+                        None,
                         None,
                         reply_to,
                         false,
@@ -236,6 +532,7 @@ pub fn map_timeline_items(items: &Vector<Arc<SdkItem>>, own_user_id: &UserId) ->
                     MsgLikeKind::UnableToDecrypt(_) => (
                         "unsupported",
                         Some("Unable to decrypt message".to_owned()),
+                        None,
                         None,
                         reply_to,
                         false,
@@ -282,6 +579,7 @@ pub fn map_timeline_items(items: &Vector<Arc<SdkItem>>, own_user_id: &UserId) ->
             kind: kind.to_owned(),
             body,
             formatted_body,
+            media,
             reply_to,
             reactions,
             edited,

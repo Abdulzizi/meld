@@ -7,6 +7,7 @@ import ArrowDown01Icon from "@hugeicons/core-free-icons/ArrowDown01Icon";
 import ArrowLeft01Icon from "@hugeicons/core-free-icons/ArrowLeft01Icon";
 import ArrowTurnBackwardIcon from "@hugeicons/core-free-icons/ArrowTurnBackwardIcon";
 import ArrowUp02Icon from "@hugeicons/core-free-icons/ArrowUp02Icon";
+import Attachment01Icon from "@hugeicons/core-free-icons/Attachment01Icon";
 import BubbleChatIcon from "@hugeicons/core-free-icons/BubbleChatIcon";
 import Cancel01Icon from "@hugeicons/core-free-icons/Cancel01Icon";
 import Copy01Icon from "@hugeicons/core-free-icons/Copy01Icon";
@@ -34,7 +35,14 @@ import {
   senderLabel,
   toEpochMs,
 } from "@/lib/format";
+import {
+  formatFileSize,
+  inferMimeFromFile,
+  MAX_UPLOAD_BYTES,
+} from "@/lib/media";
 import { renderRichMessage, stripReplyFallback } from "@/lib/richtext";
+import MediaLightbox from "./MediaLightbox.vue";
+import MediaMessage from "./MediaMessage.vue";
 import RoomAvatar from "./RoomAvatar.vue";
 import { Button } from "./ui/button";
 import {
@@ -99,6 +107,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: "back"): void;
   (e: "send", body: string, replyTo?: string): void;
+  (e: "send-media", file: File, caption?: string, replyTo?: string): void;
   (e: "react", eventId: string, key: string): void;
   (e: "edit", eventId: string, body: string): void;
   (e: "delete", eventId: string): void;
@@ -113,15 +122,23 @@ const emit = defineEmits<{
 const draft = ref("");
 const scroller = ref<HTMLElement | null>(null);
 const textareaRef = ref<HTMLTextAreaElement | null>(null);
+const fileInputRef = ref<HTMLInputElement | null>(null);
 const showJumpButton = ref(false);
 const replyTarget = ref<TimelineItem | null>(null);
 const editTarget = ref<TimelineItem | null>(null);
 const deleteTarget = ref<TimelineItem | null>(null);
+const lightboxItem = ref<TimelineItem | null>(null);
+const pendingFile = ref<File | null>(null);
+const pendingPreviewUrl = ref<string | null>(null);
+const pendingMime = ref("");
+const attachmentError = ref<string | null>(null);
+const dragActive = ref(false);
 const flashedEventId = ref<string | null>(null);
 
 let pinnedToBottom = true;
 let pendingAnchor: ScrollAnchor | null = null;
 let flashTimer: number | null = null;
+let dragDepth = 0;
 
 const roomTitle = computed(() =>
   props.room ? props.room.name || props.room.room_id : "",
@@ -145,7 +162,9 @@ const roomSubtitle = computed(() => {
 });
 
 const canSend = computed(
-  () => !props.sending && draft.value.trim().length > 0,
+  () =>
+    !props.sending &&
+    (draft.value.trim().length > 0 || pendingFile.value !== null),
 );
 
 function isRemoteEvent(item: TimelineItem): boolean {
@@ -165,9 +184,10 @@ function canDelete(item: TimelineItem): boolean {
 }
 
 function canCopy(item: TimelineItem): boolean {
-  return Boolean(
-    item.body && item.body.trim().length > 0 && item.kind !== "redacted",
-  );
+  if (item.kind === "redacted" || item.kind === "sticker") {
+    return false;
+  }
+  return Boolean(item.body && item.body.trim().length > 0);
 }
 
 function hasAnyMenuAction(item: TimelineItem): boolean {
@@ -196,17 +216,51 @@ function previewForItem(item: TimelineItem): string {
   if (item.kind === "redacted") {
     return "Message deleted";
   }
+  if (item.kind === "sticker") {
+    return "Sticker";
+  }
   if (item.kind === "text" || item.kind === "notice") {
     const raw = item.body ?? "";
     return item.reply_to ? stripReplyFallback(raw) : raw;
   }
+  if (item.kind === "image" && item.media?.is_gif) {
+    return item.body?.trim() ? `GIF: ${item.body.trim()}` : "GIF";
+  }
+  if (item.kind === "video" && item.media?.is_gif) {
+    return item.body?.trim() ? `GIF: ${item.body.trim()}` : "GIF";
+  }
   const desc = mediaDescriptor(item.kind);
   const caption = item.body?.trim();
-  return caption ? `${desc.label}: ${caption}` : desc.label;
+  if (caption) {
+    return `${desc.label}: ${caption}`;
+  }
+  if (item.kind === "file" && item.media?.filename?.trim()) {
+    return item.media.filename.trim();
+  }
+  return desc.label;
+}
+
+function isFramedVisual(item: TimelineItem): boolean {
+  return (item.kind === "image" || item.kind === "video") && Boolean(item.media);
+}
+
+function hasMediaCaption(item: TimelineItem): boolean {
+  return (
+    (item.kind === "image" ||
+      item.kind === "video" ||
+      item.kind === "audio" ||
+      item.kind === "file") &&
+    Boolean(item.body && item.body.trim().length > 0)
+  );
 }
 
 function canCluster(a: TimelineItem, b: TimelineItem): boolean {
-  if (a.kind === "notice" || b.kind === "notice") {
+  if (
+    a.kind === "notice" ||
+    b.kind === "notice" ||
+    a.kind === "sticker" ||
+    b.kind === "sticker"
+  ) {
     return false;
   }
   if (a.reactions.length > 0) {
@@ -281,13 +335,17 @@ function bubbleRadiusClass(entry: GroupedTimelineEntry): string {
 }
 
 function bubbleSurfaceClass(item: TimelineItem): string {
+  if (item.kind === "sticker") {
+    return "bg-transparent p-0";
+  }
   if (item.kind === "redacted") {
-    return "bg-sidebar border border-border text-muted-foreground";
+    return "bg-sidebar border border-border text-muted-foreground px-3.5 py-2";
   }
+  const pad = isFramedVisual(item) ? "p-1" : "px-3.5 py-2";
   if (item.is_own) {
-    return "bg-primary text-primary-foreground";
+    return `bg-primary text-primary-foreground ${pad}`;
   }
-  return "bg-bubble-in text-bubble-in-foreground";
+  return `bg-bubble-in text-bubble-in-foreground ${pad}`;
 }
 
 function mediaDescriptor(kind: TimelineItem["kind"]): MediaDescriptor {
@@ -417,11 +475,140 @@ function startReply(item: TimelineItem): void {
 }
 
 function startEdit(item: TimelineItem): void {
+  clearPendingFile();
   replyTarget.value = null;
   editTarget.value = item;
   const raw = item.body ?? "";
   draft.value = item.reply_to ? stripReplyFallback(raw) : raw;
   focusComposer();
+}
+
+function clearPendingFile(): void {
+  if (pendingPreviewUrl.value) {
+    URL.revokeObjectURL(pendingPreviewUrl.value);
+    pendingPreviewUrl.value = null;
+  }
+  pendingFile.value = null;
+  pendingMime.value = "";
+  attachmentError.value = null;
+  if (fileInputRef.value) {
+    fileInputRef.value.value = "";
+  }
+}
+
+function stageFile(file: File): void {
+  attachmentError.value = null;
+  if (file.size === 0) {
+    attachmentError.value = "Selected file is empty.";
+    return;
+  }
+  if (file.size > MAX_UPLOAD_BYTES) {
+    attachmentError.value = "File exceeds the 24 MB homeserver limit.";
+    return;
+  }
+  if (editTarget.value !== null) {
+    editTarget.value = null;
+    draft.value = "";
+  }
+  if (pendingPreviewUrl.value) {
+    URL.revokeObjectURL(pendingPreviewUrl.value);
+    pendingPreviewUrl.value = null;
+  }
+  const mime = inferMimeFromFile(file);
+  pendingFile.value = file;
+  pendingMime.value = mime;
+  if (mime.startsWith("image/") || mime.startsWith("video/")) {
+    pendingPreviewUrl.value = URL.createObjectURL(file);
+  }
+  focusComposer();
+}
+
+function openFilePicker(): void {
+  if (props.sending || !props.room) {
+    return;
+  }
+  fileInputRef.value?.click();
+}
+
+function onFileInputChange(event: Event): void {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (file) {
+    stageFile(file);
+  }
+}
+
+function handlePaste(event: ClipboardEvent): void {
+  if (props.sending || !props.room || editTarget.value) {
+    return;
+  }
+  const items = event.clipboardData?.items;
+  if (!items) {
+    return;
+  }
+  for (const item of Array.from(items)) {
+    if (item.kind === "file") {
+      const file = item.getAsFile();
+      if (file) {
+        event.preventDefault();
+        stageFile(file);
+        return;
+      }
+    }
+  }
+}
+
+function onDragEnter(event: DragEvent): void {
+  if (!props.room || !event.dataTransfer?.types.includes("Files")) {
+    return;
+  }
+  event.preventDefault();
+  dragDepth += 1;
+  dragActive.value = true;
+}
+
+function onDragOver(event: DragEvent): void {
+  if (!props.room || !event.dataTransfer?.types.includes("Files")) {
+    return;
+  }
+  event.preventDefault();
+}
+
+function onDragLeave(event: DragEvent): void {
+  if (!dragActive.value) {
+    return;
+  }
+  event.preventDefault();
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (dragDepth === 0) {
+    dragActive.value = false;
+  }
+}
+
+function onDrop(event: DragEvent): void {
+  dragDepth = 0;
+  dragActive.value = false;
+  if (!props.room || props.sending) {
+    return;
+  }
+  const file = event.dataTransfer?.files?.[0];
+  if (file) {
+    event.preventDefault();
+    stageFile(file);
+  }
+}
+
+function pendingFileIcon(): IconSvgObject {
+  if (pendingMime.value.startsWith("image/")) {
+    return Image01Icon;
+  }
+  if (pendingMime.value.startsWith("video/")) {
+    return Video01Icon;
+  }
+  if (pendingMime.value.startsWith("audio/")) {
+    return Mic01Icon;
+  }
+  return File01Icon;
 }
 
 function cancelComposerMode(): void {
@@ -459,8 +646,27 @@ function confirmDelete(): void {
 }
 
 function handleSend(): void {
+  if (props.sending || !props.room) {
+    return;
+  }
+
+  if (pendingFile.value) {
+    const file = pendingFile.value;
+    const caption = draft.value.trim() ? draft.value : undefined;
+    const replyId = replyTarget.value?.event_id;
+    clearPendingFile();
+    replyTarget.value = null;
+    draft.value = "";
+    resetComposerHeight();
+    pinnedToBottom = true;
+    showJumpButton.value = false;
+    emit("send-media", file, caption, replyId);
+    void nextTick(() => scrollToBottom(false));
+    return;
+  }
+
   const value = draft.value;
-  if (!value.trim() || props.sending || !props.room) {
+  if (!value.trim()) {
     return;
   }
 
@@ -489,9 +695,16 @@ function handleSend(): void {
 }
 
 function handleKeydown(event: KeyboardEvent): void {
-  if (event.key === "Escape" && (replyTarget.value || editTarget.value)) {
+  if (
+    event.key === "Escape" &&
+    (replyTarget.value || editTarget.value || pendingFile.value)
+  ) {
     event.preventDefault();
-    cancelComposerMode();
+    if (pendingFile.value) {
+      clearPendingFile();
+    } else {
+      cancelComposerMode();
+    }
     return;
   }
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
@@ -542,6 +755,10 @@ onUnmounted(() => {
     window.clearTimeout(flashTimer);
     flashTimer = null;
   }
+  if (pendingPreviewUrl.value) {
+    URL.revokeObjectURL(pendingPreviewUrl.value);
+    pendingPreviewUrl.value = null;
+  }
 });
 
 watch(
@@ -551,6 +768,10 @@ watch(
     showJumpButton.value = false;
     pinnedToBottom = true;
     replyTarget.value = null;
+    clearPendingFile();
+    lightboxItem.value = null;
+    dragDepth = 0;
+    dragActive.value = false;
     if (editTarget.value !== null) {
       editTarget.value = null;
       draft.value = "";
@@ -606,7 +827,29 @@ watch(
   <section
     class="relative flex-1 min-w-0 min-h-0 flex flex-col bg-background overflow-hidden"
     :aria-label="room ? roomTitle : 'Conversation'"
+    @dragenter="onDragEnter"
+    @dragover="onDragOver"
+    @dragleave="onDragLeave"
+    @drop="onDrop"
   >
+    <div
+      v-if="dragActive && room"
+      class="pointer-events-none absolute inset-3 z-30 flex flex-col items-center justify-center gap-2 rounded-[14px] border-2 border-dashed border-primary bg-background/95 text-center"
+    >
+      <HugeiconsIcon
+        :icon="Attachment01Icon"
+        :size="24"
+        :stroke-width="1.75"
+        class="text-accent-text"
+        aria-hidden="true"
+      />
+      <p class="text-[0.9375rem] font-semibold text-foreground">
+        Drop photo, video, or file to attach
+      </p>
+      <p class="text-[0.75rem] text-muted-foreground">
+        Up to 24 MB
+      </p>
+    </div>
     <div
       v-if="!room"
       class="flex-1 flex flex-col items-center justify-center gap-3 p-8 text-center bg-background"
@@ -1213,7 +1456,7 @@ watch(
                           :disabled="!hasAnyMenuAction(entry.item)"
                         >
                           <div
-                            class="max-w-[76%] md:max-w-[min(68%,560px)] min-w-0 px-3.5 py-2 flex flex-col transition-shadow duration-150"
+                            class="max-w-[76%] md:max-w-[min(68%,560px)] min-w-0 flex flex-col transition-shadow duration-150"
                             :class="[
                               bubbleRadiusClass(entry),
                               bubbleSurfaceClass(entry.item),
@@ -1225,11 +1468,14 @@ watch(
                               v-if="entry.item.reply_to && entry.item.kind !== 'redacted'"
                               type="button"
                               class="w-full text-left mb-1.5 rounded-[10px] border-l-2 px-2.5 py-1.5 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
-                              :class="
-                                entry.item.is_own
-                                  ? 'bg-primary-foreground/15 hover:bg-primary-foreground/20 border-primary-foreground/80 text-primary-foreground'
-                                  : 'bg-background/70 hover:bg-background border-primary text-foreground'
-                              "
+                              :class="[
+                                isFramedVisual(entry.item) ? 'w-auto mx-1 mt-1' : undefined,
+                                entry.item.kind === 'sticker'
+                                  ? 'bg-sidebar hover:bg-row-hover border-primary text-foreground border border-border'
+                                  : entry.item.is_own
+                                    ? 'bg-primary-foreground/15 hover:bg-primary-foreground/20 border-primary-foreground/80 text-primary-foreground'
+                                    : 'bg-background/70 hover:bg-background border-primary text-foreground',
+                              ]"
                               @click="jumpToEvent(entry.item.reply_to.event_id)"
                             >
                               <span class="block text-[0.75rem] font-semibold leading-tight truncate">
@@ -1238,7 +1484,7 @@ watch(
                               <span
                                 class="mt-0.5 block text-[0.75rem] leading-[1.35] line-clamp-2 [overflow-wrap:anywhere]"
                                 :class="
-                                  entry.item.is_own
+                                  entry.item.is_own && entry.item.kind !== 'sticker'
                                     ? 'text-bubble-out-meta'
                                     : 'text-muted-foreground'
                                 "
@@ -1274,50 +1520,39 @@ watch(
                               "
                             />
 
-                            <div v-else class="flex items-center gap-2.5 min-w-0">
-                              <span
-                                class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full"
-                                :class="
-                                  entry.item.is_own
-                                    ? 'bg-primary-foreground/15 text-primary-foreground'
-                                    : 'bg-background text-foreground'
+                            <template v-else>
+                              <MediaMessage
+                                :item="entry.item"
+                                @open-lightbox="lightboxItem = $event"
+                              />
+                              <div
+                                v-if="hasMediaCaption(entry.item)"
+                                class="rich-body text-[0.9375rem] md:text-[0.875rem] leading-[1.42]"
+                                :class="[
+                                  entry.item.is_own ? 'rich-body-own' : undefined,
+                                  isFramedVisual(entry.item) ? 'px-2.5 pt-1.5' : 'mt-1.5',
+                                ]"
+                                v-html="
+                                  renderRichMessage(
+                                    entry.item.body,
+                                    entry.item.formatted_body,
+                                    Boolean(entry.item.reply_to),
+                                  )
                                 "
-                              >
-                                <HugeiconsIcon
-                                  :icon="mediaDescriptor(entry.item.kind).icon"
-                                  :size="16"
-                                  :stroke-width="1.75"
-                                  aria-hidden="true"
-                                />
-                              </span>
-                              <div class="min-w-0 flex flex-col gap-0.5">
-                                <span
-                                  class="text-[0.9375rem] md:text-[0.875rem] font-medium leading-[1.35]"
-                                >
-                                  {{ mediaDescriptor(entry.item.kind).label }}
-                                </span>
-                                <span
-                                  v-if="entry.item.body && entry.item.body.trim().length > 0"
-                                  class="text-[0.8125rem] leading-[1.35] whitespace-pre-wrap [overflow-wrap:anywhere]"
-                                  :class="
-                                    entry.item.is_own
-                                      ? 'text-bubble-out-meta'
-                                      : 'text-muted-foreground'
-                                  "
-                                >
-                                  {{ entry.item.body }}
-                                </span>
-                              </div>
-                            </div>
+                              />
+                            </template>
 
                             <div
                               v-if="showInlineMeta(entry)"
                               class="mt-1 flex items-center justify-end gap-1.5 text-[0.6875rem] leading-none tabular-nums"
-                              :class="
-                                entry.item.is_own && entry.item.kind !== 'redacted'
-                                  ? 'text-bubble-out-meta'
-                                  : 'text-muted-foreground'
-                              "
+                              :class="[
+                                entry.item.kind === 'sticker'
+                                  ? 'px-1 text-muted-foreground'
+                                  : entry.item.is_own && entry.item.kind !== 'redacted'
+                                    ? 'text-bubble-out-meta'
+                                    : 'text-muted-foreground',
+                                isFramedVisual(entry.item) ? 'px-2.5 pb-1' : undefined,
+                              ]"
                             >
                               <span v-if="entry.item.edited">edited</span>
                               <span v-if="entry.item.send_state === 'sending'">sending...</span>
@@ -1656,26 +1891,148 @@ watch(
             </button>
           </div>
 
+          <div
+            v-if="attachmentError"
+            role="alert"
+            class="mb-2 flex items-center justify-between gap-2 rounded-[10px] bg-destructive-subtle px-3 py-2 text-[0.8125rem] text-destructive"
+          >
+            <span class="min-w-0 [overflow-wrap:anywhere]">{{ attachmentError }}</span>
+            <button
+              type="button"
+              aria-label="Dismiss attachment error"
+              class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[6px] hover:bg-black/5"
+              @click="attachmentError = null"
+            >
+              <HugeiconsIcon
+                :icon="Cancel01Icon"
+                :size="14"
+                :stroke-width="1.75"
+                aria-hidden="true"
+              />
+            </button>
+          </div>
+
+          <div
+            v-if="pendingFile"
+            class="mb-2 flex items-center justify-between gap-2.5 rounded-[12px] border border-border bg-sidebar px-3 py-2"
+          >
+            <img
+              v-if="pendingPreviewUrl && pendingMime.startsWith('image/')"
+              :src="pendingPreviewUrl"
+              alt=""
+              width="44"
+              height="44"
+              class="h-11 w-11 shrink-0 rounded-[8px] object-cover border border-border"
+            />
+            <video
+              v-else-if="pendingPreviewUrl && pendingMime.startsWith('video/')"
+              :src="pendingPreviewUrl"
+              width="44"
+              height="44"
+              muted
+              playsinline
+              preload="metadata"
+              class="h-11 w-11 shrink-0 rounded-[8px] object-cover border border-border bg-black"
+            />
+            <span
+              v-else
+              class="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] border border-border bg-background text-muted-foreground"
+            >
+              <HugeiconsIcon
+                :icon="pendingFileIcon()"
+                :size="18"
+                :stroke-width="1.75"
+                aria-hidden="true"
+              />
+            </span>
+            <div class="min-w-0 flex-1 flex flex-col gap-0.5">
+              <span class="text-[0.8125rem] font-medium leading-tight text-foreground truncate">
+                {{ pendingFile.name }}
+              </span>
+              <span class="text-[0.75rem] leading-tight text-muted-foreground tabular-nums">
+                {{ sending ? "Uploading..." : formatFileSize(pendingFile.size) }}
+              </span>
+            </div>
+            <button
+              type="button"
+              aria-label="Remove attachment"
+              :disabled="sending"
+              class="relative inline-flex h-8 w-8 md:h-6 md:w-6 shrink-0 items-center justify-center rounded-[8px] text-muted-foreground hover:bg-row-hover hover:text-foreground before:content-[''] before:absolute before:-inset-1.5 md:before:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              @click="clearPendingFile"
+            >
+              <HugeiconsIcon
+                :icon="Cancel01Icon"
+                :size="15"
+                :stroke-width="1.75"
+                aria-hidden="true"
+              />
+            </button>
+          </div>
+
+          <input
+            ref="fileInputRef"
+            type="file"
+            accept="image/*,video/*,audio/*,*/*"
+            class="sr-only"
+            tabindex="-1"
+            @change="onFileInputChange"
+          />
+
           <label for="chat-composer" class="sr-only">
-            {{ editTarget ? "Edit message" : `Message ${roomTitle}` }}
+            {{
+              editTarget
+                ? "Edit message"
+                : pendingFile
+                  ? "Add an optional caption"
+                  : `Message ${roomTitle}`
+            }}
           </label>
           <div
-            class="flex items-end gap-2 rounded-[22px] border border-input bg-background pl-4 pr-1.5 py-1.5 transition-colors duration-150 has-[textarea:focus-visible]:border-ring has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-offset-2 has-[textarea:focus-visible]:outline-ring"
+            class="flex items-end gap-2 rounded-[22px] border border-input bg-background pl-1.5 pr-1.5 py-1.5 transition-colors duration-150 has-[textarea:focus-visible]:border-ring has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-offset-2 has-[textarea:focus-visible]:outline-ring"
           >
+            <button
+              v-if="!editTarget"
+              type="button"
+              aria-label="Attach photo, video, or file"
+              :disabled="sending"
+              class="relative inline-flex h-9 w-9 md:h-8 md:w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors duration-150 hover:bg-row-hover hover:text-foreground before:content-[''] before:absolute before:-inset-1 md:before:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              @click="openFilePicker"
+            >
+              <HugeiconsIcon
+                :icon="Attachment01Icon"
+                :size="18"
+                :stroke-width="1.75"
+                aria-hidden="true"
+              />
+            </button>
             <textarea
               id="chat-composer"
               ref="textareaRef"
               v-model="draft"
               rows="1"
-              :placeholder="editTarget ? 'Edit message' : 'Message'"
+              :placeholder="
+                editTarget
+                  ? 'Edit message'
+                  : pendingFile
+                    ? 'Add a caption (optional)'
+                    : 'Message'
+              "
               :disabled="sending"
               class="flex-1 min-w-0 min-h-[36px] md:min-h-[32px] max-h-[120px] resize-none bg-transparent py-[7px] md:py-[6px] text-[0.9375rem] md:text-[0.875rem] leading-[22px] md:leading-[20px] text-foreground placeholder:text-muted-foreground overflow-y-auto focus-visible:outline-none"
+              :class="editTarget ? 'pl-2.5' : undefined"
               @input="resizeComposer"
               @keydown="handleKeydown"
+              @paste="handlePaste"
             ></textarea>
             <button
               type="submit"
-              :aria-label="editTarget ? 'Save edit' : 'Send message'"
+              :aria-label="
+                editTarget
+                  ? 'Save edit'
+                  : pendingFile
+                    ? 'Send attachment'
+                    : 'Send message'
+              "
               :disabled="!canSend"
               class="relative inline-flex h-9 w-9 md:h-8 md:w-8 shrink-0 items-center justify-center rounded-full transition-colors duration-150 before:content-[''] before:absolute before:-inset-1 md:before:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
               :class="
@@ -1695,6 +2052,8 @@ watch(
         </div>
       </form>
     </template>
+
+    <MediaLightbox :item="lightboxItem" @close="lightboxItem = null" />
 
     <Dialog
       :open="Boolean(deleteTarget)"

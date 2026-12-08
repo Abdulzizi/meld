@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::dto::Session;
 
+use super::media::media_cache_dir;
+
 #[derive(Serialize, Deserialize)]
 pub struct PersistedSession {
     pub homeserver_url: String,
@@ -63,6 +65,7 @@ pub fn save_persisted_session(path: &Path, persisted: &PersistedSession) -> Resu
 
 pub fn clear_store_and_bridge_cache(data_dir: &Path) -> Result<(), String> {
     remove_dir_if_exists(&store_path(data_dir))?;
+    remove_dir_if_exists(&media_cache_dir(data_dir))?;
     remove_file_if_exists(&bridge_cache_path(data_dir))?;
     Ok(())
 }
@@ -71,6 +74,7 @@ pub fn clear_persisted_data(data_dir: &Path) -> Result<(), String> {
     remove_file_if_exists(&session_path(data_dir))?;
     remove_file_if_exists(&bridge_cache_path(data_dir))?;
     remove_dir_if_exists(&store_path(data_dir))?;
+    remove_dir_if_exists(&media_cache_dir(data_dir))?;
     Ok(())
 }
 
