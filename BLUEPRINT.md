@@ -22,11 +22,11 @@ Free, 0 USD-budget personal unified chat client (`macOS` + `Android`) built on s
 | **Phase 1 Platforms** | macOS + Android |
 | **Core Model** | Two-way chat, merged message feed across apps |
 | **Backend** | Self-hosted Matrix + `mautrix` bridges via portable Docker Compose |
-| **Phase 1 Networks** | WhatsApp, Telegram, Discord (1 account each) |
+| **Phase 1 Networks** | WhatsApp, Telegram, Discord (multiple logins per network allowed via `bridgev2` v3 in a merged feed; Discord on hold) |
 | **Noisy Channels** | DMs + mentions auto-synced; server/broadcast channels opt-in |
 | **UI Direction** | Minimal native-feeling 2-pane chat (Telegram / Apple Messages feel) |
 | **Chat Parity (Phase 1)** | Text, quote-replies, slide-over threads, images/video/files, voice notes, reactions, edit/delete, read receipts, typing |
-| **Deferred (Phase 2)** | Multi-account, calls, stickers, polls, WA Status, Megolm E2EE |
+| **Deferred (Phase 2)** | Per-number room badges/filters, calls, sticker packs, polls, WA Status, Megolm E2EE |
 | **Power Tools (Phase 1)** | Universal search + network/unread filter pills + custom folders |
 | **Power Tools (Phase 2)** | Incognito read, snooze/archive/send-later, merged contacts, local/free AI summaries & voice transcription, Obsidian/task capture |
 | **Encryption (Phase 1)** | TLS / Tailscale WireGuard + private host disk (single-user, enables instant server-side `/search`); Megolm E2EE strictly optional in Phase 2 |
@@ -75,7 +75,7 @@ Free, 0 USD-budget personal unified chat client (`macOS` + `Android`) built on s
 
 ## Phase 2: Optional Personal Power Tools
 
-- [ ] Multi-account support per network.
+- [ ] Per-number room labeling, switcher, and sidebar filters for multi-account logins.
 - [ ] Incognito read (read messages without sending read receipts).
 - [ ] Inbox tools: archive, snooze, reminders, and send-later scheduling.
 - [ ] Merged contacts (group one person's WA, TG, and Discord chats into one view).

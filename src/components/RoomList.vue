@@ -15,6 +15,7 @@ import PinIcon from "@hugeicons/core-free-icons/PinIcon";
 import PinOffIcon from "@hugeicons/core-free-icons/PinOffIcon";
 import Search01Icon from "@hugeicons/core-free-icons/Search01Icon";
 import Sun02Icon from "@hugeicons/core-free-icons/Sun02Icon";
+import UserAccountIcon from "@hugeicons/core-free-icons/UserAccountIcon";
 import RoomAvatar from "@/components/RoomAvatar.vue";
 import { Button } from "@/components/ui/button";
 import {
@@ -71,6 +72,7 @@ const emit = defineEmits<{
   (e: "toggle-archive", roomId: string): void;
   (e: "toggle-folder", folderId: string, roomId: string): void;
   (e: "open-categories"): void;
+  (e: "open-accounts"): void;
   (e: "cycle-theme"): void;
   (e: "sign-out"): void;
 }>();
@@ -306,6 +308,26 @@ function resetFilters(): void {
             </Button>
           </TooltipTrigger>
           <TooltipContent side="bottom">Manage categories</TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger as-child>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Manage accounts"
+              @click="emit('open-accounts')"
+            >
+              <HugeiconsIcon
+                :icon="UserAccountIcon"
+                :size="18"
+                :stroke-width="1.75"
+                aria-hidden="true"
+              />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom">Manage accounts</TooltipContent>
         </Tooltip>
 
         <Tooltip>

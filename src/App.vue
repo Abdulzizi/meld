@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from "vue";
+import AccountsModal from "@/components/AccountsModal.vue";
 import CategoryModal from "@/components/CategoryModal.vue";
 import ChatPane from "@/components/ChatPane.vue";
 import LoginView from "@/components/LoginView.vue";
@@ -49,6 +50,7 @@ const { theme, cycleTheme } = useTheme();
 const searchQuery = ref("");
 const activeFilter = ref<ViewFilter>({ kind: "all" });
 const showCategoryModal = ref(false);
+const showAccountsModal = ref(false);
 
 let cleanupBootstrap: (() => void) | null = null;
 
@@ -126,6 +128,7 @@ async function handleSignIn(payload: {
         @toggle-archive="toggleArchive"
         @toggle-folder="toggleRoomInFolder"
         @open-categories="showCategoryModal = true"
+        @open-accounts="showAccountsModal = true"
         @cycle-theme="cycleTheme"
         @sign-out="signOut"
       />
@@ -164,6 +167,11 @@ async function handleSignIn(payload: {
         @create="createFolder"
         @rename="renameFolder"
         @delete="handleDeleteFolder"
+      />
+
+      <AccountsModal
+        v-model:open="showAccountsModal"
+        :session="session"
       />
     </div>
   </TooltipProvider>
