@@ -46,6 +46,30 @@ pub struct RoomCapabilities {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SearchHit {
+    pub room_id: String,
+    pub room_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub room_avatar_url: Option<String>,
+    pub event_id: String,
+    pub network: Network,
+    pub sender: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sender_name: Option<String>,
+    pub ts: i64,
+    pub preview: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rank: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SearchResponse {
+    pub hits: Vec<SearchHit>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_batch: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Folder {
     pub id: String,
     pub name: String,

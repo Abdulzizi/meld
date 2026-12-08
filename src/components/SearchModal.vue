@@ -1,0 +1,436 @@
+<script setup lang="ts">
+import { computed, nextTick, onUnmounted, ref, watch } from "vue";
+import { HugeiconsIcon } from "@hugeicons/vue";
+import AlertCircleIcon from "@hugeicons/core-free-icons/AlertCircleIcon";
+import Cancel01Icon from "@hugeicons/core-free-icons/Cancel01Icon";
+import Search01Icon from "@hugeicons/core-free-icons/Search01Icon";
+import RoomAvatar from "@/components/RoomAvatar.vue";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  formatTimestamp,
+  networkIcon,
+  networkLabel,
+} from "@/lib/format";
+import {
+  searchMessages,
+  type Network,
+  type SearchHit,
+} from "@/lib/ipc";
+import { stripReplyFallback } from "@/lib/richtext";
+
+const props = defineProps<{
+  open: boolean;
+  initialQuery?: string;
+}>();
+
+const emit = defineEmits<{
+  (e: "update:open", value: boolean): void;
+  (e: "select-hit", hit: SearchHit): void;
+}>();
+
+const query = ref("");
+const networkFilter = ref<Network | "all">("all");
+const hits = ref<SearchHit[]>([]);
+const nextBatch = ref<string | undefined>(undefined);
+const loading = ref(false);
+const loadingMore = ref(false);
+const searched = ref(false);
+const error = ref<string | null>(null);
+const activeIndex = ref(0);
+const inputRef = ref<HTMLInputElement | null>(null);
+
+let debounceTimer: number | null = null;
+let searchToken = 0;
+
+const networkFilters: ReadonlyArray<{ id: Network | "all"; label: string }> = [
+  { id: "all", label: "All" },
+  { id: "whatsapp", label: "WhatsApp" },
+  { id: "telegram", label: "Telegram" },
+  { id: "matrix", label: "Matrix" },
+];
+
+const pillBaseClass =
+  "inline-flex items-center gap-1.5 h-8 md:h-7 px-2.5 rounded-full text-[0.75rem] leading-none font-medium whitespace-nowrap shrink-0 transition-colors duration-150";
+const pillInactiveClass =
+  "bg-row-hover/80 border border-transparent text-muted-foreground hover:bg-row-hover hover:text-foreground";
+const pillActiveStandardClass =
+  "bg-primary text-primary-foreground border border-transparent";
+const pillActiveNetworkClass =
+  "network-chip border border-current/25 font-semibold";
+
+const queryTerms = computed(() =>
+  query.value
+    .trim()
+    .split(/\s+/)
+    .filter((t) => t.length >= 2)
+    .map((t) => t.toLowerCase()),
+);
+
+function formatSender(hit: SearchHit): string {
+  const named = hit.sender_name?.trim();
+  if (named) {
+    return named;
+  }
+  const stripped = hit.sender.replace(/^@/, "");
+  const colon = stripped.indexOf(":");
+  return colon > 0 ? stripped.slice(0, colon) : stripped || "Message";
+}
+
+function snippetParts(raw: string): Array<{ text: string; match: boolean }> {
+  const clean = stripReplyFallback(raw).replace(/\s+/g, " ").trim();
+  const terms = queryTerms.value;
+  if (terms.length === 0 || !clean) {
+    return [{ text: clean, match: false }];
+  }
+  const escaped = terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const re = new RegExp(`(${escaped.join("|")})`, "gi");
+  const segments = clean.split(re).filter((s) => s.length > 0);
+  return segments.map((seg) => ({
+    text: seg,
+    match: terms.some((t) => seg.toLowerCase() === t),
+  }));
+}
+
+function clearDebounce(): void {
+  if (debounceTimer !== null) {
+    window.clearTimeout(debounceTimer);
+    debounceTimer = null;
+  }
+}
+
+async function runSearch(append = false): Promise<void> {
+  const q = query.value.trim();
+  if (!q) {
+    searchToken += 1;
+    hits.value = [];
+    nextBatch.value = undefined;
+    searched.value = false;
+    error.value = null;
+    loading.value = false;
+    loadingMore.value = false;
+    activeIndex.value = 0;
+    return;
+  }
+
+  const token = ++searchToken;
+  if (append) {
+    loadingMore.value = true;
+  } else {
+    loading.value = true;
+    error.value = null;
+  }
+
+  try {
+    const net = networkFilter.value === "all" ? undefined : networkFilter.value;
+    const res = await searchMessages(q, net, append ? nextBatch.value : undefined);
+    if (token !== searchToken) {
+      return;
+    }
+    if (append) {
+      const seen = new Set(hits.value.map((h) => `${h.room_id}:${h.event_id}`));
+      const extra = res.hits.filter((h) => !seen.has(`${h.room_id}:${h.event_id}`));
+      hits.value = [...hits.value, ...extra];
+    } else {
+      hits.value = res.hits;
+      activeIndex.value = 0;
+    }
+    nextBatch.value = res.next_batch;
+    searched.value = true;
+  } catch (err) {
+    if (token !== searchToken) {
+      return;
+    }
+    error.value =
+      err instanceof Error
+        ? err.message
+        : typeof err === "string"
+          ? err
+          : "Search failed.";
+  } finally {
+    if (token === searchToken) {
+      loading.value = false;
+      loadingMore.value = false;
+    }
+  }
+}
+
+function scheduleSearch(): void {
+  clearDebounce();
+  if (!query.value.trim()) {
+    void runSearch(false);
+    return;
+  }
+  debounceTimer = window.setTimeout(() => {
+    debounceTimer = null;
+    void runSearch(false);
+  }, 240);
+}
+
+function selectNetwork(id: Network | "all"): void {
+  if (networkFilter.value === id) {
+    return;
+  }
+  networkFilter.value = id;
+  clearDebounce();
+  if (query.value.trim()) {
+    void runSearch(false);
+  }
+}
+
+function openHit(hit: SearchHit): void {
+  emit("select-hit", hit);
+  emit("update:open", false);
+}
+
+function handleInputKeydown(event: KeyboardEvent): void {
+  if (event.key === "ArrowDown") {
+    if (hits.value.length > 0) {
+      event.preventDefault();
+      activeIndex.value = (activeIndex.value + 1) % hits.value.length;
+    }
+    return;
+  }
+  if (event.key === "ArrowUp") {
+    if (hits.value.length > 0) {
+      event.preventDefault();
+      activeIndex.value =
+        (activeIndex.value - 1 + hits.value.length) % hits.value.length;
+    }
+    return;
+  }
+  if (event.key === "Enter") {
+    event.preventDefault();
+    const chosen = hits.value[activeIndex.value];
+    if (chosen && searched.value && !loading.value) {
+      openHit(chosen);
+    } else {
+      clearDebounce();
+      void runSearch(false);
+    }
+  }
+}
+
+watch(
+  () => props.open,
+  (isOpen) => {
+    if (isOpen) {
+      if (props.initialQuery && props.initialQuery.trim().length > 0) {
+        query.value = props.initialQuery.trim();
+        void runSearch(false);
+      }
+      void nextTick(() => {
+        inputRef.value?.focus();
+        inputRef.value?.select();
+      });
+    } else {
+      clearDebounce();
+    }
+  },
+);
+
+onUnmounted(() => {
+  clearDebounce();
+});
+</script>
+
+<template>
+  <Dialog :open="open" @update:open="emit('update:open', $event)">
+    <DialogContent class="max-w-[560px] gap-3.5 p-4 sm:p-5">
+      <DialogHeader class="pr-8">
+        <DialogTitle class="text-[1.0625rem] font-semibold tracking-[-0.02em]">
+          Search messages
+        </DialogTitle>
+        <DialogDescription class="text-[0.8125rem] text-muted-foreground">
+          Find messages across all bridged chats on your homeserver.
+        </DialogDescription>
+      </DialogHeader>
+
+      <div
+        class="relative flex items-center rounded-[10px] border border-input bg-background transition-colors duration-150 has-[input:focus-visible]:border-ring has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-offset-0 has-[input:focus-visible]:outline-ring/25"
+      >
+        <label for="universal-search-input" class="sr-only">
+          Search all messages
+        </label>
+        <HugeiconsIcon
+          :icon="Search01Icon"
+          :size="16"
+          :stroke-width="1.75"
+          class="pointer-events-none absolute left-3 text-muted-foreground"
+          aria-hidden="true"
+        />
+        <input
+          id="universal-search-input"
+          ref="inputRef"
+          v-model="query"
+          type="search"
+          autocomplete="off"
+          placeholder="Search messages across chats"
+          class="h-10 w-full bg-transparent pl-9 pr-9 text-[0.875rem] text-foreground placeholder:text-muted-foreground focus-visible:outline-none"
+          @input="scheduleSearch"
+          @keydown="handleInputKeydown"
+        />
+        <button
+          v-if="query"
+          type="button"
+          aria-label="Clear search query"
+          class="absolute right-1.5 inline-flex h-7 w-7 items-center justify-center rounded-[6px] text-muted-foreground hover:bg-row-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+          @click="query = ''; runSearch(false); inputRef?.focus()"
+        >
+          <HugeiconsIcon
+            :icon="Cancel01Icon"
+            :size="14"
+            :stroke-width="1.75"
+            aria-hidden="true"
+          />
+        </button>
+      </div>
+
+      <nav
+        aria-label="Filter search by network"
+        class="flex items-center gap-1.5 overflow-x-auto"
+      >
+        <button
+          v-for="tab in networkFilters"
+          :key="tab.id"
+          type="button"
+          :aria-pressed="networkFilter === tab.id"
+          :data-network="tab.id !== 'all' && networkFilter === tab.id ? tab.id : undefined"
+          :class="[
+            pillBaseClass,
+            networkFilter === tab.id
+              ? tab.id === 'all'
+                ? pillActiveStandardClass
+                : pillActiveNetworkClass
+              : pillInactiveClass,
+          ]"
+          @click="selectNetwork(tab.id)"
+        >
+          <HugeiconsIcon
+            v-if="tab.id !== 'all'"
+            :icon="networkIcon(tab.id)"
+            :size="13"
+            :stroke-width="1.75"
+            aria-hidden="true"
+          />
+          <span>{{ tab.label }}</span>
+        </button>
+      </nav>
+
+      <div
+        v-if="error"
+        role="alert"
+        class="flex items-start gap-2 rounded-[10px] bg-destructive-subtle px-3 py-2 text-[0.8125rem] leading-[1.4] text-destructive"
+      >
+        <HugeiconsIcon
+          :icon="AlertCircleIcon"
+          :size="16"
+          :stroke-width="1.75"
+          class="mt-0.5 shrink-0"
+          aria-hidden="true"
+        />
+        <span class="min-w-0 [overflow-wrap:anywhere]">{{ error }}</span>
+      </div>
+
+      <div class="max-h-[380px] min-h-[160px] overflow-y-auto pr-0.5">
+        <div
+          v-if="loading"
+          role="status"
+          class="flex h-[160px] items-center justify-center text-[0.8125rem] text-muted-foreground"
+        >
+          Searching messages...
+        </div>
+
+        <div
+          v-else-if="!searched"
+          class="flex h-[160px] flex-col items-center justify-center gap-1 px-4 text-center"
+        >
+          <p class="text-[0.875rem] font-medium text-foreground">
+            Type a word or phrase to search
+          </p>
+          <p class="text-[0.75rem] text-muted-foreground">
+            Results include WhatsApp, Telegram, and Matrix messages.
+          </p>
+        </div>
+
+        <div
+          v-else-if="hits.length === 0"
+          class="flex h-[160px] flex-col items-center justify-center gap-1 px-4 text-center"
+        >
+          <p class="text-[0.875rem] font-medium text-foreground">
+            No matching messages
+          </p>
+          <p class="text-[0.75rem] text-muted-foreground">
+            Try another term or switch the network filter above.
+          </p>
+        </div>
+
+        <ul v-else class="flex flex-col gap-1">
+          <li v-for="(hit, idx) in hits" :key="`${hit.room_id}:${hit.event_id}`">
+            <button
+              type="button"
+              class="flex w-full items-start gap-3 rounded-[10px] px-2.5 py-2 text-left transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
+              :class="
+                idx === activeIndex
+                  ? 'bg-accent'
+                  : 'hover:bg-row-hover'
+              "
+              @mouseenter="activeIndex = idx"
+              @click="openHit(hit)"
+            >
+              <RoomAvatar
+                :name="hit.room_name"
+                :room-id="hit.room_id"
+                :network="hit.network"
+                :avatar-url="hit.room_avatar_url"
+                size="sm"
+                cutout="canvas"
+              />
+              <span class="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span class="flex items-center justify-between gap-2">
+                  <span class="truncate text-[0.8125rem] font-semibold text-foreground">
+                    {{ hit.room_name }}
+                  </span>
+                  <span class="sr-only">{{ networkLabel(hit.network) }}</span>
+                  <time class="shrink-0 text-[0.75rem] text-muted-foreground tabular-nums">
+                    {{ formatTimestamp(hit.ts) }}
+                  </time>
+                </span>
+                <span class="truncate text-[0.75rem] font-medium text-muted-foreground">
+                  {{ formatSender(hit) }}
+                </span>
+                <span class="line-clamp-2 text-[0.8125rem] leading-[1.35] text-foreground [overflow-wrap:anywhere]">
+                  <template v-for="(part, pIdx) in snippetParts(hit.preview)" :key="pIdx">
+                    <mark
+                      v-if="part.match"
+                      class="rounded-[3px] bg-accent px-0.5 text-foreground font-semibold"
+                    >{{ part.text }}</mark>
+                    <template v-else>{{ part.text }}</template>
+                  </template>
+                </span>
+              </span>
+            </button>
+          </li>
+
+          <li v-if="nextBatch" class="flex justify-center pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              :disabled="loadingMore"
+              @click="runSearch(true)"
+            >
+              {{ loadingMore ? "Loading more..." : "Load more results" }}
+            </Button>
+          </li>
+        </ul>
+      </div>
+    </DialogContent>
+  </Dialog>
+</template>

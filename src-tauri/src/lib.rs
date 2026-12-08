@@ -43,6 +43,7 @@ pub fn run() {
             commands::set_room_pinned,
             commands::set_room_archived,
             commands::set_room_muted,
+            commands::search_messages,
             commands::get_folders,
             commands::save_folders,
             commands::provision_whoami,

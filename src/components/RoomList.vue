@@ -74,6 +74,7 @@ const emit = defineEmits<{
   (e: "toggle-folder", folderId: string, roomId: string): void;
   (e: "open-categories"): void;
   (e: "open-accounts"): void;
+  (e: "open-search", initialQuery?: string): void;
   (e: "cycle-theme"): void;
   (e: "sign-out"): void;
 }>();
@@ -278,6 +279,26 @@ function resetFilters(): void {
               type="button"
               variant="ghost"
               size="icon-sm"
+              aria-label="Search all messages"
+              @click="emit('open-search', searchQuery)"
+            >
+              <HugeiconsIcon
+                :icon="Search01Icon"
+                :size="17"
+                :stroke-width="1.75"
+                aria-hidden="true"
+              />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom">Search messages (Cmd+K)</TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger as-child>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
               :aria-label="themeLabel"
               @click="emit('cycle-theme')"
             >
@@ -355,6 +376,21 @@ function resetFilters(): void {
       </div>
 
       <div class="flex md:hidden shrink-0 items-center gap-1">
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Search all messages"
+          @click="emit('open-search', searchQuery)"
+        >
+          <HugeiconsIcon
+            :icon="Search01Icon"
+            :size="19"
+            :stroke-width="1.75"
+            aria-hidden="true"
+          />
+        </Button>
+
         <Button
           type="button"
           variant="ghost"
@@ -642,9 +678,19 @@ function resetFilters(): void {
       <p class="text-[0.875rem] font-medium text-foreground">
         No chats match this view.
       </p>
-      <Button type="button" variant="outline" size="sm" @click="resetFilters">
-        Reset filters
-      </Button>
+      <div class="flex flex-wrap items-center justify-center gap-2">
+        <Button
+          v-if="searchQuery.trim().length > 0"
+          type="button"
+          size="sm"
+          @click="emit('open-search', searchQuery)"
+        >
+          Search messages
+        </Button>
+        <Button type="button" variant="outline" size="sm" @click="resetFilters">
+          Reset filters
+        </Button>
+      </div>
     </section>
 
     <ul

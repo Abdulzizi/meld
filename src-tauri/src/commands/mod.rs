@@ -8,7 +8,12 @@ use matrix_sdk::{
     notification_settings::RoomNotificationMode,
     room::edit::EditedContent,
     ruma::{
-        api::client::receipt::create_receipt::v3::ReceiptType,
+        api::client::{
+            receipt::create_receipt::v3::ReceiptType,
+            search::search_events::v3::{
+                self as search_v3, Categories, Criteria, OrderBy, SearchKeys,
+            },
+        },
         events::{
             room::message::{
                 MessageType, RoomMessageEventContent, RoomMessageEventContentWithoutRelation,
@@ -18,7 +23,7 @@ use matrix_sdk::{
             GlobalAccountDataEventType,
         },
         serde::Raw,
-        OwnedEventId, OwnedRoomId, UInt,
+        OwnedEventId, OwnedRoomId, OwnedUserId, UInt,
     },
     store::RoomLoadSettings,
     Client, Room,
@@ -48,7 +53,10 @@ use crate::{
         voice::encode_voice_file,
         AppState,
     },
-    dto::{Folder, Network, RoomCapabilities, RoomSummary, Session, TimelineItem},
+    dto::{
+        Folder, Network, RoomCapabilities, RoomSummary, SearchHit, SearchResponse, Session,
+        TimelineItem,
+    },
 };
 
 const FOLDERS_EVENT_TYPE: &str = "org.meld.folders";
@@ -907,6 +915,150 @@ pub async fn set_room_muted(
     }
     emit_rooms_snapshot(&app, &client, &bridge_cache).await;
     Ok(())
+}
+
+#[tauri::command]
+pub async fn search_messages(
+    state: State<'_, AppState>,
+    query: String,
+    network: Option<Network>,
+    next_batch: Option<String>,
+) -> Result<SearchResponse, String> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Ok(SearchResponse {
+            hits: Vec::new(),
+            next_batch: None,
+        });
+    }
+
+    let (client, bridge_cache, _) = active_handles(&state).await?;
+
+    let mut criteria = Criteria::new(trimmed.to_owned());
+    criteria.keys = Some(vec![SearchKeys::ContentBody]);
+    criteria.order_by = Some(OrderBy::Recent);
+    criteria.filter.limit = Some(UInt::from(30u32));
+    criteria.event_context.before_limit = UInt::from(0u32);
+    criteria.event_context.after_limit = UInt::from(0u32);
+    criteria.event_context.include_profile = false;
+
+    if let Some(target_net) = network {
+        let cache = bridge_cache.read().await;
+        let matching_rooms: Vec<OwnedRoomId> = client
+            .joined_rooms()
+            .into_iter()
+            .filter(|room| {
+                let room_net = cache
+                    .get(room.room_id().as_str())
+                    .copied()
+                    .unwrap_or(Network::Matrix);
+                room_net == target_net
+            })
+            .map(|room| room.room_id().to_owned())
+            .collect();
+        drop(cache);
+
+        if matching_rooms.is_empty() {
+            return Ok(SearchResponse {
+                hits: Vec::new(),
+                next_batch: None,
+            });
+        }
+        criteria.filter.rooms = Some(matching_rooms);
+    }
+
+    let mut categories = Categories::new();
+    categories.room_events = Some(criteria);
+    let mut request = search_v3::Request::new(categories);
+    request.next_batch = next_batch.filter(|b| !b.trim().is_empty());
+
+    let response = client.send(request).await.map_err(|e| e.to_string())?;
+    let room_events = response.search_categories.room_events;
+    let cache = bridge_cache.read().await;
+
+    let mut hits = Vec::with_capacity(room_events.results.len());
+    for entry in room_events.results {
+        let Some(raw_ev) = entry.result else {
+            continue;
+        };
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(raw_ev.json().get()) else {
+            continue;
+        };
+        let Some(room_id) = val.get("room_id").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let Some(event_id) = val.get("event_id").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let sender = val
+            .get("sender")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_owned();
+        let ts = val
+            .get("origin_server_ts")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0);
+        let preview = val
+            .get("content")
+            .and_then(|c| c.get("body"))
+            .and_then(|b| b.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_owned();
+        if preview.is_empty() {
+            continue;
+        }
+
+        let net = cache.get(room_id).copied().unwrap_or(Network::Matrix);
+        if let Some(target_net) = network
+            && net != target_net
+        {
+            continue;
+        }
+
+        let parsed_room_id = room_id.parse::<OwnedRoomId>().ok();
+        let room = parsed_room_id.as_ref().and_then(|id| client.get_room(id));
+        let room_name = match &room {
+            Some(r) => match r.cached_display_name() {
+                Some(d) => d.to_string(),
+                None => r
+                    .display_name()
+                    .await
+                    .map(|d| d.to_string())
+                    .unwrap_or_else(|_| room_id.to_owned()),
+            },
+            None => room_id.to_owned(),
+        };
+        let room_avatar_url = room.as_ref().and_then(|r| r.avatar_url()).map(|u| u.to_string());
+        let sender_name = match (&room, sender.parse::<OwnedUserId>().ok()) {
+            (Some(r), Some(uid)) => r
+                .get_member_no_sync(&uid)
+                .await
+                .ok()
+                .flatten()
+                .and_then(|m| m.display_name().map(str::to_owned)),
+            _ => None,
+        };
+
+        hits.push(SearchHit {
+            room_id: room_id.to_owned(),
+            room_name,
+            room_avatar_url,
+            event_id: event_id.to_owned(),
+            network: net,
+            sender,
+            sender_name,
+            ts,
+            preview,
+            rank: entry.rank,
+        });
+    }
+
+    Ok(SearchResponse {
+        hits,
+        next_batch: room_events.next_batch,
+    })
 }
 
 #[tauri::command]

@@ -31,6 +31,24 @@ export interface RoomCapabilities {
   max_voice_duration_secs?: number;
 }
 
+export interface SearchHit {
+  room_id: string;
+  room_name: string;
+  room_avatar_url?: string;
+  event_id: string;
+  network: Network;
+  sender: string;
+  sender_name?: string;
+  ts: number;
+  preview: string;
+  rank?: number;
+}
+
+export interface SearchResponse {
+  hits: SearchHit[];
+  next_batch?: string;
+}
+
 export interface Folder {
   id: string;
   name: string;
@@ -403,6 +421,18 @@ export function setRoomArchived(roomId: string, archived: boolean): Promise<void
 
 export function setRoomMuted(roomId: string, muted: boolean): Promise<void> {
   return invoke<void>("set_room_muted", { roomId, muted });
+}
+
+export function searchMessages(
+  query: string,
+  network?: Network,
+  nextBatch?: string,
+): Promise<SearchResponse> {
+  return invoke<SearchResponse>("search_messages", {
+    query,
+    network: network ?? null,
+    nextBatch: nextBatch ?? null,
+  });
 }
 
 export function getFolders(): Promise<Folder[]> {

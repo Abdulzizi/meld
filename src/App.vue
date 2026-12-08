@@ -5,9 +5,11 @@ import CategoryModal from "@/components/CategoryModal.vue";
 import ChatPane from "@/components/ChatPane.vue";
 import LoginView from "@/components/LoginView.vue";
 import RoomList from "@/components/RoomList.vue";
+import SearchModal from "@/components/SearchModal.vue";
 import ThreadDrawer from "@/components/ThreadDrawer.vue";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { ViewFilter } from "@/lib/format";
+import type { SearchHit } from "@/lib/ipc";
 import { useTheme } from "@/lib/theme";
 import { useSessionStore } from "@/stores/session";
 
@@ -72,14 +74,37 @@ const searchQuery = ref("");
 const activeFilter = ref<ViewFilter>({ kind: "all" });
 const showCategoryModal = ref(false);
 const showAccountsModal = ref(false);
+const showSearchModal = ref(false);
+const searchInitialQuery = ref("");
 
 let cleanupBootstrap: (() => void) | null = null;
 
+function openUniversalSearch(initial?: string): void {
+  searchInitialQuery.value = initial ?? "";
+  showSearchModal.value = true;
+}
+
+function handleSelectSearchHit(hit: SearchHit): void {
+  void selectRoom(hit.room_id, hit.event_id);
+}
+
+function onGlobalKeydown(event: KeyboardEvent): void {
+  if (!session.value) {
+    return;
+  }
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+    event.preventDefault();
+    openUniversalSearch(searchQuery.value);
+  }
+}
+
 onMounted(() => {
   cleanupBootstrap = bootstrap();
+  window.addEventListener("keydown", onGlobalKeydown);
 });
 
 onUnmounted(() => {
+  window.removeEventListener("keydown", onGlobalKeydown);
   cleanupBootstrap?.();
   cleanupBootstrap = null;
 });
@@ -150,6 +175,7 @@ async function handleSignIn(payload: {
         @toggle-folder="toggleRoomInFolder"
         @open-categories="showCategoryModal = true"
         @open-accounts="showAccountsModal = true"
+        @open-search="openUniversalSearch"
         @cycle-theme="cycleTheme"
         @sign-out="signOut"
       />
@@ -219,6 +245,12 @@ async function handleSignIn(payload: {
       <AccountsModal
         v-model:open="showAccountsModal"
         :session="session"
+      />
+
+      <SearchModal
+        v-model:open="showSearchModal"
+        :initial-query="searchInitialQuery"
+        @select-hit="handleSelectSearchHit"
       />
     </div>
   </TooltipProvider>
