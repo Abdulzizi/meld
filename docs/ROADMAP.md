@@ -71,20 +71,20 @@ Goal: WA/TG round-trip through Element X/FluffyChat before any custom UI (Discor
 
 ## Batch 4 — Milestone 4: 2-pane UI + power tools
 
-- [ ] **4.1 Shell: 2-pane + badges + filter pills** (needs M3 gate)
+- [x] **4.1 Shell: 2-pane + badges + filter pills** (needs M3 gate)
   - Files: `src/App.vue`, `src/components/{RoomList,FilterPills}*`, badge logic from `m.bridge`.
   - Done when: Telegram/Apple-Messages-feel 2-pane layout; correct network badges; All/Unread/WA/TG/Discord pills filter correctly.
-- [ ] **4.2 Virtualized timeline + thread drawer** (needs 4.1)
+- [x] **4.2 Virtualized timeline + thread drawer** (needs 4.1)
   - Files: `src/components/{Timeline,ThreadDrawer}*`, `paginate_back` wiring.
-  - Details: virtualization library chosen + version-verified at package start; lazy media placeholders; slide-over threads.
+  - Details: virtualization library chosen + version-verified at package start (`@tanstack/vue-virtual` 3.13.58); lazy media placeholders; slide-over threads.
   - Done when: smooth scroll on a 90-day room; backfill pagination loads older pages; thread drawer opens/replies in-thread.
-- [ ] **4.3 Custom folders** (needs 4.1; ∥ with 4.2)
+- [x] **4.3 Custom folders** (needs 4.1; ∥ with 4.2)
   - Files: folder pills + management UI, `get_folders`/`save_folders` (`org.meld.folders` account data).
   - Done when: folders created/edited on macOS appear on Android after sync; folder pills filter.
-- [ ] **4.4 Universal server search** (needs 4.1; ∥ with 4.2/4.3)
+- [x] **4.4 Universal server search** (needs 4.1; ∥ with 4.2/4.3)
   - Files: `src/components/SearchView*`, `search` command (server `/search`).
   - Done when: one query returns hits across WA/TG/Discord rooms; tap opens the exact message context.
-- [ ] **4.5 Opt-in channel modal** (needs 4.1; Discord guilds on hold with 1.5)
+- [x] **4.5 Opt-in channel modal** (needs 4.1; Discord guilds on hold with 1.5)
   - Files: `src/components/OptInModal*`, TG channel opt-in path, per-room mute push rule (`discord_guilds`/`discord_guild_set` deferred while Discord is on hold).
   - Done when: unopted TG channels stay hidden; opting in bridges + shows them; muting stops notifications.
 
