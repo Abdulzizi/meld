@@ -261,9 +261,9 @@ function fieldAutocomplete(field: ProvisionInputField): string {
 
 function fieldPlaceholder(field: ProvisionInputField): string {
   const t = field.field_type.toLowerCase();
-  if (t.includes("phone")) return "+62 812 3456 7890";
-  if (t.includes("code") || t.includes("otp")) return "12345";
-  if (t.includes("password")) return "Enter your cloud password";
+  if (t.includes("phone")) return "+[country code] [number]";
+  if (t.includes("code") || t.includes("otp")) return "Verification code";
+  if (t.includes("password")) return "Cloud password";
   return "";
 }
 
@@ -757,9 +757,8 @@ onUnmounted(() => {
                 >
                   <Button
                     type="button"
-                    variant="destructive"
                     size="sm"
-                    class="h-7 px-2 text-[0.75rem]"
+                    class="h-7 bg-destructive px-2.5 text-[0.75rem] text-destructive-foreground hover:brightness-95 active:brightness-90"
                     :disabled="loggingOutKey === logoutKey(net, login.id)"
                     @click="confirmLogout(net, login)"
                   >
@@ -859,8 +858,8 @@ onUnmounted(() => {
               class="inline-flex h-8 items-center justify-center gap-1.5 rounded-[8px] px-3 text-[0.8125rem] font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
               :class="
                 pairingFlowId === flow.id
-                  ? 'bg-background text-foreground shadow-sm'
-                  : 'text-muted-foreground hover:text-foreground'
+                  ? 'bg-background text-foreground border border-border'
+                  : 'border border-transparent text-muted-foreground hover:text-foreground'
               "
               @click="beginFlow(pairingNetwork, flow.id)"
             >
@@ -964,7 +963,7 @@ onUnmounted(() => {
             class="flex flex-col items-center gap-4 text-center"
           >
             <template v-if="pairingStep.display_and_wait?.wait_type === 'qr' && qrVector">
-              <div class="rounded-[16px] border border-border bg-white p-3.5 shadow-sm">
+              <div class="rounded-[16px] border border-border bg-white p-3.5">
                 <svg
                   :viewBox="`0 0 ${qrVector.size} ${qrVector.size}`"
                   width="216"

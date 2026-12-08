@@ -2,6 +2,7 @@
 import { computed, ref } from "vue";
 import { HugeiconsIcon } from "@hugeicons/vue";
 import AlertCircleIcon from "@hugeicons/core-free-icons/AlertCircleIcon";
+import BubbleChatIcon from "@hugeicons/core-free-icons/BubbleChatIcon";
 import ComputerIcon from "@hugeicons/core-free-icons/ComputerIcon";
 import Moon02Icon from "@hugeicons/core-free-icons/Moon02Icon";
 import Sun02Icon from "@hugeicons/core-free-icons/Sun02Icon";
@@ -181,17 +182,27 @@ function handleSubmit(): void {
     <div class="flex-1 grid place-items-center px-4 pb-10">
       <section
         aria-labelledby="login-heading"
-        class="w-full max-w-[380px] rounded-[14px] border border-border bg-card p-6 sm:p-7 text-card-foreground shadow-float"
+        class="w-full max-w-[384px] rounded-[18px] border border-border bg-card p-6 sm:p-8 text-card-foreground shadow-float"
       >
-        <header class="mb-6">
+        <header class="mb-6 flex flex-col items-start">
+          <span
+            class="mb-4 inline-flex h-11 w-11 items-center justify-center rounded-[12px] bg-primary text-primary-foreground"
+            aria-hidden="true"
+          >
+            <HugeiconsIcon
+              :icon="BubbleChatIcon"
+              :size="22"
+              :stroke-width="1.85"
+            />
+          </span>
           <h1
             id="login-heading"
-            class="text-[1.25rem] font-semibold leading-tight tracking-[-0.02em] text-foreground"
+            class="text-[1.3125rem] font-semibold leading-tight tracking-[-0.025em] text-foreground"
           >
-            Meld
+            Sign in to Meld
           </h1>
-          <p class="mt-1.5 text-[0.8125rem] leading-[1.4] text-muted-foreground">
-            Sign in to your Matrix homeserver
+          <p class="mt-1 text-[0.8125rem] leading-[1.45] text-muted-foreground">
+            Connect to your personal Matrix homeserver.
           </p>
         </header>
 

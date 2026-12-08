@@ -171,6 +171,7 @@ async function handleSignIn(payload: {
           @toggle-archive="toggleArchive"
           @toggle-folder="toggleRoomInFolder"
           @open-categories="showCategoryModal = true"
+          @open-accounts="showAccountsModal = true"
         />
       </main>
 

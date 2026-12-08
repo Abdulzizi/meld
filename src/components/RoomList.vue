@@ -250,15 +250,16 @@ function resetFilters(): void {
     <header
       class="flex h-[calc(56px+env(safe-area-inset-top))] shrink-0 items-center justify-between gap-2 pl-[calc(1rem+env(safe-area-inset-left))] pr-[calc(0.625rem+env(safe-area-inset-right))] pt-[env(safe-area-inset-top)] md:h-14 md:pl-4 md:pr-2.5 md:pt-0"
     >
-      <div class="flex min-w-0 items-center gap-2.5">
-        <h1 class="text-[1.0625rem] font-semibold leading-none tracking-[-0.02em] text-foreground">
+      <div class="flex min-w-0 items-center gap-2">
+        <h1 class="text-[1.125rem] font-semibold leading-none tracking-[-0.025em] text-foreground">
           Meld
         </h1>
         <span
           role="status"
           aria-live="polite"
           :title="syncState.detail || syncLabel"
-          class="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-row-hover px-2 py-1 text-[0.75rem] font-medium leading-none text-muted-foreground"
+          class="inline-flex shrink-0 items-center gap-1.5 rounded-full px-1.5 py-0.5 text-[0.75rem] font-medium leading-none text-muted-foreground"
+          :class="syncState.state !== 'running' ? 'bg-row-hover px-2 py-1' : undefined"
         >
           <span
             class="h-[7px] w-[7px] shrink-0 rounded-full"
@@ -269,7 +270,7 @@ function resetFilters(): void {
         </span>
       </div>
 
-      <div class="flex shrink-0 items-center gap-1">
+      <div class="hidden md:flex shrink-0 items-center gap-0.5">
         <Tooltip>
           <TooltipTrigger as-child>
             <Button
@@ -281,7 +282,7 @@ function resetFilters(): void {
             >
               <HugeiconsIcon
                 :icon="themeIcon"
-                :size="18"
+                :size="17"
                 :stroke-width="1.75"
                 aria-hidden="true"
               />
@@ -301,7 +302,7 @@ function resetFilters(): void {
             >
               <HugeiconsIcon
                 :icon="FolderAddIcon"
-                :size="18"
+                :size="17"
                 :stroke-width="1.75"
                 aria-hidden="true"
               />
@@ -321,7 +322,7 @@ function resetFilters(): void {
             >
               <HugeiconsIcon
                 :icon="UserAccountIcon"
-                :size="18"
+                :size="17"
                 :stroke-width="1.75"
                 aria-hidden="true"
               />
@@ -342,7 +343,7 @@ function resetFilters(): void {
             >
               <HugeiconsIcon
                 :icon="Logout01Icon"
-                :size="18"
+                :size="17"
                 :stroke-width="1.75"
                 aria-hidden="true"
               />
@@ -351,12 +352,81 @@ function resetFilters(): void {
           <TooltipContent side="bottom">Sign out</TooltipContent>
         </Tooltip>
       </div>
+
+      <div class="flex md:hidden shrink-0 items-center gap-1">
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Manage accounts"
+          @click="emit('open-accounts')"
+        >
+          <HugeiconsIcon
+            :icon="UserAccountIcon"
+            :size="19"
+            :stroke-width="1.75"
+            aria-hidden="true"
+          />
+        </Button>
+
+        <DropdownMenu>
+          <DropdownMenuTrigger as-child>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="More app options"
+            >
+              <HugeiconsIcon
+                :icon="MoreHorizontalIcon"
+                :size="19"
+                :stroke-width="1.75"
+                aria-hidden="true"
+              />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem @select="emit('open-categories')">
+              <HugeiconsIcon
+                :icon="FolderAddIcon"
+                :size="16"
+                :stroke-width="1.75"
+                aria-hidden="true"
+              />
+              <span>Manage categories</span>
+            </DropdownMenuItem>
+            <DropdownMenuItem @select="emit('cycle-theme')">
+              <HugeiconsIcon
+                :icon="themeIcon"
+                :size="16"
+                :stroke-width="1.75"
+                aria-hidden="true"
+              />
+              <span>{{ themeLabel }}</span>
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              variant="destructive"
+              :disabled="submitting"
+              @select="emit('sign-out')"
+            >
+              <HugeiconsIcon
+                :icon="Logout01Icon"
+                :size="16"
+                :stroke-width="1.75"
+                aria-hidden="true"
+              />
+              <span>Sign out</span>
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
     </header>
 
     <div class="shrink-0 px-3 pb-2 pl-[calc(0.75rem+env(safe-area-inset-left))] pr-[calc(0.75rem+env(safe-area-inset-right))] md:px-3">
       <div
         role="search"
-        class="relative flex items-center rounded-[10px] border border-transparent bg-row-hover transition-colors duration-150 hover:border-border has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-offset-2 has-[input:focus-visible]:outline-ring"
+        class="relative flex items-center rounded-[10px] border border-transparent bg-search-bg transition-colors duration-150 hover:border-border has-[input:focus-visible]:border-ring has-[input:focus-visible]:bg-background has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-offset-0 has-[input:focus-visible]:outline-ring/25"
       >
         <label for="room-search" class="sr-only">Filter chats</label>
         <HugeiconsIcon
@@ -546,12 +616,22 @@ function resetFilters(): void {
 
     <section
       v-else-if="rooms.length === 0 && syncState.state === 'running'"
-      class="flex flex-1 flex-col items-center justify-center gap-1.5 px-6 py-8 text-center"
+      class="flex flex-1 flex-col items-center justify-center gap-3 px-6 py-8 text-center"
     >
-      <p class="text-[0.875rem] font-semibold text-foreground">No chats yet</p>
-      <p class="max-w-[240px] text-[0.8125rem] leading-[1.4] text-muted-foreground">
-        Conversations will appear here as your bridges sync.
-      </p>
+      <div class="space-y-1">
+        <p class="text-[0.875rem] font-semibold text-foreground">No chats yet</p>
+        <p class="max-w-[240px] text-[0.8125rem] leading-[1.4] text-muted-foreground">
+          Link WhatsApp or Telegram to bring your conversations here.
+        </p>
+      </div>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        @click="emit('open-accounts')"
+      >
+        Manage accounts
+      </Button>
     </section>
 
     <section
@@ -573,11 +653,11 @@ function resetFilters(): void {
       <ContextMenu v-for="room in filteredRooms" :key="room.room_id">
         <ContextMenuTrigger as-child>
           <li
-            class="group relative flex items-center rounded-[10px] transition-colors duration-150"
+            class="group relative flex items-center rounded-[11px] transition-colors duration-150"
             :class="
               room.room_id === selectedRoomId
                 ? 'bg-accent'
-                : 'hover:bg-row-hover'
+                : 'hover:bg-row-hover active:bg-row-hover/90'
             "
           >
             <button
@@ -601,9 +681,11 @@ function resetFilters(): void {
               <span class="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span class="flex min-w-0 items-center justify-between gap-2">
                   <span
-                    class="min-w-0 flex-1 truncate text-[0.875rem] leading-[1.3] text-foreground"
+                    class="min-w-0 flex-1 truncate text-[0.875rem] leading-[1.3] tracking-[-0.008em] text-foreground"
                     :class="
-                      room.unread_count > 0 ? 'font-semibold' : 'font-medium'
+                      room.unread_count > 0 || room.room_id === selectedRoomId
+                        ? 'font-semibold'
+                        : 'font-medium'
                     "
                   >
                     {{ room.name || room.room_id }}

@@ -148,6 +148,7 @@ const emit = defineEmits<{
   (e: "toggle-archive", roomId: string): void;
   (e: "toggle-folder", folderId: string, roomId: string): void;
   (e: "open-categories"): void;
+  (e: "open-accounts"): void;
 }>();
 
 const draft = ref("");
@@ -1257,13 +1258,22 @@ watch(
         />
       </span>
       <div class="flex flex-col items-center gap-1">
-        <p class="text-[0.9375rem] font-semibold text-foreground">
-          Select a chat to start messaging
+        <p class="text-[0.9375rem] font-semibold tracking-[-0.015em] text-foreground">
+          No conversation selected
         </p>
-        <p class="text-[0.8125rem] text-muted-foreground max-w-[280px] leading-[1.4]">
-          Choose a conversation from the sidebar to read and reply.
+        <p class="text-[0.8125rem] text-muted-foreground max-w-[280px] leading-[1.45]">
+          Choose a chat from the sidebar to read and reply, or link another number.
         </p>
       </div>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        class="mt-1"
+        @click="emit('open-accounts')"
+      >
+        Manage accounts
+      </Button>
     </div>
 
     <template v-else>
@@ -1591,9 +1601,9 @@ watch(
 
               <div class="mt-auto flex flex-col">
                 <template v-for="entry in groupedItems" :key="entry.item.event_id">
-                  <div v-if="entry.showDate" class="my-3.5 first:mt-0 flex justify-center">
+                  <div v-if="entry.showDate" class="my-4 first:mt-1 flex justify-center">
                     <span
-                      class="rounded-full border border-border bg-sidebar px-3 py-1 text-[0.75rem] font-medium leading-none text-muted-foreground tabular-nums"
+                      class="px-2 py-0.5 text-[0.75rem] font-medium leading-none tracking-[-0.005em] text-muted-foreground tabular-nums select-none"
                     >
                       {{ entry.dateLabel }}
                     </span>
@@ -2628,7 +2638,7 @@ watch(
               aria-label="Record voice note"
               title="Record voice note"
               :disabled="sending || recordingBusy"
-              class="relative inline-flex h-9 w-9 md:h-8 md:w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors duration-150 hover:bg-row-hover hover:text-foreground before:content-[''] before:absolute before:-inset-1 md:before:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
+              class="relative inline-flex h-9 w-9 md:h-8 md:w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-all duration-150 motion-safe:active:scale-95 hover:bg-row-hover hover:text-foreground before:content-[''] before:absolute before:-inset-1 md:before:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
               @click="beginVoiceRecording"
             >
               <HugeiconsIcon
@@ -2649,7 +2659,7 @@ watch(
                     : 'Send message'
               "
               :disabled="!canSend"
-              class="relative inline-flex h-9 w-9 md:h-8 md:w-8 shrink-0 items-center justify-center rounded-full transition-colors duration-150 before:content-[''] before:absolute before:-inset-1 md:before:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              class="relative inline-flex h-9 w-9 md:h-8 md:w-8 shrink-0 items-center justify-center rounded-full transition-all duration-150 motion-safe:active:scale-95 before:content-[''] before:absolute before:-inset-1 md:before:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
               :class="
                 canSend
                   ? 'bg-primary text-primary-foreground hover:brightness-95 active:brightness-90'
