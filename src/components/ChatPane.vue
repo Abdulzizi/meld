@@ -20,13 +20,30 @@ import Mic01Icon from "@hugeicons/core-free-icons/Mic01Icon";
 import MoreHorizontalIcon from "@hugeicons/core-free-icons/MoreHorizontalIcon";
 import Notification01Icon from "@hugeicons/core-free-icons/Notification01Icon";
 import NotificationOff01Icon from "@hugeicons/core-free-icons/NotificationOff01Icon";
+import PauseIcon from "@hugeicons/core-free-icons/PauseIcon";
 import PencilEdit01Icon from "@hugeicons/core-free-icons/PencilEdit01Icon";
 import PinIcon from "@hugeicons/core-free-icons/PinIcon";
 import PinOffIcon from "@hugeicons/core-free-icons/PinOffIcon";
 import SmileIcon from "@hugeicons/core-free-icons/SmileIcon";
 import Tick02Icon from "@hugeicons/core-free-icons/Tick02Icon";
 import Video01Icon from "@hugeicons/core-free-icons/Video01Icon";
-import type { Folder, ReplyTo, RoomSummary, TimelineItem } from "@/lib/ipc";
+import {
+  checkPermission as checkMicPermission,
+  getStatus as getRecorderStatus,
+  pauseRecording,
+  requestPermission as requestMicPermission,
+  resumeRecording,
+  startRecording,
+  stopRecording,
+} from "tauri-plugin-audio-recorder-api";
+import {
+  discardVoiceNote,
+  prepareVoiceRecording,
+  type Folder,
+  type ReplyTo,
+  type RoomSummary,
+  type TimelineItem,
+} from "@/lib/ipc";
 import {
   dateKey,
   formatDateDivider,
@@ -36,6 +53,7 @@ import {
   toEpochMs,
 } from "@/lib/format";
 import {
+  formatDuration,
   formatFileSize,
   inferMimeFromFile,
   MAX_UPLOAD_BYTES,
@@ -108,6 +126,7 @@ const emit = defineEmits<{
   (e: "back"): void;
   (e: "send", body: string, replyTo?: string): void;
   (e: "send-media", file: File, caption?: string, replyTo?: string): void;
+  (e: "send-voice", filePath: string, durationMs: number, replyTo?: string): void;
   (e: "react", eventId: string, key: string): void;
   (e: "edit", eventId: string, body: string): void;
   (e: "delete", eventId: string): void;
@@ -133,8 +152,16 @@ const pendingFile = ref<File | null>(null);
 const pendingPreviewUrl = ref<string | null>(null);
 const pendingMime = ref("");
 const attachmentError = ref<string | null>(null);
+const recordingState = ref<"idle" | "recording" | "paused">("idle");
+const recordingBusy = ref(false);
+const recordingMs = ref(0);
 const dragActive = ref(false);
 const flashedEventId = ref<string | null>(null);
+
+let recordingTimer: number | null = null;
+let recordingStartedAt = 0;
+let recordingAccumulatedMs = 0;
+let recordingOutputBase: string | null = null;
 
 let pinnedToBottom = true;
 let pendingAnchor: ScrollAnchor | null = null;
@@ -167,6 +194,179 @@ const canSend = computed(
     !props.sending &&
     (draft.value.trim().length > 0 || pendingFile.value !== null),
 );
+
+const showMicButton = computed(
+  () =>
+    recordingState.value === "idle" &&
+    !editTarget.value &&
+    !pendingFile.value &&
+    draft.value.trim().length === 0,
+);
+
+const recordingLabel = computed(
+  () => formatDuration(recordingMs.value) || "0:00",
+);
+
+function stopRecordingClock(): void {
+  if (recordingTimer !== null) {
+    window.clearInterval(recordingTimer);
+    recordingTimer = null;
+  }
+}
+
+function startRecordingClock(): void {
+  stopRecordingClock();
+  recordingTimer = window.setInterval(() => {
+    if (recordingState.value === "recording") {
+      recordingMs.value = recordingAccumulatedMs + (Date.now() - recordingStartedAt);
+      void getRecorderStatus()
+        .then((status) => {
+          if (status.state === "recording" && status.durationMs > 0) {
+            recordingMs.value = status.durationMs;
+          }
+        })
+        .catch(() => {});
+    }
+  }, 250);
+}
+
+async function beginVoiceRecording(): Promise<void> {
+  if (recordingBusy.value || recordingState.value !== "idle" || props.sending || !props.room) {
+    return;
+  }
+  recordingBusy.value = true;
+  attachmentError.value = null;
+  try {
+    let perm = await checkMicPermission();
+    if (!perm.granted) {
+      if (!perm.canRequest) {
+        attachmentError.value =
+          "Microphone access is blocked. Enable microphone permission for Meld in system settings.";
+        return;
+      }
+      perm = await requestMicPermission();
+      if (!perm.granted) {
+        attachmentError.value = "Microphone permission is required to record voice notes.";
+        return;
+      }
+    }
+    const outputPath = await prepareVoiceRecording();
+    recordingOutputBase = outputPath;
+    await startRecording({
+      outputPath,
+      quality: "medium",
+      maxDuration: 300,
+    });
+    recordingAccumulatedMs = 0;
+    recordingStartedAt = Date.now();
+    recordingMs.value = 0;
+    recordingState.value = "recording";
+    startRecordingClock();
+  } catch (err) {
+    recordingOutputBase = null;
+    recordingState.value = "idle";
+    attachmentError.value =
+      err instanceof Error ? err.message : typeof err === "string" ? err : "Could not start microphone recording.";
+  } finally {
+    recordingBusy.value = false;
+  }
+}
+
+async function toggleVoicePause(): Promise<void> {
+  if (recordingBusy.value || recordingState.value === "idle") {
+    return;
+  }
+  recordingBusy.value = true;
+  try {
+    if (recordingState.value === "recording") {
+      await pauseRecording();
+      recordingAccumulatedMs = recordingMs.value;
+      recordingState.value = "paused";
+      stopRecordingClock();
+    } else {
+      await resumeRecording();
+      recordingStartedAt = Date.now();
+      recordingState.value = "recording";
+      startRecordingClock();
+    }
+  } catch (err) {
+    attachmentError.value =
+      err instanceof Error ? err.message : "Could not update recording state.";
+  } finally {
+    recordingBusy.value = false;
+  }
+}
+
+async function discardVoiceRecording(): Promise<void> {
+  if (recordingState.value === "idle" && !recordingOutputBase) {
+    return;
+  }
+  stopRecordingClock();
+  const prevState = recordingState.value;
+  const fallbackBase = recordingOutputBase;
+  recordingState.value = "idle";
+  recordingMs.value = 0;
+  recordingAccumulatedMs = 0;
+  recordingOutputBase = null;
+  if (prevState !== "idle") {
+    try {
+      const result = await stopRecording();
+      if (result.filePath) {
+        await discardVoiceNote(result.filePath);
+      }
+    } catch {
+      if (fallbackBase) {
+        void discardVoiceNote(`${fallbackBase}.wav`).catch(() => {});
+        void discardVoiceNote(`${fallbackBase}.m4a`).catch(() => {});
+      }
+    }
+  }
+}
+
+async function finishVoiceRecording(): Promise<void> {
+  if (recordingBusy.value || recordingState.value === "idle" || !props.room) {
+    return;
+  }
+  recordingBusy.value = true;
+  stopRecordingClock();
+  const elapsedFallback = recordingMs.value;
+  const replyId = replyTarget.value?.event_id;
+  try {
+    const result = await stopRecording();
+    recordingState.value = "idle";
+    recordingMs.value = 0;
+    recordingAccumulatedMs = 0;
+    recordingOutputBase = null;
+    if (!result.filePath || result.fileSize === 0) {
+      attachmentError.value = "Voice recording was empty.";
+      return;
+    }
+    const duration = result.durationMs > 0 ? result.durationMs : elapsedFallback;
+    if (duration < 300) {
+      await discardVoiceNote(result.filePath);
+      attachmentError.value = "Hold or record a little longer before sending.";
+      return;
+    }
+    replyTarget.value = null;
+    pinnedToBottom = true;
+    showJumpButton.value = false;
+    emit("send-voice", result.filePath, duration, replyId);
+    void nextTick(() => scrollToBottom(false));
+  } catch (err) {
+    recordingState.value = "idle";
+    recordingMs.value = 0;
+    recordingAccumulatedMs = 0;
+    recordingOutputBase = null;
+    attachmentError.value =
+      err instanceof Error ? err.message : typeof err === "string" ? err : "Could not finish voice recording.";
+  } finally {
+    recordingBusy.value = false;
+  }
+}
+
+onUnmounted(() => {
+  void discardVoiceRecording();
+});
 
 function isRemoteEvent(item: TimelineItem): boolean {
   return item.event_id.startsWith("$");
@@ -808,6 +1008,7 @@ watch(
     pinnedToBottom = true;
     replyTarget.value = null;
     clearPendingFile();
+    void discardVoiceRecording();
     lightboxItem.value = null;
     activeVideoControls.value = {};
     dragDepth = 0;
@@ -2034,6 +2235,74 @@ watch(
             }}
           </label>
           <div
+            v-if="recordingState !== 'idle'"
+            class="flex items-center gap-2 rounded-[22px] border border-destructive/40 bg-background px-1.5 py-1.5"
+          >
+            <button
+              type="button"
+              aria-label="Discard voice note"
+              title="Discard"
+              :disabled="recordingBusy"
+              class="relative inline-flex h-9 w-9 md:h-8 md:w-8 shrink-0 items-center justify-center rounded-full text-destructive transition-colors duration-150 hover:bg-destructive-subtle before:content-[''] before:absolute before:-inset-1 md:before:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              @click="discardVoiceRecording"
+            >
+              <HugeiconsIcon
+                :icon="Delete02Icon"
+                :size="17"
+                :stroke-width="1.75"
+                aria-hidden="true"
+              />
+            </button>
+
+            <div class="flex min-w-0 flex-1 items-center gap-2.5 px-1.5" role="status" aria-live="off">
+              <span
+                class="h-2.5 w-2.5 shrink-0 rounded-full"
+                :class="recordingState === 'recording' ? 'bg-destructive' : 'bg-status-idle'"
+                aria-hidden="true"
+              />
+              <span class="text-[0.875rem] font-semibold text-foreground tabular-nums">
+                {{ recordingLabel }}
+              </span>
+              <span class="truncate text-[0.8125rem] text-muted-foreground">
+                {{ recordingState === "paused" ? "Paused" : "Recording voice note" }}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              :aria-label="recordingState === 'paused' ? 'Resume recording' : 'Pause recording'"
+              :title="recordingState === 'paused' ? 'Resume' : 'Pause'"
+              :disabled="recordingBusy"
+              class="relative inline-flex h-9 w-9 md:h-8 md:w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors duration-150 hover:bg-row-hover hover:text-foreground before:content-[''] before:absolute before:-inset-1 md:before:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              @click="toggleVoicePause"
+            >
+              <HugeiconsIcon
+                :icon="recordingState === 'paused' ? Mic01Icon : PauseIcon"
+                :size="17"
+                :stroke-width="1.85"
+                aria-hidden="true"
+              />
+            </button>
+
+            <button
+              type="button"
+              aria-label="Send voice note"
+              title="Send voice note"
+              :disabled="recordingBusy || sending"
+              class="relative inline-flex h-9 w-9 md:h-8 md:w-8 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground transition-colors duration-150 hover:brightness-95 active:brightness-90 disabled:opacity-60 before:content-[''] before:absolute before:-inset-1 md:before:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              @click="finishVoiceRecording"
+            >
+              <HugeiconsIcon
+                :icon="ArrowUp02Icon"
+                :size="18"
+                :stroke-width="2"
+                aria-hidden="true"
+              />
+            </button>
+          </div>
+
+          <div
+            v-else
             class="flex items-end gap-2 rounded-[22px] border border-input bg-background pl-1.5 pr-1.5 py-1.5 transition-colors duration-150 has-[textarea:focus-visible]:border-ring has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-offset-2 has-[textarea:focus-visible]:outline-ring"
           >
             <button
@@ -2071,6 +2340,23 @@ watch(
               @paste="handlePaste"
             ></textarea>
             <button
+              v-if="showMicButton"
+              type="button"
+              aria-label="Record voice note"
+              title="Record voice note"
+              :disabled="sending || recordingBusy"
+              class="relative inline-flex h-9 w-9 md:h-8 md:w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors duration-150 hover:bg-row-hover hover:text-foreground before:content-[''] before:absolute before:-inset-1 md:before:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
+              @click="beginVoiceRecording"
+            >
+              <HugeiconsIcon
+                :icon="Mic01Icon"
+                :size="18"
+                :stroke-width="1.75"
+                aria-hidden="true"
+              />
+            </button>
+            <button
+              v-else
               type="submit"
               :aria-label="
                 editTarget

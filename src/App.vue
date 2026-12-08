@@ -33,6 +33,7 @@ const {
   loadOlderMessages,
   sendMessage,
   sendAttachment,
+  sendVoiceNote,
   toggleReaction,
   editMessage,
   deleteMessage,
@@ -149,6 +150,7 @@ async function handleSignIn(payload: {
           @back="clearSelectedRoom"
           @send="sendMessage"
           @send-media="sendAttachment"
+          @send-voice="sendVoiceNote"
           @react="toggleReaction"
           @edit="editMessage"
           @delete="deleteMessage"

@@ -18,6 +18,7 @@ import {
   sendMedia as ipcSendMedia,
   sendReaction,
   sendText,
+  sendVoiceNote as ipcSendVoiceNote,
   setRoomArchived,
   setRoomMuted,
   setRoomPinned,
@@ -379,6 +380,28 @@ async function sendAttachment(
   }
 }
 
+async function sendVoiceNote(
+  filePath: string,
+  durationMs: number,
+  replyTo?: string,
+): Promise<boolean> {
+  const roomId = selectedRoomId.value;
+  if (!roomId || !filePath || sending.value) {
+    return false;
+  }
+  sending.value = true;
+  error.value = null;
+  try {
+    await ipcSendVoiceNote(roomId, filePath, durationMs, replyTo);
+    return true;
+  } catch (err) {
+    error.value = formatError(err);
+    return false;
+  } finally {
+    sending.value = false;
+  }
+}
+
 async function deleteMessage(eventId: string): Promise<void> {
   const roomId = selectedRoomId.value;
   if (!roomId || !eventId) {
@@ -532,6 +555,7 @@ export function useSessionStore() {
     loadOlderMessages,
     sendMessage,
     sendAttachment,
+    sendVoiceNote,
     toggleReaction,
     editMessage,
     deleteMessage,

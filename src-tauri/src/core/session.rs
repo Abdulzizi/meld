@@ -75,6 +75,7 @@ pub fn clear_persisted_data(data_dir: &Path) -> Result<(), String> {
     remove_file_if_exists(&bridge_cache_path(data_dir))?;
     remove_dir_if_exists(&store_path(data_dir))?;
     remove_dir_if_exists(&media_cache_dir(data_dir))?;
+    remove_dir_if_exists(&data_dir.join("voice_tmp"))?;
     Ok(())
 }
 

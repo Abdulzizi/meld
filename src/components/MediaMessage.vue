@@ -6,6 +6,7 @@ import Download01Icon from "@hugeicons/core-free-icons/Download01Icon";
 import File01Icon from "@hugeicons/core-free-icons/File01Icon";
 import Image01Icon from "@hugeicons/core-free-icons/Image01Icon";
 import Mic01Icon from "@hugeicons/core-free-icons/Mic01Icon";
+import PauseIcon from "@hugeicons/core-free-icons/PauseIcon";
 import PlayIcon from "@hugeicons/core-free-icons/PlayIcon";
 import RefreshIcon from "@hugeicons/core-free-icons/RefreshIcon";
 import type { TimelineItem } from "@/lib/ipc";
@@ -37,6 +38,12 @@ const emit = defineEmits<{
 
 const rootEl = ref<HTMLElement | null>(null);
 const videoStickerEl = ref<HTMLVideoElement | null>(null);
+const audioEl = ref<HTMLAudioElement | null>(null);
+const audioPlaying = ref(false);
+const audioCurrentSec = ref(0);
+const audioDurationSec = ref(0);
+const audioRate = ref<1 | 1.5 | 2>(1);
+const pendingAudioPlay = ref(false);
 const isVisible = ref(false);
 const previewUrl = ref<string | null>(null);
 const previewLoading = ref(false);
@@ -185,6 +192,162 @@ const audioMetaLine = computed(() => {
   }
   return parts.join(" · ");
 });
+
+const isVoiceMessage = computed(
+  () => props.item.kind === "audio" && Boolean(media.value?.is_voice),
+);
+
+const voiceBars = computed<number[]>(() => {
+  const raw = media.value?.waveform;
+  if (raw && raw.length > 0) {
+    const out: number[] = [];
+    for (let i = 0; i < 32; i += 1) {
+      const idx = Math.floor((i * raw.length) / 32);
+      const val = raw[idx] ?? 20;
+      out.push(Math.max(16, Math.min(100, val)));
+    }
+    return out;
+  }
+  const seedStr = props.item.event_id || "voice";
+  let hash = 2166136261;
+  for (let i = 0; i < seedStr.length; i += 1) {
+    hash ^= seedStr.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const bars: number[] = [];
+  for (let i = 0; i < 32; i += 1) {
+    hash ^= hash << 13;
+    hash ^= hash >>> 17;
+    hash ^= hash << 5;
+    const envelope = Math.sin(((i + 1) / 33) * Math.PI);
+    const rand = ((hash >>> 0) % 100) / 100;
+    const h = Math.round(18 + (0.35 + 0.65 * envelope) * (24 + rand * 56));
+    bars.push(Math.max(16, Math.min(96, h)));
+  }
+  return bars;
+});
+
+const effectiveAudioDurationSec = computed(() => {
+  if (Number.isFinite(audioDurationSec.value) && audioDurationSec.value > 0) {
+    return audioDurationSec.value;
+  }
+  const ms = media.value?.duration_ms;
+  return ms && ms > 0 ? ms / 1000 : 0;
+});
+
+const audioProgress = computed(() => {
+  const total = effectiveAudioDurationSec.value;
+  if (total <= 0) return 0;
+  return Math.max(0, Math.min(1, audioCurrentSec.value / total));
+});
+
+const audioTimeLabel = computed(() => {
+  const total = effectiveAudioDurationSec.value;
+  const current = audioCurrentSec.value;
+  if (audioPlaying.value || current > 0) {
+    const curStr = formatDuration(Math.round(current * 1000)) || "0:00";
+    if (total > 0) {
+      return `${curStr} / ${formatDuration(Math.round(total * 1000))}`;
+    }
+    return curStr;
+  }
+  if (total > 0) {
+    return formatDuration(Math.round(total * 1000)) || "0:00";
+  }
+  return isVoiceMessage.value ? "Voice note" : sizeLabel.value || "Audio";
+});
+
+function toggleAudioPlayback(): void {
+  if (!media.value?.source || fullLoading.value) {
+    return;
+  }
+  if (!fullUrl.value) {
+    pendingAudioPlay.value = true;
+    loadFullMedia();
+    return;
+  }
+  const el = audioEl.value;
+  if (!el) {
+    return;
+  }
+  if (el.paused) {
+    el.playbackRate = audioRate.value;
+    void el.play().catch(() => {
+      audioPlaying.value = false;
+    });
+  } else {
+    el.pause();
+  }
+}
+
+function onAudioLoadedMetadata(): void {
+  const el = audioEl.value;
+  if (!el) return;
+  if (Number.isFinite(el.duration) && el.duration > 0) {
+    audioDurationSec.value = el.duration;
+  }
+  el.playbackRate = audioRate.value;
+  if (pendingAudioPlay.value) {
+    pendingAudioPlay.value = false;
+    void el.play().catch(() => {
+      audioPlaying.value = false;
+    });
+  }
+}
+
+function onAudioTimeUpdate(): void {
+  const el = audioEl.value;
+  if (!el) return;
+  audioCurrentSec.value = el.currentTime;
+}
+
+function onAudioEnded(): void {
+  audioPlaying.value = false;
+  audioCurrentSec.value = 0;
+}
+
+function seekAudioRatio(ratio: number): void {
+  const clamped = Math.max(0, Math.min(1, ratio));
+  const total = effectiveAudioDurationSec.value;
+  if (!fullUrl.value) {
+    pendingAudioPlay.value = true;
+    loadFullMedia();
+    return;
+  }
+  const el = audioEl.value;
+  if (!el || total <= 0) return;
+  el.currentTime = clamped * total;
+  audioCurrentSec.value = el.currentTime;
+}
+
+function onTrackClick(event: MouseEvent): void {
+  const target = event.currentTarget;
+  if (!(target instanceof HTMLElement)) return;
+  const rect = target.getBoundingClientRect();
+  if (rect.width <= 0) return;
+  seekAudioRatio((event.clientX - rect.left) / rect.width);
+}
+
+function onTrackKeydown(event: KeyboardEvent): void {
+  const total = effectiveAudioDurationSec.value;
+  if (total <= 0) return;
+  if (event.key === "ArrowRight") {
+    event.preventDefault();
+    seekAudioRatio((audioCurrentSec.value + 5) / total);
+  } else if (event.key === "ArrowLeft") {
+    event.preventDefault();
+    seekAudioRatio((audioCurrentSec.value - 5) / total);
+  }
+}
+
+function cycleAudioRate(): void {
+  const next: 1 | 1.5 | 2 =
+    audioRate.value === 1 ? 1.5 : audioRate.value === 1.5 ? 2 : 1;
+  audioRate.value = next;
+  if (audioEl.value) {
+    audioEl.value.playbackRate = next;
+  }
+}
 
 const videoBadgeLine = computed(() => {
   const parts: string[] = [];
@@ -431,6 +594,12 @@ function resetState(): void {
   stickerPaused.value = reducedMotion.value;
   downloading.value = false;
   downloadError.value = false;
+  audioEl.value?.pause();
+  audioPlaying.value = false;
+  audioCurrentSec.value = 0;
+  audioDurationSec.value = 0;
+  audioRate.value = 1;
+  pendingAudioPlay.value = false;
 }
 
 onMounted(() => {
@@ -462,6 +631,7 @@ onUnmounted(() => {
   if (hasNativeVideoControls.value) {
     emit("video-controls", false);
   }
+  audioEl.value?.pause();
 });
 
 watch(hasNativeVideoControls, (active) => {
@@ -758,45 +928,150 @@ watch(
     </template>
 
     <template v-else-if="item.kind === 'audio'">
-      <div class="w-[min(250px,62vw)] sm:w-[276px] max-w-full">
+      <div class="flex w-[min(264px,64vw)] sm:w-[280px] max-w-full items-center gap-2.5 py-0.5">
         <audio
           v-if="fullUrl"
+          ref="audioEl"
           :src="fullUrl"
-          controls
-          autoplay
           preload="auto"
-          class="h-9 w-full"
+          class="hidden"
+          @loadedmetadata="onAudioLoadedMetadata"
+          @timeupdate="onAudioTimeUpdate"
+          @play="audioPlaying = true"
+          @pause="audioPlaying = false"
+          @ended="onAudioEnded"
+          @error="fullError = true; audioPlaying = false; pendingAudioPlay = false"
         />
-        <div v-else class="flex items-center gap-2.5 min-w-0">
-          <button
-            type="button"
-            :disabled="!media?.source || fullLoading"
-            :aria-label="fullLoading ? 'Loading audio' : `Play ${displayFilename}`"
-            class="relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors duration-150 before:content-[''] before:absolute before:-inset-1 md:before:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-            :class="
-              item.is_own
-                ? 'bg-primary-foreground/20 text-primary-foreground hover:bg-primary-foreground/30'
-                : 'bg-background text-foreground hover:bg-row-hover'
+
+        <button
+          type="button"
+          :disabled="!media?.source || fullLoading"
+          :aria-label="
+            fullLoading
+              ? 'Loading audio'
+              : audioPlaying
+                ? `Pause ${isVoiceMessage ? 'voice note' : displayFilename}`
+                : `Play ${isVoiceMessage ? 'voice note' : displayFilename}`
+          "
+          class="relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors duration-150 before:content-[''] before:absolute before:-inset-1 md:before:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-60"
+          :class="
+            item.is_own
+              ? 'bg-primary-foreground/22 text-primary-foreground hover:bg-primary-foreground/32 active:bg-primary-foreground/38'
+              : 'bg-background text-foreground hover:bg-row-hover border border-border/80'
+          "
+          @click="toggleAudioPlayback"
+        >
+          <HugeiconsIcon
+            :icon="
+              fullLoading
+                ? RefreshIcon
+                : fullError
+                  ? RefreshIcon
+                  : audioPlaying
+                    ? PauseIcon
+                    : media?.source
+                      ? PlayIcon
+                      : Mic01Icon
             "
-            @click="loadFullMedia"
+            :size="16"
+            :stroke-width="2"
+            :class="fullLoading ? 'motion-safe:animate-spin' : undefined"
+            aria-hidden="true"
+          />
+        </button>
+
+        <div class="min-w-0 flex-1 flex flex-col gap-1.5">
+          <span
+            v-if="!isVoiceMessage"
+            class="truncate text-[0.8125rem] font-medium leading-tight"
           >
-            <HugeiconsIcon
-              :icon="fullError ? RefreshIcon : media?.source ? PlayIcon : Mic01Icon"
-              :size="16"
-              :stroke-width="2"
-              aria-hidden="true"
-            />
-          </button>
-          <div class="min-w-0 flex-1 flex flex-col gap-0.5">
-            <span class="truncate text-[0.875rem] font-medium leading-tight">
-              {{ fullLoading ? "Loading audio..." : displayFilename }}
-            </span>
+            {{ displayFilename }}
+          </span>
+
+          <div
+            v-if="isVoiceMessage"
+            role="slider"
+            tabindex="0"
+            aria-label="Voice note position"
+            :aria-valuemin="0"
+            :aria-valuemax="Math.round(effectiveAudioDurationSec)"
+            :aria-valuenow="Math.round(audioCurrentSec)"
+            class="flex h-6 w-full cursor-pointer items-center gap-[2px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring rounded"
+            @click="onTrackClick"
+            @keydown="onTrackKeydown"
+          >
             <span
-              class="truncate text-[0.75rem] leading-tight tabular-nums"
+              v-for="(bar, idx) in voiceBars"
+              :key="idx"
+              class="flex-1 rounded-full transition-colors duration-100"
+              :style="{ height: `${bar}%` }"
+              :class="
+                idx / voiceBars.length <= audioProgress && (audioPlaying || audioCurrentSec > 0)
+                  ? item.is_own
+                    ? 'bg-primary-foreground'
+                    : 'bg-primary'
+                  : item.is_own
+                    ? 'bg-primary-foreground/38'
+                    : 'bg-foreground/26'
+              "
+            />
+          </div>
+
+          <div
+            v-else
+            role="slider"
+            tabindex="0"
+            aria-label="Audio position"
+            :aria-valuemin="0"
+            :aria-valuemax="Math.round(effectiveAudioDurationSec)"
+            :aria-valuenow="Math.round(audioCurrentSec)"
+            class="relative flex h-4 w-full cursor-pointer items-center focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring rounded"
+            @click="onTrackClick"
+            @keydown="onTrackKeydown"
+          >
+            <span
+              class="h-1 w-full overflow-hidden rounded-full"
+              :class="item.is_own ? 'bg-primary-foreground/30' : 'bg-foreground/18'"
+            >
+              <span
+                class="block h-full rounded-full"
+                :style="{ width: `${Math.round(audioProgress * 100)}%` }"
+                :class="item.is_own ? 'bg-primary-foreground' : 'bg-primary'"
+              />
+            </span>
+          </div>
+
+          <div class="flex items-center justify-between gap-2 text-[0.6875rem] leading-none tabular-nums">
+            <span
+              class="truncate"
               :class="item.is_own ? 'text-bubble-out-meta' : 'text-muted-foreground'"
             >
-              {{ fullError ? "Failed to load. Tap to retry" : audioMetaLine || "Audio" }}
+              {{
+                fullLoading
+                  ? "Loading..."
+                  : fullError
+                    ? "Failed to load. Tap to retry"
+                    : isVoiceMessage
+                      ? audioTimeLabel
+                      : audioPlaying || audioCurrentSec > 0
+                        ? audioTimeLabel
+                        : audioMetaLine || "Audio"
+              }}
             </span>
+            <button
+              v-if="fullUrl"
+              type="button"
+              :aria-label="`Playback speed ${audioRate}x`"
+              class="shrink-0 rounded-full px-1.5 py-0.5 text-[0.6875rem] font-semibold leading-none transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+              :class="
+                item.is_own
+                  ? 'bg-primary-foreground/18 text-primary-foreground hover:bg-primary-foreground/28'
+                  : 'bg-background/80 text-foreground hover:bg-row-hover'
+              "
+              @click="cycleAudioRate"
+            >
+              {{ audioRate }}x
+            </button>
           </div>
         </div>
       </div>

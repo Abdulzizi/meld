@@ -80,6 +80,9 @@ pub struct MediaAttachment {
     pub duration_ms: Option<u64>,
     pub is_animated: bool,
     pub is_gif: bool,
+    pub is_voice: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waveform: Option<Vec<u16>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

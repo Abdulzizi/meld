@@ -8,6 +8,7 @@ use tauri::Manager;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_audio_recorder::init())
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             app.manage(core::AppState::new(data_dir));
@@ -27,6 +28,9 @@ pub fn run() {
             commands::delete_message,
             commands::fetch_media,
             commands::send_media,
+            commands::prepare_voice_recording,
+            commands::discard_voice_note,
+            commands::send_voice_note,
             commands::mark_read,
             commands::set_room_pinned,
             commands::set_room_archived,

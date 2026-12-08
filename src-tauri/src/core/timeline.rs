@@ -85,6 +85,48 @@ fn raw_json_has_gif_flag(raw: Option<&str>) -> bool {
         || json.contains("\"com.beeper.gif\":true")
 }
 
+fn raw_json_is_voice(raw: Option<&str>) -> bool {
+    let Some(json) = raw else {
+        return false;
+    };
+    json.contains("\"org.matrix.msc3245.voice\"") || json.contains("\"m.voice\"")
+}
+
+fn resample_waveform(values: &[u16], target_len: usize) -> Option<Vec<u16>> {
+    if values.is_empty() || target_len == 0 {
+        return None;
+    }
+    let peak = values.iter().copied().max().unwrap_or(0).max(1) as f32;
+    let mut out = Vec::with_capacity(target_len);
+    for idx in 0..target_len {
+        let start = idx * values.len() / target_len;
+        let end = (((idx + 1) * values.len()) / target_len).max(start + 1).min(values.len());
+        let slice_max = values[start..end].iter().copied().max().unwrap_or(0) as f32;
+        let normalized = ((slice_max / peak) * 100.0).round().clamp(8.0, 100.0) as u16;
+        out.push(normalized);
+    }
+    Some(out)
+}
+
+fn raw_json_waveform(raw: Option<&str>) -> Option<Vec<u16>> {
+    let json = raw?;
+    if !json.contains("\"waveform\"") {
+        return None;
+    }
+    let parsed: serde_json::Value = serde_json::from_str(json).ok()?;
+    let content = parsed.get("content").unwrap_or(&parsed);
+    let audio_obj = content
+        .get("org.matrix.msc1767.audio")
+        .or_else(|| content.get("m.audio"))?;
+    let arr = audio_obj.get("waveform")?.as_array()?;
+    let values: Vec<u16> = arr
+        .iter()
+        .filter_map(|v| v.as_u64())
+        .map(|v| v.min(1024) as u16)
+        .collect();
+    resample_waveform(&values, 32)
+}
+
 fn is_animated_sticker_mime(mime: Option<&str>) -> bool {
     let Some(m) = mime.map(str::to_ascii_lowercase) else {
         return false;
@@ -341,6 +383,8 @@ pub fn map_timeline_items(items: &Vector<Arc<SdkItem>>, own_user_id: &UserId) ->
                                     duration_ms: None,
                                     is_animated,
                                     is_gif,
+                                    is_voice: false,
+                                    waveform: None,
                                 });
                                 let formatted = if caption.is_some() {
                                     html_formatted(i.formatted.as_ref())
@@ -401,6 +445,8 @@ pub fn map_timeline_items(items: &Vector<Arc<SdkItem>>, own_user_id: &UserId) ->
                                     duration_ms,
                                     is_animated: is_sticker || is_gif,
                                     is_gif,
+                                    is_voice: false,
+                                    waveform: None,
                                 });
                                 let formatted = if caption.is_some() {
                                     html_formatted(v.formatted.as_ref())
@@ -427,6 +473,8 @@ pub fn map_timeline_items(items: &Vector<Arc<SdkItem>>, own_user_id: &UserId) ->
                                 let duration_ms = info
                                     .and_then(|x| x.duration)
                                     .and_then(|d| u64::try_from(d.as_millis()).ok());
+                                let is_voice = raw_json_is_voice(raw_json);
+                                let waveform = raw_json_waveform(raw_json);
                                 let attachment = encode_source(&a.source).map(|source| MediaAttachment {
                                     source,
                                     thumbnail_source: None,
@@ -439,6 +487,8 @@ pub fn map_timeline_items(items: &Vector<Arc<SdkItem>>, own_user_id: &UserId) ->
                                     duration_ms,
                                     is_animated: false,
                                     is_gif: false,
+                                    is_voice,
+                                    waveform,
                                 });
                                 let formatted = if caption.is_some() {
                                     html_formatted(a.formatted.as_ref())
@@ -473,6 +523,8 @@ pub fn map_timeline_items(items: &Vector<Arc<SdkItem>>, own_user_id: &UserId) ->
                                     duration_ms: None,
                                     is_animated: false,
                                     is_gif: false,
+                                    is_voice: false,
+                                    waveform: None,
                                 });
                                 let formatted = if caption.is_some() {
                                     html_formatted(f.formatted.as_ref())
@@ -511,6 +563,8 @@ pub fn map_timeline_items(items: &Vector<Arc<SdkItem>>, own_user_id: &UserId) ->
                             duration_ms: None,
                             is_animated,
                             is_gif: false,
+                            is_voice: false,
+                            waveform: None,
                         });
                         (
                             "sticker",

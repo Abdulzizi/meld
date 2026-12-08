@@ -104,15 +104,27 @@ pub async fn build_room_summary(
     };
 
     let last_preview = match latest {
-        LatestEventValue::Remote(ev) => match ev.raw().deserialize() {
-            Ok(AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(
-                SyncRoomMessageEvent::Original(m),
-            ))) => Some(preview_msg(&m.content.msgtype, m.content.body())),
-            Ok(AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::Sticker(_))) => {
-                Some("Sticker".to_owned())
+        LatestEventValue::Remote(ev) => {
+            let raw_str = ev.raw().json().get();
+            match ev.raw().deserialize() {
+                Ok(AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(
+                    SyncRoomMessageEvent::Original(m),
+                ))) => {
+                    if matches!(m.content.msgtype, MessageType::Audio(_))
+                        && (raw_str.contains("\"org.matrix.msc3245.voice\"")
+                            || raw_str.contains("\"m.voice\""))
+                    {
+                        Some("Voice note".to_owned())
+                    } else {
+                        Some(preview_msg(&m.content.msgtype, m.content.body()))
+                    }
+                }
+                Ok(AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::Sticker(_))) => {
+                    Some("Sticker".to_owned())
+                }
+                _ => None,
             }
-            _ => None,
-        },
+        }
         LatestEventValue::LocalIsSending(local)
         | LatestEventValue::LocalHasBeenSent { value: local, .. }
         | LatestEventValue::LocalCannotBeSent(local) => match local.content.deserialize() {

@@ -56,6 +56,8 @@ export interface MediaAttachment {
   duration_ms?: number;
   is_animated: boolean;
   is_gif: boolean;
+  is_voice: boolean;
+  waveform?: number[];
 }
 
 export interface TimelineItem {
@@ -275,6 +277,28 @@ export function sendMedia(payload: {
     headers["x-duration-ms"] = String(Math.round(payload.durationMs));
   }
   return invoke<void>("send_media", payload.bytes, { headers });
+}
+
+export function prepareVoiceRecording(): Promise<string> {
+  return invoke<string>("prepare_voice_recording");
+}
+
+export function discardVoiceNote(filePath: string): Promise<void> {
+  return invoke<void>("discard_voice_note", { filePath });
+}
+
+export function sendVoiceNote(
+  roomId: string,
+  filePath: string,
+  durationMs: number,
+  replyTo?: string,
+): Promise<void> {
+  return invoke<void>("send_voice_note", {
+    roomId,
+    filePath,
+    durationMs: Math.max(0, Math.round(durationMs)),
+    replyTo: replyTo ?? null,
+  });
 }
 
 export function markRead(roomId: string): Promise<void> {
