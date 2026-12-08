@@ -2,6 +2,7 @@ import { computed, ref } from "vue";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import {
   cancelSend as ipcCancelSend,
+  closeThread as ipcCloseThread,
   deleteMessage as ipcDeleteMessage,
   editMessage as ipcEditMessage,
   getFolders,
@@ -11,10 +12,13 @@ import {
   markRead,
   onRoomsUpdated,
   onSyncState,
+  onThreadItems,
   onTimelineItems,
   onTypingUpdate,
   openRoom,
+  openThread as ipcOpenThread,
   paginateBack,
+  paginateThreadBack as ipcPaginateThreadBack,
   restoreSession,
   retrySend as ipcRetrySend,
   roomsSnapshot,
@@ -22,6 +26,7 @@ import {
   sendMedia as ipcSendMedia,
   sendReaction,
   sendText,
+  sendThreadText as ipcSendThreadText,
   sendVoiceNote as ipcSendVoiceNote,
   setRoomArchived,
   setRoomMuted,
@@ -62,6 +67,14 @@ const timelineLoading = ref(false);
 const paginating = ref(false);
 const reachedStart = ref(false);
 const sending = ref(false);
+
+const activeThreadRoot = ref<TimelineItem | null>(null);
+const threadItems = ref<TimelineItem[]>([]);
+const threadLoading = ref(false);
+const threadPaginating = ref(false);
+const threadReachedStart = ref(false);
+const threadSending = ref(false);
+const highlightEventId = ref<string | null>(null);
 
 const selectedRoom = computed(() => {
   if (!selectedRoomId.value) {
@@ -113,38 +126,59 @@ function bootstrap(): () => void {
     booting.value = true;
     error.value = null;
     try {
-      const [unlistenRooms, unlistenSync, unlistenTimeline, unlistenTyping] =
-        await Promise.all([
-          onRoomsUpdated((next) => {
-            if (active) {
-              setRooms(next);
-            }
-          }),
-          onSyncState((next) => {
-            if (active) {
-              syncState.value = next;
-            }
-          }),
-          onTimelineItems((update) => {
-            if (active && update.room_id === selectedRoomId.value) {
-              timelineItems.value = update.items;
-            }
-          }),
-          onTypingUpdate((update) => {
-            if (active && update.room_id === selectedRoomId.value) {
-              typingUsers.value = update.users;
-            }
-          }),
-        ]);
+      const [
+        unlistenRooms,
+        unlistenSync,
+        unlistenTimeline,
+        unlistenThread,
+        unlistenTyping,
+      ] = await Promise.all([
+        onRoomsUpdated((next) => {
+          if (active) {
+            setRooms(next);
+          }
+        }),
+        onSyncState((next) => {
+          if (active) {
+            syncState.value = next;
+          }
+        }),
+        onTimelineItems((update) => {
+          if (active && update.room_id === selectedRoomId.value) {
+            timelineItems.value = update.items;
+          }
+        }),
+        onThreadItems((update) => {
+          if (
+            active &&
+            update.room_id === selectedRoomId.value &&
+            update.root_event_id === activeThreadRoot.value?.event_id
+          ) {
+            threadItems.value = update.items;
+          }
+        }),
+        onTypingUpdate((update) => {
+          if (active && update.room_id === selectedRoomId.value) {
+            typingUsers.value = update.users;
+          }
+        }),
+      ]);
 
       if (!active) {
         unlistenRooms();
         unlistenSync();
         unlistenTimeline();
+        unlistenThread();
         unlistenTyping();
         return;
       }
-      unlisteners.push(unlistenRooms, unlistenSync, unlistenTimeline, unlistenTyping);
+      unlisteners.push(
+        unlistenRooms,
+        unlistenSync,
+        unlistenTimeline,
+        unlistenThread,
+        unlistenTyping,
+      );
 
       const restored = await restoreSession();
       if (!active) {
@@ -218,6 +252,12 @@ async function signOut(): Promise<void> {
     selectedRoomId.value = null;
     roomCapabilities.value = null;
     capabilitiesLoading.value = false;
+    activeThreadRoot.value = null;
+    threadItems.value = [];
+    threadLoading.value = false;
+    threadPaginating.value = false;
+    threadReachedStart.value = false;
+    highlightEventId.value = null;
     timelineItems.value = [];
     typingUsers.value = [];
     syncState.value = { state: "offline" };
@@ -228,13 +268,25 @@ async function signOut(): Promise<void> {
   }
 }
 
-async function selectRoom(roomId: string): Promise<void> {
+async function selectRoom(
+  roomId: string,
+  targetEventId?: string,
+): Promise<void> {
   if (selectedRoomId.value === roomId && timelineItems.value.length > 0) {
+    if (targetEventId) {
+      await focusRoomEvent(roomId, targetEventId);
+    }
     return;
   }
   selectedRoomId.value = roomId;
   roomCapabilities.value = null;
   capabilitiesLoading.value = true;
+  activeThreadRoot.value = null;
+  threadItems.value = [];
+  threadLoading.value = false;
+  threadPaginating.value = false;
+  threadReachedStart.value = false;
+  highlightEventId.value = null;
   timelineItems.value = [];
   typingUsers.value = [];
   timelineLoading.value = true;
@@ -259,6 +311,9 @@ async function selectRoom(roomId: string): Promise<void> {
     if (selectedRoomId.value === roomId) {
       timelineItems.value = items;
       void markRead(roomId).catch(() => {});
+      if (targetEventId) {
+        await focusRoomEvent(roomId, targetEventId);
+      }
     }
   } catch (err) {
     if (selectedRoomId.value === roomId) {
@@ -271,15 +326,141 @@ async function selectRoom(roomId: string): Promise<void> {
   }
 }
 
+async function focusRoomEvent(roomId: string, eventId: string): Promise<void> {
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    if (selectedRoomId.value !== roomId) {
+      return;
+    }
+    if (timelineItems.value.some((it) => it.event_id === eventId)) {
+      highlightEventId.value = eventId;
+      return;
+    }
+    if (reachedStart.value) {
+      return;
+    }
+    try {
+      const hitStart = await paginateBack(roomId);
+      if (selectedRoomId.value !== roomId) {
+        return;
+      }
+      if (hitStart) {
+        reachedStart.value = true;
+      }
+    } catch {
+      return;
+    }
+  }
+  if (
+    selectedRoomId.value === roomId &&
+    timelineItems.value.some((it) => it.event_id === eventId)
+  ) {
+    highlightEventId.value = eventId;
+  }
+}
+
+function clearHighlightEvent(): void {
+  highlightEventId.value = null;
+}
+
 function clearSelectedRoom(): void {
   selectedRoomId.value = null;
   roomCapabilities.value = null;
   capabilitiesLoading.value = false;
+  activeThreadRoot.value = null;
+  threadItems.value = [];
+  threadLoading.value = false;
+  threadPaginating.value = false;
+  threadReachedStart.value = false;
+  highlightEventId.value = null;
+  void ipcCloseThread().catch(() => {});
   timelineItems.value = [];
   typingUsers.value = [];
   timelineLoading.value = false;
   paginating.value = false;
   reachedStart.value = false;
+}
+
+async function openThreadDrawer(rootItem: TimelineItem): Promise<void> {
+  const roomId = selectedRoomId.value;
+  if (!roomId || !rootItem.event_id.startsWith("$")) {
+    return;
+  }
+  activeThreadRoot.value = rootItem;
+  threadItems.value = [];
+  threadLoading.value = true;
+  threadPaginating.value = false;
+  threadReachedStart.value = false;
+  error.value = null;
+  try {
+    const items = await ipcOpenThread(roomId, rootItem.event_id, 40);
+    if (
+      selectedRoomId.value === roomId &&
+      activeThreadRoot.value?.event_id === rootItem.event_id
+    ) {
+      threadItems.value = items;
+    }
+  } catch (err) {
+    if (activeThreadRoot.value?.event_id === rootItem.event_id) {
+      error.value = formatError(err);
+    }
+  } finally {
+    if (activeThreadRoot.value?.event_id === rootItem.event_id) {
+      threadLoading.value = false;
+    }
+  }
+}
+
+function closeThreadDrawer(): void {
+  activeThreadRoot.value = null;
+  threadItems.value = [];
+  threadLoading.value = false;
+  threadPaginating.value = false;
+  threadReachedStart.value = false;
+  void ipcCloseThread().catch(() => {});
+}
+
+async function loadOlderThreadMessages(): Promise<void> {
+  const roomId = selectedRoomId.value;
+  const rootId = activeThreadRoot.value?.event_id;
+  if (!roomId || !rootId || threadPaginating.value || threadReachedStart.value) {
+    return;
+  }
+  threadPaginating.value = true;
+  try {
+    const hitStart = await ipcPaginateThreadBack(roomId, rootId);
+    if (
+      selectedRoomId.value === roomId &&
+      activeThreadRoot.value?.event_id === rootId &&
+      hitStart
+    ) {
+      threadReachedStart.value = true;
+    }
+  } catch (err) {
+    error.value = formatError(err);
+  } finally {
+    threadPaginating.value = false;
+  }
+}
+
+async function sendThreadMessage(body: string): Promise<boolean> {
+  const roomId = selectedRoomId.value;
+  const rootId = activeThreadRoot.value?.event_id;
+  const trimmed = body.trim();
+  if (!roomId || !rootId || !trimmed || threadSending.value) {
+    return false;
+  }
+  threadSending.value = true;
+  error.value = null;
+  try {
+    const formatted = markdownToMatrixHtml(body);
+    await ipcSendThreadText(roomId, rootId, body, formatted);
+    return true;
+  } catch (err) {
+    error.value = formatError(err);
+    return false;
+  } finally {
+    threadSending.value = false;
+  }
 }
 
 async function loadOlderMessages(): Promise<void> {
@@ -623,12 +804,24 @@ export function useSessionStore() {
     paginating,
     reachedStart,
     sending,
+    activeThreadRoot,
+    threadItems,
+    threadLoading,
+    threadPaginating,
+    threadReachedStart,
+    threadSending,
+    highlightEventId,
     bootstrap,
     signIn,
     signOut,
     selectRoom,
     clearSelectedRoom,
+    clearHighlightEvent,
     loadOlderMessages,
+    openThreadDrawer,
+    closeThreadDrawer,
+    loadOlderThreadMessages,
+    sendThreadMessage,
     sendMessage,
     sendAttachment,
     sendVoiceNote,

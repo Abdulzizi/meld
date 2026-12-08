@@ -5,6 +5,7 @@ import CategoryModal from "@/components/CategoryModal.vue";
 import ChatPane from "@/components/ChatPane.vue";
 import LoginView from "@/components/LoginView.vue";
 import RoomList from "@/components/RoomList.vue";
+import ThreadDrawer from "@/components/ThreadDrawer.vue";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { ViewFilter } from "@/lib/format";
 import { useTheme } from "@/lib/theme";
@@ -28,12 +29,24 @@ const {
   paginating,
   reachedStart,
   sending,
+  activeThreadRoot,
+  threadItems,
+  threadLoading,
+  threadPaginating,
+  threadReachedStart,
+  threadSending,
+  highlightEventId,
   bootstrap,
   signIn,
   signOut,
   selectRoom,
   clearSelectedRoom,
+  clearHighlightEvent,
   loadOlderMessages,
+  openThreadDrawer,
+  closeThreadDrawer,
+  loadOlderThreadMessages,
+  sendThreadMessage,
   sendMessage,
   sendAttachment,
   sendVoiceNote,
@@ -142,7 +155,7 @@ async function handleSignIn(payload: {
       />
 
       <main
-        class="flex-1 min-w-0 min-h-0 flex-col bg-background"
+        class="flex-1 min-w-0 min-h-0 flex-row bg-background"
         :class="selectedRoom ? 'flex' : 'hidden md:flex'"
       >
         <ChatPane
@@ -150,6 +163,7 @@ async function handleSignIn(payload: {
           :capabilities="roomCapabilities"
           :capabilities-loading="capabilitiesLoading"
           :items="timelineItems"
+          :highlight-event-id="highlightEventId"
           :typing-users="typingUsers"
           :sync-state="syncState"
           :folders="folders"
@@ -165,6 +179,8 @@ async function handleSignIn(payload: {
           @react="toggleReaction"
           @edit="editMessage"
           @delete="deleteMessage"
+          @open-thread="openThreadDrawer"
+          @clear-highlight="clearHighlightEvent"
           @retry-send="retryMessageSend"
           @cancel-send="cancelMessageSend"
           @typing="sendTypingNotice"
@@ -176,6 +192,19 @@ async function handleSignIn(payload: {
           @toggle-folder="toggleRoomInFolder"
           @open-categories="showCategoryModal = true"
           @open-accounts="showAccountsModal = true"
+        />
+
+        <ThreadDrawer
+          :root-item="activeThreadRoot"
+          :items="threadItems"
+          :capabilities="roomCapabilities"
+          :loading="threadLoading"
+          :paginating="threadPaginating"
+          :reached-start="threadReachedStart"
+          :sending="threadSending"
+          @close="closeThreadDrawer"
+          @send="sendThreadMessage"
+          @load-older="loadOlderThreadMessages"
         />
       </main>
 

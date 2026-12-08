@@ -118,6 +118,15 @@ pub struct MediaAttachment {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ThreadSummaryDto {
+    pub reply_count: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub latest_preview: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub latest_sender_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TimelineItem {
     pub event_id: String,
     pub sender: String,
@@ -134,6 +143,8 @@ pub struct TimelineItem {
     pub media: Option<MediaAttachment>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reply_to: Option<ReplyTo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread_summary: Option<ThreadSummaryDto>,
     pub reactions: Vec<ReactionGroup>,
     pub read_by: Vec<ReadReceipt>,
     pub edited: bool,
@@ -148,6 +159,13 @@ pub struct TimelineItem {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TimelineUpdateEvent {
     pub room_id: String,
+    pub items: Vec<TimelineItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ThreadUpdateEvent {
+    pub room_id: String,
+    pub root_event_id: String,
     pub items: Vec<TimelineItem>,
 }
 

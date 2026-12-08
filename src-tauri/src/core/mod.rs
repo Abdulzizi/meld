@@ -26,7 +26,7 @@ use self::{
     bridge::load_bridge_cache,
     session::bridge_cache_path,
     sync::{spawn_bridge_probe_worker, spawn_room_list_watcher, spawn_sync_state_watcher},
-    timeline::ActiveTimeline,
+    timeline::{ActiveThreadTimeline, ActiveTimeline},
 };
 
 pub struct ActiveSession {
@@ -35,12 +35,16 @@ pub struct ActiveSession {
     pub sync_service: SyncService,
     pub bridge_cache: Arc<RwLock<HashMap<String, Network>>>,
     pub active_timeline: Arc<Mutex<Option<ActiveTimeline>>>,
+    pub active_thread: Arc<Mutex<Option<ActiveThreadTimeline>>>,
     pub provision_waiters: Arc<Mutex<HashMap<String, JoinHandle<()>>>>,
     pub tasks: Vec<JoinHandle<()>>,
 }
 
 impl ActiveSession {
     pub async fn shutdown(self) -> Client {
+        if let Some(thread) = self.active_thread.lock().await.take() {
+            thread.abort();
+        }
         if let Some(tl) = self.active_timeline.lock().await.take() {
             tl.abort();
         }
@@ -119,6 +123,7 @@ pub async fn start_active_session(
         sync_service,
         bridge_cache,
         active_timeline: Arc::new(Mutex::new(None)),
+        active_thread: Arc::new(Mutex::new(None)),
         provision_waiters: Arc::new(Mutex::new(HashMap::new())),
         tasks: vec![sync_state_task, room_list_task, probe_task],
     })

@@ -83,6 +83,12 @@ export interface MediaAttachment {
   waveform?: number[];
 }
 
+export interface ThreadSummary {
+  reply_count: number;
+  latest_preview?: string;
+  latest_sender_name?: string;
+}
+
 export interface TimelineItem {
   event_id: string;
   sender: string;
@@ -103,6 +109,7 @@ export interface TimelineItem {
   formatted_body?: string;
   media?: MediaAttachment;
   reply_to?: ReplyTo;
+  thread_summary?: ThreadSummary;
   reactions: ReactionGroup[];
   read_by: ReadReceipt[];
   edited: boolean;
@@ -113,6 +120,12 @@ export interface TimelineItem {
 
 export interface TimelineUpdateEvent {
   room_id: string;
+  items: TimelineItem[];
+}
+
+export interface ThreadUpdateEvent {
+  room_id: string;
+  root_event_id: string;
   items: TimelineItem[];
 }
 
@@ -207,6 +220,39 @@ export function openRoom(roomId: string, limit?: number): Promise<TimelineItem[]
 
 export function getRoomCapabilities(roomId: string): Promise<RoomCapabilities> {
   return invoke<RoomCapabilities>("get_room_capabilities", { roomId });
+}
+
+export function openThread(
+  roomId: string,
+  rootEventId: string,
+  limit?: number,
+): Promise<TimelineItem[]> {
+  return invoke<TimelineItem[]>("open_thread", { roomId, rootEventId, limit });
+}
+
+export function closeThread(): Promise<void> {
+  return invoke<void>("close_thread");
+}
+
+export function paginateThreadBack(
+  roomId: string,
+  rootEventId: string,
+): Promise<boolean> {
+  return invoke<boolean>("paginate_thread_back", { roomId, rootEventId });
+}
+
+export function sendThreadText(
+  roomId: string,
+  rootEventId: string,
+  body: string,
+  formattedBody?: string,
+): Promise<void> {
+  return invoke<void>("send_thread_text", {
+    roomId,
+    rootEventId,
+    body,
+    formattedBody: formattedBody ?? null,
+  });
 }
 
 export function paginateBack(roomId: string): Promise<boolean> {
@@ -436,6 +482,14 @@ export function onTimelineItems(
   handler: (update: TimelineUpdateEvent) => void,
 ): Promise<UnlistenFn> {
   return listen<TimelineUpdateEvent>("timeline_items", (event) =>
+    handler(event.payload),
+  );
+}
+
+export function onThreadItems(
+  handler: (update: ThreadUpdateEvent) => void,
+): Promise<UnlistenFn> {
+  return listen<ThreadUpdateEvent>("thread_items", (event) =>
     handler(event.payload),
   );
 }

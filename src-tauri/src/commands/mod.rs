@@ -44,7 +44,7 @@ use crate::{
         },
         start_active_session,
         sync::collect_joined_summaries,
-        timeline::{open_room_timeline, ActiveTimeline},
+        timeline::{open_room_timeline, open_thread_timeline, ActiveThreadTimeline, ActiveTimeline},
         voice::encode_voice_file,
         AppState,
     },
@@ -78,6 +78,16 @@ async fn active_handles(
         active.bridge_cache.clone(),
         active.active_timeline.clone(),
     ))
+}
+
+async fn active_thread_handle(
+    state: &State<'_, AppState>,
+) -> Result<(Client, Arc<Mutex<Option<ActiveThreadTimeline>>>), String> {
+    let guard = state.active.lock().await;
+    let active = guard
+        .as_ref()
+        .ok_or_else(|| "no active session".to_owned())?;
+    Ok((active.client.clone(), active.active_thread.clone()))
 }
 
 fn resolve_room(client: &Client, room_id: &str) -> Result<Room, String> {
@@ -206,7 +216,15 @@ pub async fn open_room(
     limit: Option<u16>,
 ) -> Result<Vec<TimelineItem>, String> {
     let (client, _, active_timeline) = active_handles(&state).await?;
+    let (_, active_thread) = active_thread_handle(&state).await?;
     let room = resolve_room(&client, &room_id)?;
+
+    {
+        let mut thread_guard = active_thread.lock().await;
+        if let Some(prev) = thread_guard.take() {
+            prev.abort();
+        }
+    }
 
     {
         let mut tl_guard = active_timeline.lock().await;
@@ -220,6 +238,97 @@ pub async fn open_room(
     *tl_guard = Some(next_tl);
 
     Ok(items)
+}
+
+#[tauri::command]
+pub async fn open_thread(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    room_id: String,
+    root_event_id: String,
+    limit: Option<u16>,
+) -> Result<Vec<TimelineItem>, String> {
+    let (client, active_thread) = active_thread_handle(&state).await?;
+    let room = resolve_room(&client, &room_id)?;
+    let parsed_root: OwnedEventId = root_event_id
+        .parse()
+        .map_err(|e| format!("invalid thread root event id: {e}"))?;
+
+    {
+        let mut guard = active_thread.lock().await;
+        if let Some(prev) = guard.take() {
+            prev.abort();
+        }
+    }
+
+    let (next_thread, items) =
+        open_thread_timeline(app, room, parsed_root, limit.unwrap_or(40)).await?;
+    let mut guard = active_thread.lock().await;
+    *guard = Some(next_thread);
+
+    Ok(items)
+}
+
+#[tauri::command]
+pub async fn close_thread(state: State<'_, AppState>) -> Result<(), String> {
+    let Ok((_, active_thread)) = active_thread_handle(&state).await else {
+        return Ok(());
+    };
+    let mut guard = active_thread.lock().await;
+    if let Some(prev) = guard.take() {
+        prev.abort();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn paginate_thread_back(
+    state: State<'_, AppState>,
+    room_id: String,
+    root_event_id: String,
+) -> Result<bool, String> {
+    let (_, active_thread) = active_thread_handle(&state).await?;
+    let timeline = {
+        let guard = active_thread.lock().await;
+        match guard.as_ref() {
+            Some(active) if active.room_id == room_id && active.root_event_id == root_event_id => {
+                active.timeline.clone()
+            }
+            _ => return Err("thread timeline is not open".to_owned()),
+        }
+    };
+
+    timeline
+        .paginate_backwards(40)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn send_thread_text(
+    state: State<'_, AppState>,
+    room_id: String,
+    root_event_id: String,
+    body: String,
+    formatted_body: Option<String>,
+) -> Result<(), String> {
+    if body.trim().is_empty() {
+        return Ok(());
+    }
+    let (_, active_thread) = active_thread_handle(&state).await?;
+    let timeline = {
+        let guard = active_thread.lock().await;
+        match guard.as_ref() {
+            Some(active) if active.room_id == room_id && active.root_event_id == root_event_id => {
+                active.timeline.clone()
+            }
+            _ => return Err("thread timeline is not open".to_owned()),
+        }
+    };
+    let msgtype = build_text_msgtype(body, formatted_body);
+    let content = AnyMessageLikeEventContent::RoomMessage(RoomMessageEventContent::new(msgtype));
+    timeline.send(content).await.map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 #[tauri::command]

@@ -18,9 +18,9 @@ use matrix_sdk::{
 use matrix_sdk_ui::{
     eyeball_im::Vector,
     timeline::{
-        EmbeddedEvent, EventSendState, InReplyToDetails, MsgLikeKind, RoomExt, Timeline,
-        TimelineDetails, TimelineItem as SdkItem, TimelineItemContent, TimelineItemKind,
-        TimelineReadReceiptTracking,
+        EmbeddedEvent, EventSendState, InReplyToDetails, MsgLikeKind, RoomExt, ThreadSummary,
+        Timeline, TimelineDetails, TimelineFocus, TimelineItem as SdkItem, TimelineItemContent,
+        TimelineItemKind, TimelineReadReceiptTracking,
     },
 };
 use tauri::{AppHandle, Emitter};
@@ -29,8 +29,8 @@ use tokio::task::JoinHandle;
 use crate::{
     core::media::encode_source,
     dto::{
-        MediaAttachment, ReactionGroup, ReadReceipt, ReplyTo, TimelineItem, TimelineUpdateEvent,
-        TypingUpdateEvent, TypingUser,
+        MediaAttachment, ReactionGroup, ReadReceipt, ReplyTo, ThreadSummaryDto, ThreadUpdateEvent,
+        TimelineItem, TimelineUpdateEvent, TypingUpdateEvent, TypingUser,
     },
 };
 
@@ -45,6 +45,19 @@ impl ActiveTimeline {
     pub fn abort(self) {
         self.watcher.abort();
         self.typing_watcher.abort();
+    }
+}
+
+pub struct ActiveThreadTimeline {
+    pub room_id: String,
+    pub root_event_id: String,
+    pub timeline: Arc<Timeline>,
+    pub watcher: JoinHandle<()>,
+}
+
+impl ActiveThreadTimeline {
+    pub fn abort(self) {
+        self.watcher.abort();
     }
 }
 
@@ -192,6 +205,28 @@ fn summarize_embedded(embedded: &EmbeddedEvent) -> String {
     }
 }
 
+fn map_thread_summary(summary: &ThreadSummary) -> Option<ThreadSummaryDto> {
+    if summary.num_replies == 0 {
+        return None;
+    }
+    let (latest_preview, latest_sender_name) = match &summary.latest_event {
+        TimelineDetails::Ready(embedded) => {
+            let sender_name = match &embedded.sender_profile {
+                TimelineDetails::Ready(profile) => profile.display_name.clone(),
+                _ => None,
+            }
+            .or_else(|| Some(embedded.sender.to_string()));
+            (Some(summarize_embedded(embedded)), sender_name)
+        }
+        _ => (None, None),
+    };
+    Some(ThreadSummaryDto {
+        reply_count: summary.num_replies,
+        latest_preview,
+        latest_sender_name,
+    })
+}
+
 fn map_reply_to(details: &InReplyToDetails) -> ReplyTo {
     match &details.event {
         TimelineDetails::Ready(embedded) => {
@@ -282,6 +317,9 @@ pub async fn open_room_timeline(
     let own_user_id: OwnedUserId = room.own_user_id().to_owned();
     let timeline = Arc::new(
         room.timeline_builder()
+            .with_focus(TimelineFocus::Live {
+                hide_threaded_events: true,
+            })
             .track_read_marker_and_receipts(TimelineReadReceiptTracking::MessageLikeEvents)
             .build()
             .await
@@ -364,6 +402,72 @@ pub async fn open_room_timeline(
     ))
 }
 
+pub async fn open_thread_timeline(
+    app: AppHandle,
+    room: Room,
+    root_event_id: OwnedEventId,
+    initial_limit: u16,
+) -> Result<(ActiveThreadTimeline, Vec<TimelineItem>), String> {
+    let room_id = room.room_id().to_string();
+    let root_id_str = root_event_id.to_string();
+    let own_user_id: OwnedUserId = room.own_user_id().to_owned();
+    let timeline = Arc::new(
+        room.timeline_builder()
+            .with_focus(TimelineFocus::Thread {
+                thread_id: root_event_id,
+            })
+            .build()
+            .await
+            .map_err(|e| e.to_string())?,
+    );
+
+    let (initial_items, stream) = timeline.subscribe().await;
+    let mut mapped = map_timeline_items(&room, &initial_items, &own_user_id).await;
+
+    if mapped.len() < initial_limit as usize {
+        let _ = timeline.paginate_backwards(initial_limit).await;
+    }
+
+    let (refreshed_items, stream) = if mapped.len() < initial_limit as usize {
+        drop(stream);
+        let (items, next_stream) = timeline.subscribe().await;
+        mapped = map_timeline_items(&room, &items, &own_user_id).await;
+        (items, next_stream)
+    } else {
+        (initial_items, stream)
+    };
+
+    let emit_room_id = room_id.clone();
+    let emit_root_id = root_id_str.clone();
+    let watcher_room = room.clone();
+    let watcher = tokio::spawn(async move {
+        let mut items: Vector<Arc<SdkItem>> = refreshed_items;
+        let mut stream = pin!(stream);
+
+        while let Some(diffs) = stream.next().await {
+            for diff in diffs {
+                diff.apply(&mut items);
+            }
+            let payload = ThreadUpdateEvent {
+                room_id: emit_room_id.clone(),
+                root_event_id: emit_root_id.clone(),
+                items: map_timeline_items(&watcher_room, &items, &own_user_id).await,
+            };
+            let _ = app.emit("thread_items", payload);
+        }
+    });
+
+    Ok((
+        ActiveThreadTimeline {
+            room_id,
+            root_event_id: root_id_str,
+            timeline,
+            watcher,
+        },
+        mapped,
+    ))
+}
+
 pub async fn map_timeline_items(
     room: &Room,
     items: &Vector<Arc<SdkItem>>,
@@ -380,9 +484,11 @@ pub async fn map_timeline_items(
 
         let raw_json = ev.original_json().map(|r| r.json().get());
 
-        let (kind, body, formatted_body, media, reply_to, edited) = match ev.content() {
+        let (kind, body, formatted_body, media, reply_to, thread_summary, edited) = match ev.content()
+        {
             TimelineItemContent::MsgLike(msg_like) => {
                 let reply_to = msg_like.in_reply_to.as_ref().map(map_reply_to);
+                let thread_summary = msg_like.thread_summary.as_ref().and_then(map_thread_summary);
                 match &msg_like.kind {
                     MsgLikeKind::Message(msg) => {
                         let (kind, body, formatted_body, media) = match msg.msgtype() {
@@ -603,9 +709,17 @@ pub async fn map_timeline_items(
                             }
                             _ => ("unsupported", Some(msg.body().to_owned()), None, None),
                         };
-                        (kind, body, formatted_body, media, reply_to, msg.is_edited())
+                        (
+                            kind,
+                            body,
+                            formatted_body,
+                            media,
+                            reply_to,
+                            thread_summary,
+                            msg.is_edited(),
+                        )
                     }
-                    MsgLikeKind::Redacted => ("redacted", None, None, None, None, false),
+                    MsgLikeKind::Redacted => ("redacted", None, None, None, None, None, false),
                     MsgLikeKind::Sticker(s) => {
                         let content = s.content();
                         let info = &content.info;
@@ -640,6 +754,7 @@ pub async fn map_timeline_items(
                             None,
                             attachment,
                             reply_to,
+                            thread_summary,
                             false,
                         )
                     }
@@ -649,6 +764,7 @@ pub async fn map_timeline_items(
                         None,
                         None,
                         reply_to,
+                        thread_summary,
                         false,
                     ),
                     MsgLikeKind::UnableToDecrypt(_) => (
@@ -657,6 +773,7 @@ pub async fn map_timeline_items(
                         None,
                         None,
                         reply_to,
+                        thread_summary,
                         false,
                     ),
                     MsgLikeKind::Other(_) | MsgLikeKind::LiveLocation(_) => continue,
@@ -727,6 +844,7 @@ pub async fn map_timeline_items(
             formatted_body,
             media,
             reply_to,
+            thread_summary,
             reactions,
             read_by,
             edited,

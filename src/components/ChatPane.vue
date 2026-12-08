@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch, type ComponentPublicInstance } from "vue";
+import { useVirtualizer } from "@tanstack/vue-virtual";
 import { HugeiconsIcon, type IconSvgObject } from "@hugeicons/vue";
 import AlertCircleIcon from "@hugeicons/core-free-icons/AlertCircleIcon";
 import Archive01Icon from "@hugeicons/core-free-icons/Archive01Icon";
@@ -125,6 +126,7 @@ const props = defineProps<{
   capabilities?: RoomCapabilities | null;
   capabilitiesLoading?: boolean;
   items: TimelineItem[];
+  highlightEventId?: string | null;
   typingUsers: TypingUser[];
   syncState: SyncStateEvent;
   folders: Folder[];
@@ -143,6 +145,8 @@ const emit = defineEmits<{
   (e: "react", eventId: string, key: string): void;
   (e: "edit", eventId: string, body: string): void;
   (e: "delete", eventId: string): void;
+  (e: "open-thread", item: TimelineItem): void;
+  (e: "clear-highlight"): void;
   (e: "retry-send", localEchoId: string): void;
   (e: "cancel-send", localEchoId: string): void;
   (e: "typing", roomId: string, typing: boolean): void;
@@ -802,10 +806,68 @@ function prefersReducedMotion(): boolean {
   );
 }
 
+function estimateEntryHeight(entry?: GroupedTimelineEntry): number {
+  if (!entry) {
+    return 64;
+  }
+  const { item, showDate } = entry;
+  let base = 54;
+  if (item.kind === "image" || item.kind === "video") {
+    base = 248;
+  } else if (item.kind === "sticker") {
+    base = 176;
+  } else if (item.kind === "audio" || item.kind === "file") {
+    base = 92;
+  } else if (item.kind === "notice") {
+    base = 56;
+  } else if (item.body && item.body.length > 140) {
+    base = 96;
+  }
+  if (item.reply_to) {
+    base += 48;
+  }
+  if (item.reactions.length > 0) {
+    base += 30;
+  }
+  if (item.thread_summary && item.thread_summary.reply_count > 0) {
+    base += 30;
+  }
+  if (showDate) {
+    base += 42;
+  }
+  return base;
+}
+
+const virtualizerOptions = computed(() => ({
+  count: groupedItems.value.length,
+  getScrollElement: () => scroller.value,
+  estimateSize: (index: number) => estimateEntryHeight(groupedItems.value[index]),
+  getItemKey: (index: number) =>
+    groupedItems.value[index]?.item.event_id ?? index,
+  overscan: 10,
+}));
+
+const rowVirtualizer = useVirtualizer(virtualizerOptions);
+const virtualRows = computed(() => rowVirtualizer.value.getVirtualItems());
+const totalVirtualHeight = computed(() => rowVirtualizer.value.getTotalSize());
+
+function measureVirtualRow(el: Element | ComponentPublicInstance | null): void {
+  if (el instanceof Element) {
+    rowVirtualizer.value.measureElement(el);
+  }
+}
+
 function scrollToBottom(smooth = false): void {
   const el = scroller.value;
   if (!el) {
     return;
+  }
+  const count = groupedItems.value.length;
+  if (count > 0) {
+    rowVirtualizer.value.scrollToIndex(count - 1, {
+      align: "end",
+      behavior: smooth && !prefersReducedMotion() ? "smooth" : "auto",
+    });
   }
   if (smooth && !prefersReducedMotion()) {
     el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
@@ -817,21 +879,18 @@ function scrollToBottom(smooth = false): void {
 }
 
 function jumpToEvent(eventId: string): void {
-  const root = scroller.value;
-  if (!root || !eventId) {
+  if (!eventId) {
     return;
   }
-  const escaped =
-    typeof CSS !== "undefined" && typeof CSS.escape === "function"
-      ? CSS.escape(eventId)
-      : eventId.replaceAll('"', '\\"');
-  const target = root.querySelector<HTMLElement>(`[data-event-id="${escaped}"]`);
-  if (!target) {
+  const idx = groupedItems.value.findIndex(
+    (entry) => entry.item.event_id === eventId,
+  );
+  if (idx < 0) {
     return;
   }
-  target.scrollIntoView({
+  rowVirtualizer.value.scrollToIndex(idx, {
+    align: "center",
     behavior: prefersReducedMotion() ? "auto" : "smooth",
-    block: "center",
   });
   flashedEventId.value = eventId;
   if (flashTimer !== null) {
@@ -840,7 +899,7 @@ function jumpToEvent(eventId: string): void {
   flashTimer = window.setTimeout(() => {
     flashedEventId.value = null;
     flashTimer = null;
-  }, 1400);
+  }, 1500);
 }
 
 function onScroll(): void {
@@ -1219,17 +1278,43 @@ watch(
 );
 
 watch(
+  () => props.highlightEventId,
+  (targetId) => {
+    if (!targetId) {
+      return;
+    }
+    void nextTick(() => {
+      jumpToEvent(targetId);
+      emit("clear-highlight");
+    });
+  },
+  { immediate: true },
+);
+
+watch(
   () => [props.items.length, props.items[0]?.event_id ?? null] as const,
   ([nextLen, nextFirstId], [prevLen]) => {
     const anchor = pendingAnchor;
     if (anchor && nextFirstId !== anchor.firstEventId) {
       pendingAnchor = null;
+      const anchorIndex = anchor.firstEventId
+        ? groupedItems.value.findIndex(
+            (entry) => entry.item.event_id === anchor.firstEventId,
+          )
+        : -1;
       void nextTick(() => {
-        const el = scroller.value;
-        if (!el) {
-          return;
+        if (anchorIndex >= 0) {
+          rowVirtualizer.value.scrollToIndex(anchorIndex, {
+            align: "start",
+            behavior: "auto",
+          });
+        } else {
+          const el = scroller.value;
+          if (el) {
+            el.scrollTop =
+              anchor.scrollTop + (el.scrollHeight - anchor.scrollHeight);
+          }
         }
-        el.scrollTop = anchor.scrollTop + (el.scrollHeight - anchor.scrollHeight);
         onScroll();
       });
       return;
@@ -1636,8 +1721,19 @@ watch(
                 </Button>
               </div>
 
-              <div class="mt-auto flex flex-col">
-                <template v-for="entry in groupedItems" :key="entry.item.event_id">
+              <div
+                class="relative mt-auto w-full"
+                :style="{ height: `${totalVirtualHeight}px` }"
+              >
+                <template v-for="vRow in virtualRows" :key="String(vRow.key)">
+                  <div
+                    v-for="entry in groupedItems[vRow.index] ? [groupedItems[vRow.index]!] : []"
+                    :key="entry.item.event_id"
+                    :ref="measureVirtualRow"
+                    :data-index="vRow.index"
+                    class="absolute left-0 top-0 w-full flow-root"
+                    :style="{ transform: `translateY(${vRow.start}px)` }"
+                  >
                   <div v-if="entry.showDate" class="my-4 first:mt-1 flex justify-center">
                     <span
                       class="px-2 py-0.5 text-[0.75rem] font-medium leading-none tracking-[-0.005em] text-muted-foreground tabular-nums select-none"
@@ -1744,6 +1840,18 @@ watch(
                                   aria-hidden="true"
                                 />
                                 <span>Reply</span>
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                v-if="canActOn(entry.item)"
+                                @select="emit('open-thread', entry.item)"
+                              >
+                                <HugeiconsIcon
+                                  :icon="BubbleChatIcon"
+                                  :size="16"
+                                  :stroke-width="1.75"
+                                  aria-hidden="true"
+                                />
+                                <span>Reply in thread</span>
                               </DropdownMenuItem>
                               <DropdownMenuItem
                                 v-if="canCopy(entry.item)"
@@ -2106,6 +2214,18 @@ watch(
                             <span>Reply</span>
                           </ContextMenuItem>
                           <ContextMenuItem
+                            v-if="canActOn(entry.item)"
+                            @select="emit('open-thread', entry.item)"
+                          >
+                            <HugeiconsIcon
+                              :icon="BubbleChatIcon"
+                              :size="16"
+                              :stroke-width="1.75"
+                              aria-hidden="true"
+                            />
+                            <span>Reply in thread</span>
+                          </ContextMenuItem>
+                          <ContextMenuItem
                             v-if="canCopy(entry.item)"
                             @select="copyItemText(entry.item)"
                           >
@@ -2190,6 +2310,18 @@ watch(
                                   aria-hidden="true"
                                 />
                                 <span>Reply</span>
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                v-if="canActOn(entry.item)"
+                                @select="emit('open-thread', entry.item)"
+                              >
+                                <HugeiconsIcon
+                                  :icon="BubbleChatIcon"
+                                  :size="16"
+                                  :stroke-width="1.75"
+                                  aria-hidden="true"
+                                />
+                                <span>Reply in thread</span>
                               </DropdownMenuItem>
                               <DropdownMenuItem
                                 v-if="canCopy(entry.item)"
@@ -2331,6 +2463,31 @@ watch(
                       </button>
                     </div>
 
+                    <button
+                      v-if="entry.item.thread_summary && entry.item.thread_summary.reply_count > 0"
+                      type="button"
+                      class="mt-1 inline-flex max-w-[78%] items-center gap-1.5 rounded-[10px] border border-border bg-sidebar px-2.5 py-1 text-[0.75rem] font-medium text-accent-text transition-colors duration-150 hover:bg-row-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                      @click="emit('open-thread', entry.item)"
+                    >
+                      <HugeiconsIcon
+                        :icon="BubbleChatIcon"
+                        :size="13"
+                        :stroke-width="1.8"
+                        class="shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span class="shrink-0 tabular-nums">
+                        {{ entry.item.thread_summary.reply_count }}
+                        {{ entry.item.thread_summary.reply_count === 1 ? "reply" : "replies" }}
+                      </span>
+                      <span
+                        v-if="entry.item.thread_summary.latest_preview"
+                        class="truncate font-normal text-muted-foreground"
+                      >
+                        {{ entry.item.thread_summary.latest_preview }}
+                      </span>
+                    </button>
+
                     <div
                       v-if="entry.item.is_own && entry.item.send_state === 'failed'"
                       role="alert"
@@ -2403,6 +2560,7 @@ watch(
                     >
                       {{ readReceiptLabel(readStatusMap.latestReaders) }}
                     </div>
+                  </div>
                   </div>
                 </template>
               </div>
