@@ -165,6 +165,9 @@ const scroller = ref<HTMLElement | null>(null);
 const textareaRef = ref<HTMLTextAreaElement | null>(null);
 const fileInputRef = ref<HTMLInputElement | null>(null);
 const showJumpButton = ref(false);
+const unseenWhileScrolled = ref(0);
+const freshMessageIds = ref<Set<string>>(new Set());
+const swipeOffsetX = ref(0);
 const replyTarget = ref<TimelineItem | null>(null);
 const editTarget = ref<TimelineItem | null>(null);
 const deleteTarget = ref<TimelineItem | null>(null);
@@ -194,6 +197,13 @@ let pendingAnchor: ScrollAnchor | null = null;
 let flashTimer: number | null = null;
 let dragDepth = 0;
 let autoPaginateBlockedUntil = 0;
+let swipeStartX = 0;
+let swipeStartY = 0;
+let swipeTracking = false;
+let swipeAxis: "none" | "x" | "y" = "none";
+let swipeStartedAt = 0;
+let prevTailEventId: string | null = null;
+let prevObservedRoomId: string | null = null;
 
 const roomTitle = computed(() =>
   props.room ? props.room.name || props.room.room_id : "",
@@ -858,6 +868,62 @@ function measureVirtualRow(el: Element | ComponentPublicInstance | null): void {
   }
 }
 
+const lightboxGallery = computed(() =>
+  props.items.filter((it) => it.kind === "image" && Boolean(it.media?.source)),
+);
+
+function onTouchStartPane(event: TouchEvent): void {
+  if (!props.room || event.touches.length !== 1) {
+    return;
+  }
+  const touch = event.touches[0];
+  if (!touch || touch.clientX > 26 || window.innerWidth >= 768) {
+    return;
+  }
+  swipeTracking = true;
+  swipeAxis = "none";
+  swipeStartX = touch.clientX;
+  swipeStartY = touch.clientY;
+  swipeStartedAt = Date.now();
+  swipeOffsetX.value = 0;
+}
+
+function onTouchMovePane(event: TouchEvent): void {
+  if (!swipeTracking || event.touches.length !== 1) {
+    return;
+  }
+  const touch = event.touches[0];
+  if (!touch) {
+    return;
+  }
+  const dx = touch.clientX - swipeStartX;
+  const dy = touch.clientY - swipeStartY;
+  if (swipeAxis === "none") {
+    if (Math.abs(dx) < 8 && Math.abs(dy) < 8) {
+      return;
+    }
+    swipeAxis = Math.abs(dx) > Math.abs(dy) && dx > 0 ? "x" : "y";
+  }
+  if (swipeAxis === "x") {
+    swipeOffsetX.value = Math.max(0, Math.min(dx, window.innerWidth));
+  }
+}
+
+function onTouchEndPane(): void {
+  if (!swipeTracking) {
+    return;
+  }
+  const dx = swipeOffsetX.value;
+  const dt = Math.max(1, Date.now() - swipeStartedAt);
+  const velocity = dx / dt;
+  swipeTracking = false;
+  swipeAxis = "none";
+  swipeOffsetX.value = 0;
+  if (dx > 84 || (dx > 40 && velocity > 0.45)) {
+    emit("back");
+  }
+}
+
 function scrollToBottom(smooth = false): void {
   const el = scroller.value;
   if (!el) {
@@ -877,6 +943,7 @@ function scrollToBottom(smooth = false): void {
   }
   pinnedToBottom = true;
   showJumpButton.value = false;
+  unseenWhileScrolled.value = 0;
 }
 
 function jumpToEvent(eventId: string): void {
@@ -922,6 +989,9 @@ function onScroll(): void {
   const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
   pinnedToBottom = distanceFromBottom < 80;
   showJumpButton.value = distanceFromBottom > 240;
+  if (pinnedToBottom) {
+    unseenWhileScrolled.value = 0;
+  }
 
   if (
     el.scrollTop < 140 &&
@@ -1272,9 +1342,15 @@ onUnmounted(() => {
 
 watch(
   () => props.room?.room_id,
-  () => {
+  (roomId) => {
     pendingAnchor = null;
     showJumpButton.value = false;
+    unseenWhileScrolled.value = 0;
+    freshMessageIds.value = new Set();
+    swipeOffsetX.value = 0;
+    swipeTracking = false;
+    prevObservedRoomId = roomId ?? null;
+    prevTailEventId = props.items[props.items.length - 1]?.event_id ?? null;
     pinnedToBottom = true;
     replyTarget.value = null;
     clearTypingNotice();
@@ -1318,8 +1394,12 @@ watch(
 );
 
 watch(
-  () => [props.items.length, props.items[0]?.event_id ?? null] as const,
-  ([nextLen, nextFirstId], [prevLen]) => {
+  () => [
+    props.items.length,
+    props.items[0]?.event_id ?? null,
+    props.items[props.items.length - 1]?.event_id ?? null,
+  ] as const,
+  ([nextLen, nextFirstId, nextTailId], [prevLen]) => {
     const anchor = pendingAnchor;
     if (anchor && nextFirstId !== anchor.firstEventId) {
       pendingAnchor = null;
@@ -1345,6 +1425,44 @@ watch(
       });
       return;
     }
+
+    const sameRoom = prevObservedRoomId === (props.room?.room_id ?? null);
+    const tailAppended =
+      sameRoom &&
+      prevLen > 0 &&
+      nextLen > prevLen &&
+      nextTailId !== null &&
+      nextTailId !== prevTailEventId;
+
+    if (tailAppended) {
+      const added = Math.min(nextLen - prevLen, 5);
+      const nextFresh = new Set(freshMessageIds.value);
+      let incomingCount = 0;
+      for (let i = nextLen - added; i < nextLen; i += 1) {
+        const it = props.items[i];
+        if (!it) continue;
+        nextFresh.add(it.event_id);
+        if (!it.is_own) {
+          incomingCount += 1;
+        }
+        const idToClear = it.event_id;
+        window.setTimeout(() => {
+          if (freshMessageIds.value.has(idToClear)) {
+            const copy = new Set(freshMessageIds.value);
+            copy.delete(idToClear);
+            freshMessageIds.value = copy;
+          }
+        }, 260);
+      }
+      freshMessageIds.value = nextFresh;
+      if (!pinnedToBottom && incomingCount > 0) {
+        unseenWhileScrolled.value += incomingCount;
+      }
+    }
+
+    prevObservedRoomId = props.room?.room_id ?? null;
+    prevTailEventId = nextTailId;
+
     if (nextLen > prevLen && pinnedToBottom) {
       settleBottomScroll();
     }
@@ -1366,7 +1484,16 @@ watch(
 <template>
   <section
     class="relative flex-1 min-w-0 min-h-0 flex flex-col bg-background overflow-hidden"
+    :style="
+      swipeOffsetX > 0
+        ? { transform: `translate3d(${swipeOffsetX}px, 0, 0)` }
+        : undefined
+    "
     :aria-label="room ? roomTitle : 'Conversation'"
+    @touchstart.passive="onTouchStartPane"
+    @touchmove.passive="onTouchMovePane"
+    @touchend="onTouchEndPane"
+    @touchcancel="onTouchEndPane"
     @dragenter="onDragEnter"
     @dragover="onDragOver"
     @dragleave="onDragLeave"
@@ -1803,6 +1930,7 @@ watch(
                     class="flex flex-col"
                     :class="[
                       entry.item.is_own ? 'items-end' : 'items-start',
+                      freshMessageIds.has(entry.item.event_id) ? 'meld-msg-settle' : undefined,
                       entry.showDate
                         ? 'mt-0'
                         : entry.isFirst
@@ -2594,20 +2722,29 @@ watch(
           </template>
         </div>
 
-        <button
-          v-if="showJumpButton"
-          type="button"
-          aria-label="Scroll to latest messages"
-          class="absolute bottom-3 right-3 md:right-6 z-10 inline-flex h-11 w-11 md:h-9 md:w-9 items-center justify-center rounded-full surface-glass border border-border text-foreground shadow-float hover:bg-row-hover transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-          @click="scrollToBottom(true)"
-        >
-          <HugeiconsIcon
-            :icon="ArrowDown01Icon"
-            :size="18"
-            :stroke-width="1.75"
-            aria-hidden="true"
-          />
-        </button>
+        <Transition name="meld-pop">
+          <button
+            v-if="showJumpButton"
+            type="button"
+            aria-label="Scroll to latest messages"
+            class="absolute bottom-3 right-3 md:right-6 z-10 inline-flex h-11 min-w-11 md:h-9 md:min-w-9 items-center justify-center gap-1.5 rounded-full surface-glass border border-border text-foreground shadow-float hover:bg-row-hover transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            :class="unseenWhileScrolled > 0 ? 'px-3' : 'w-11 md:w-9'"
+            @click="scrollToBottom(true)"
+          >
+            <span
+              v-if="unseenWhileScrolled > 0"
+              class="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1.5 text-[0.6875rem] font-semibold leading-none text-primary-foreground tabular-nums"
+            >
+              {{ unseenWhileScrolled }}
+            </span>
+            <HugeiconsIcon
+              :icon="ArrowDown01Icon"
+              :size="18"
+              :stroke-width="1.75"
+              aria-hidden="true"
+            />
+          </button>
+        </Transition>
       </div>
 
       <form
@@ -2615,10 +2752,11 @@ watch(
         @submit.prevent="handleSend"
       >
         <div class="mx-auto w-full max-w-[820px]">
-          <div
-            v-if="replyTarget || editTarget"
-            class="mb-2 flex items-center justify-between gap-2.5 rounded-[12px] border border-border bg-sidebar px-3 py-2"
-          >
+          <Transition name="meld-bar">
+            <div
+              v-if="replyTarget || editTarget"
+              class="mb-2 flex items-center justify-between gap-2.5 rounded-[12px] border border-border bg-sidebar px-3 py-2"
+            >
             <HugeiconsIcon
               :icon="editTarget ? PencilEdit01Icon : ArrowTurnBackwardIcon"
               :size="16"
@@ -2650,10 +2788,12 @@ watch(
                 aria-hidden="true"
               />
             </button>
-          </div>
+            </div>
+          </Transition>
 
-          <div
-            v-if="syncState.state !== 'running'"
+          <Transition name="meld-bar">
+            <div
+              v-if="syncState.state !== 'running'"
             role="status"
             class="mb-2 flex items-center gap-2 rounded-[10px] border border-border bg-sidebar px-3 py-1.5 text-[0.75rem] text-muted-foreground"
           >
@@ -2671,10 +2811,12 @@ watch(
                   : syncState.detail || "Reconnecting to homeserver. Messages stay queued."
               }}
             </span>
-          </div>
+            </div>
+          </Transition>
 
-          <div
-            v-if="attachmentError"
+          <Transition name="meld-bar">
+            <div
+              v-if="attachmentError"
             role="alert"
             class="mb-2 flex items-center justify-between gap-2 rounded-[10px] bg-destructive-subtle px-3 py-2 text-[0.8125rem] text-destructive"
           >
@@ -2692,10 +2834,12 @@ watch(
                 aria-hidden="true"
               />
             </button>
-          </div>
+            </div>
+          </Transition>
 
-          <div
-            v-if="pendingFile"
+          <Transition name="meld-bar">
+            <div
+              v-if="pendingFile"
             class="mb-2 flex items-center justify-between gap-2.5 rounded-[12px] border border-border bg-sidebar px-3 py-2"
           >
             <img
@@ -2749,7 +2893,8 @@ watch(
                 aria-hidden="true"
               />
             </button>
-          </div>
+            </div>
+          </Transition>
 
           <input
             ref="fileInputRef"
@@ -2946,7 +3091,12 @@ watch(
       </form>
     </template>
 
-    <MediaLightbox :item="lightboxItem" @close="lightboxItem = null" />
+    <MediaLightbox
+      :item="lightboxItem"
+      :gallery="lightboxGallery"
+      @select="lightboxItem = $event"
+      @close="lightboxItem = null"
+    />
 
     <Dialog
       :open="Boolean(deleteTarget)"

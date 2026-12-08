@@ -157,10 +157,15 @@ async function handleSignIn(payload: {
 
     <div
       v-else
-      class="h-[100dvh] w-full flex overflow-hidden bg-background"
+      class="relative h-[100dvh] w-full flex overflow-hidden bg-background"
     >
       <RoomList
-        :class="selectedRoom ? 'hidden md:flex' : 'flex'"
+        class="meld-pane-transition md:translate-x-0"
+        :class="
+          selectedRoom
+            ? '-translate-x-[18%] pointer-events-none md:pointer-events-auto'
+            : 'translate-x-0'
+        "
         :rooms="rooms"
         :folders="folders"
         :selected-room-id="selectedRoomId"
@@ -183,9 +188,19 @@ async function handleSignIn(payload: {
         @sign-out="signOut"
       />
 
+      <div
+        aria-hidden="true"
+        class="pointer-events-none fixed inset-0 z-10 bg-black/20 transition-opacity duration-200 md:hidden"
+        :class="selectedRoom ? 'opacity-100' : 'opacity-0'"
+      />
+
       <main
-        class="flex-1 min-w-0 min-h-0 flex-row bg-background"
-        :class="selectedRoom ? 'flex' : 'hidden md:flex'"
+        class="meld-pane-transition absolute inset-0 z-20 flex flex-1 min-w-0 min-h-0 flex-row bg-background md:static md:z-auto md:translate-x-0"
+        :class="
+          selectedRoom
+            ? 'translate-x-0'
+            : 'translate-x-full pointer-events-none md:pointer-events-auto'
+        "
       >
         <ChatPane
           :room="selectedRoom"

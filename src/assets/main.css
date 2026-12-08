@@ -61,6 +61,10 @@
   --radius-control: 10px;
   --radius-surface: 14px;
   --radius-bubble: 18px;
+  --ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 130ms;
+  --dur-base: 200ms;
+  --dur-panel: 240ms;
 }
 
 :root.light {
@@ -454,9 +458,92 @@
   margin-top: 0.125rem;
 }
 
+@keyframes meld-reply-flash {
+  0% {
+    box-shadow: 0 0 0 2px var(--ring);
+  }
+  70% {
+    box-shadow: 0 0 0 2px var(--ring);
+  }
+  100% {
+    box-shadow: 0 0 0 2px transparent;
+  }
+}
+
 .reply-flash {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
+  animation: meld-reply-flash 1450ms var(--ease-out-expo) both;
+}
+
+@keyframes meld-msg-settle {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.meld-msg-settle {
+  animation: meld-msg-settle 160ms var(--ease-out-expo) both;
+}
+
+.meld-pop-enter-active,
+.meld-pop-leave-active {
+  transition:
+    opacity var(--dur-fast) var(--ease-out-expo),
+    transform var(--dur-fast) var(--ease-out-expo);
+}
+
+.meld-pop-enter-from,
+.meld-pop-leave-to {
+  opacity: 0;
+  transform: translate3d(0, 6px, 0) scale(0.92);
+}
+
+.meld-bar-enter-active,
+.meld-bar-leave-active {
+  transition:
+    opacity var(--dur-fast) var(--ease-out-expo),
+    transform var(--dur-fast) var(--ease-out-expo);
+}
+
+.meld-bar-enter-from,
+.meld-bar-leave-to {
+  opacity: 0;
+  transform: translate3d(0, 6px, 0);
+}
+
+.meld-drawer-enter-active,
+.meld-drawer-leave-active {
+  transition: opacity var(--dur-panel) var(--ease-out-expo);
+}
+
+.meld-drawer-enter-active .meld-drawer-panel,
+.meld-drawer-leave-active .meld-drawer-panel {
+  transition: transform var(--dur-panel) var(--ease-out-expo);
+}
+
+.meld-drawer-enter-from,
+.meld-drawer-leave-to {
+  opacity: 0;
+}
+
+.meld-drawer-enter-from .meld-drawer-panel,
+.meld-drawer-leave-to .meld-drawer-panel {
+  transform: translate3d(100%, 0, 0);
+}
+
+@media (min-width: 1024px) {
+  .meld-drawer-enter-from .meld-drawer-panel,
+  .meld-drawer-leave-to .meld-drawer-panel {
+    transform: translate3d(20px, 0, 0);
+  }
+}
+
+.meld-pane-transition {
+  transition: transform var(--dur-panel) var(--ease-out-expo);
 }
 
 @media (prefers-reduced-motion: reduce) {

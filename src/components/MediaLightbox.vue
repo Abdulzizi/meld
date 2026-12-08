@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import {
   DialogClose,
   DialogContent,
@@ -10,6 +10,8 @@ import {
   DialogTitle,
 } from "reka-ui";
 import { HugeiconsIcon } from "@hugeicons/vue";
+import ArrowLeft01Icon from "@hugeicons/core-free-icons/ArrowLeft01Icon";
+import ArrowRight01Icon from "@hugeicons/core-free-icons/ArrowRight01Icon";
 import Cancel01Icon from "@hugeicons/core-free-icons/Cancel01Icon";
 import Download01Icon from "@hugeicons/core-free-icons/Download01Icon";
 import RefreshIcon from "@hugeicons/core-free-icons/RefreshIcon";
@@ -24,18 +26,68 @@ const GENERIC_IMAGE_NAME = /^(image|photo|img|picture|media)\.[a-z0-9]{2,5}$/i;
 
 const props = defineProps<{
   item: TimelineItem | null;
+  gallery?: TimelineItem[];
 }>();
 
 const emit = defineEmits<{
   (e: "close"): void;
+  (e: "select", item: TimelineItem): void;
 }>();
 
 const fullUrl = ref<string | null>(null);
 const loading = ref(false);
 const error = ref<string | null>(null);
 const downloading = ref(false);
+const zoomed = ref(false);
 
 let loadToken = 0;
+
+const galleryIndex = computed(() => {
+  if (!props.item || !props.gallery || props.gallery.length <= 1) {
+    return -1;
+  }
+  return props.gallery.findIndex((entry) => entry.event_id === props.item?.event_id);
+});
+
+const hasPrev = computed(() => galleryIndex.value > 0);
+const hasNext = computed(
+  () =>
+    galleryIndex.value >= 0 &&
+    props.gallery !== undefined &&
+    galleryIndex.value < props.gallery.length - 1,
+);
+
+function stepGallery(delta: -1 | 1): void {
+  if (!props.gallery || galleryIndex.value < 0) {
+    return;
+  }
+  const next = props.gallery[galleryIndex.value + delta];
+  if (next) {
+    zoomed.value = false;
+    emit("select", next);
+  }
+}
+
+function onLightboxKeydown(event: KeyboardEvent): void {
+  if (!props.item) {
+    return;
+  }
+  if (event.key === "ArrowLeft" && hasPrev.value) {
+    event.preventDefault();
+    stepGallery(-1);
+  } else if (event.key === "ArrowRight" && hasNext.value) {
+    event.preventDefault();
+    stepGallery(1);
+  }
+}
+
+onMounted(() => {
+  window.addEventListener("keydown", onLightboxKeydown);
+});
+
+onUnmounted(() => {
+  window.removeEventListener("keydown", onLightboxKeydown);
+});
 
 const downloadFilename = computed(
   () => props.item?.media?.filename?.trim() || "image.jpg",
@@ -121,6 +173,7 @@ async function handleDownload(): Promise<void> {
 watch(
   () => props.item?.event_id,
   () => {
+    zoomed.value = false;
     if (props.item) {
       loadFull();
     } else {
@@ -144,7 +197,7 @@ watch(
         class="fixed inset-0 z-50 bg-black/90 motion-safe:data-[state=open]:animate-in motion-safe:data-[state=closed]:animate-out motion-safe:data-[state=closed]:fade-out-0 motion-safe:data-[state=open]:fade-in-0 duration-150"
       />
       <DialogContent
-        class="fixed inset-0 z-50 flex flex-col justify-between outline-none pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] motion-safe:data-[state=open]:animate-in motion-safe:data-[state=closed]:animate-out motion-safe:data-[state=closed]:fade-out-0 motion-safe:data-[state=open]:fade-in-0 duration-150"
+        class="fixed inset-0 z-50 flex flex-col justify-between outline-none pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] motion-safe:data-[state=open]:animate-in motion-safe:data-[state=closed]:animate-out motion-safe:data-[state=closed]:fade-out-0 motion-safe:data-[state=open]:fade-in-0 motion-safe:data-[state=open]:zoom-in-95 motion-safe:data-[state=closed]:zoom-out-95 duration-180"
         @click.self="emit('close')"
       >
         <DialogTitle class="sr-only">
@@ -198,9 +251,39 @@ watch(
         </div>
 
         <div
-          class="flex flex-1 min-h-0 items-center justify-center px-4 py-2 sm:px-8"
+          class="relative flex flex-1 min-h-0 items-center justify-center px-4 py-2 sm:px-8"
           @click.self="emit('close')"
         >
+          <button
+            v-if="hasPrev"
+            type="button"
+            aria-label="Previous photo"
+            class="absolute left-3 sm:left-5 z-10 inline-flex h-11 w-11 items-center justify-center rounded-full bg-white/14 text-white transition-colors duration-150 hover:bg-white/24 active:bg-white/30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+            @click.stop="stepGallery(-1)"
+          >
+            <HugeiconsIcon
+              :icon="ArrowLeft01Icon"
+              :size="20"
+              :stroke-width="1.85"
+              aria-hidden="true"
+            />
+          </button>
+
+          <button
+            v-if="hasNext"
+            type="button"
+            aria-label="Next photo"
+            class="absolute right-3 sm:right-5 z-10 inline-flex h-11 w-11 items-center justify-center rounded-full bg-white/14 text-white transition-colors duration-150 hover:bg-white/24 active:bg-white/30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+            @click.stop="stepGallery(1)"
+          >
+            <HugeiconsIcon
+              :icon="ArrowRight01Icon"
+              :size="20"
+              :stroke-width="1.85"
+              aria-hidden="true"
+            />
+          </button>
+
           <p
             v-if="loading"
             role="status"
@@ -238,7 +321,10 @@ watch(
             :alt="caption || visibleFilename || 'Photo'"
             :width="item?.media?.width"
             :height="item?.media?.height"
-            class="block max-h-full max-w-full w-auto h-auto rounded-[10px] object-contain shadow-[0_20px_60px_rgba(0,0,0,0.6)] select-none"
+            decoding="async"
+            class="block max-h-full max-w-full w-auto h-auto rounded-[10px] object-contain shadow-[0_20px_60px_rgba(0,0,0,0.6)] select-none transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
+            :class="zoomed ? 'scale-150 cursor-zoom-out' : 'scale-100 cursor-zoom-in'"
+            @click.stop="zoomed = !zoomed"
           />
         </div>
 

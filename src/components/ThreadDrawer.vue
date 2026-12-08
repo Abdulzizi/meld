@@ -165,20 +165,21 @@ watch(
 </script>
 
 <template>
-  <aside
-    v-if="rootItem"
-    aria-label="Thread"
-    class="fixed inset-0 z-40 flex justify-end lg:static lg:z-auto lg:w-[360px] xl:w-[400px] lg:shrink-0"
-  >
-    <div
-      class="fixed inset-0 bg-black/30 lg:hidden"
-      aria-hidden="true"
-      @click="emit('close')"
-    />
-
-    <div
-      class="relative z-10 flex h-full w-full max-w-[420px] flex-col border-l border-border bg-background shadow-float lg:max-w-none lg:shadow-none"
+  <Transition name="meld-drawer">
+    <aside
+      v-if="rootItem"
+      aria-label="Thread"
+      class="fixed inset-0 z-40 flex justify-end lg:static lg:z-auto lg:w-[360px] xl:w-[400px] lg:shrink-0"
     >
+      <div
+        class="fixed inset-0 bg-black/30 lg:hidden"
+        aria-hidden="true"
+        @click="emit('close')"
+      />
+
+      <div
+        class="meld-drawer-panel relative z-10 flex h-full w-full max-w-[420px] flex-col border-l border-border bg-background shadow-float lg:max-w-none lg:shadow-none"
+      >
       <header
         class="flex h-[calc(56px+env(safe-area-inset-top))] shrink-0 items-center justify-between gap-2 border-b border-border px-3.5 pt-[env(safe-area-inset-top)] md:h-14 md:pt-0"
       >
@@ -437,5 +438,6 @@ watch(
     </div>
 
     <MediaLightbox :item="lightboxItem" @close="lightboxItem = null" />
-  </aside>
+    </aside>
+  </Transition>
 </template>
