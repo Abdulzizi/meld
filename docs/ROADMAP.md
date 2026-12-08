@@ -45,7 +45,7 @@ Goal: WA/TG round-trip through Element X/FluffyChat before any custom UI (Discor
   - Files: `src-tauri/src/core/`, `src-tauri/src/commands/`, `src-tauri/src/dto.rs`, `src/lib/ipc.ts`, minimal room-list view in `src/`.
   - Details: Client builder + SQLite store; `SyncService` (MSC4186); `login`/`restore_session`/`rooms_snapshot` commands; `rooms_updated`/`sync_state` events; DTOs per ARCHITECTURE.
   - Done when: log in against the M1 stack from the dev app; merged room list updates live when a message arrives from any network; restart restores session from SQLite.
-- [ ] **2.3 Android build** (needs 2.2; ∥ polish on macOS)
+- [x] **2.3 Android build** (needs 2.2; ∥ polish on macOS)
   - Files: `src-tauri/gen/android/` (generated), manifest placeholders/permissions, `src-tauri/Cargo.toml` (`bundled-sqlite` for android target), README build notes.
   - Details: env already set (JDK 21 JBR, NDK 28.2, cargo-ndk 4.1.2); `tauri android init/build --apk`; cleartext placeholder only if needed (stack is HTTPS).
   - Done when: APK installs on a physical phone; login + live merged room list works there too.
