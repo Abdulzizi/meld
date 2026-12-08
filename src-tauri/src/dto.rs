@@ -117,3 +117,88 @@ pub struct SyncStateEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProvisionFlow {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProvisionLogin {
+    pub id: String,
+    pub name: String,
+    pub state: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state_ts: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state_message: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub phone: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub avatar_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProvisionWhoami {
+    pub network: Network,
+    pub display_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bridge_bot: Option<String>,
+    pub flows: Vec<ProvisionFlow>,
+    pub logins: Vec<ProvisionLogin>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProvisionInputField {
+    pub id: String,
+    pub field_type: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pattern: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_value: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub options: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProvisionDisplayWait {
+    pub wait_type: String,
+    pub data: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProvisionStep {
+    pub network: Network,
+    pub process_id: String,
+    pub step_id: String,
+    pub step_type: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub instructions: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_and_wait: Option<ProvisionDisplayWait>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fields: Option<Vec<ProvisionInputField>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub completed_login_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProvisionStepEvent {
+    pub network: Network,
+    pub process_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step: Option<ProvisionStep>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}

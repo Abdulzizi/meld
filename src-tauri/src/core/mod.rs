@@ -8,6 +8,7 @@ use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
     sync::Arc,
+    time::Duration,
 };
 
 use matrix_sdk::Client;
@@ -33,6 +34,7 @@ pub struct ActiveSession {
     pub sync_service: SyncService,
     pub bridge_cache: Arc<RwLock<HashMap<String, Network>>>,
     pub active_timeline: Arc<Mutex<Option<ActiveTimeline>>>,
+    pub provision_waiters: Arc<Mutex<HashMap<String, JoinHandle<()>>>>,
     pub tasks: Vec<JoinHandle<()>>,
 }
 
@@ -41,6 +43,11 @@ impl ActiveSession {
         if let Some(tl) = self.active_timeline.lock().await.take() {
             tl.abort();
         }
+        let mut waiters = self.provision_waiters.lock().await;
+        for (_, handle) in waiters.drain() {
+            handle.abort();
+        }
+        drop(waiters);
         self.sync_service.stop().await;
         for handle in self.tasks {
             handle.abort();
@@ -51,13 +58,19 @@ impl ActiveSession {
 
 pub struct AppState {
     pub data_dir: PathBuf,
+    pub http: reqwest::Client,
     pub active: Mutex<Option<ActiveSession>>,
 }
 
 impl AppState {
     pub fn new(data_dir: PathBuf) -> Self {
+        let http = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(15))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
         Self {
             data_dir,
+            http,
             active: Mutex::new(None),
         }
     }
@@ -105,6 +118,7 @@ pub async fn start_active_session(
         sync_service,
         bridge_cache,
         active_timeline: Arc::new(Mutex::new(None)),
+        provision_waiters: Arc::new(Mutex::new(HashMap::new())),
         tasks: vec![sync_state_task, room_list_task, probe_task],
     })
 }

@@ -1,3 +1,6 @@
+pub mod provision;
+pub use provision::*;
+
 use std::{sync::Arc, time::Duration};
 
 use matrix_sdk::{

@@ -19,3 +19,5 @@ matrix-sdk = { version = "0.20.0", features = ["sqlite", "bundled-sqlite"] }
 matrix-sdk-ui = "0.20.0"
 futures-util = "0.3"
 mime = "0.3"
+percent-encoding = "2"
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }

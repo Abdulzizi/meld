@@ -3242,6 +3242,8 @@ dependencies = [
  "matrix-sdk",
  "matrix-sdk-ui",
  "mime",
+ "percent-encoding",
+ "reqwest",
  "serde",
  "serde_json",
  "tauri",

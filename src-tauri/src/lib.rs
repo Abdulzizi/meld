@@ -1,6 +1,7 @@
 mod commands;
 mod core;
 mod dto;
+mod provision;
 
 use tauri::Manager;
 
@@ -32,6 +33,13 @@ pub fn run() {
             commands::set_room_muted,
             commands::get_folders,
             commands::save_folders,
+            commands::provision_whoami,
+            commands::provision_flows,
+            commands::provision_logins,
+            commands::provision_start,
+            commands::provision_step,
+            commands::provision_cancel,
+            commands::provision_logout,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
