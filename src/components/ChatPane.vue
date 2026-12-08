@@ -193,6 +193,7 @@ let pinnedToBottom = true;
 let pendingAnchor: ScrollAnchor | null = null;
 let flashTimer: number | null = null;
 let dragDepth = 0;
+let autoPaginateBlockedUntil = 0;
 
 const roomTitle = computed(() =>
   props.room ? props.room.name || props.room.room_id : "",
@@ -902,6 +903,17 @@ function jumpToEvent(eventId: string): void {
   }, 1500);
 }
 
+function settleBottomScroll(): void {
+  void nextTick(() => {
+    scrollToBottom(false);
+    window.requestAnimationFrame(() => {
+      if (pinnedToBottom) {
+        scrollToBottom(false);
+      }
+    });
+  });
+}
+
 function onScroll(): void {
   const el = scroller.value;
   if (!el) {
@@ -910,6 +922,19 @@ function onScroll(): void {
   const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
   pinnedToBottom = distanceFromBottom < 80;
   showJumpButton.value = distanceFromBottom > 240;
+
+  if (
+    el.scrollTop < 140 &&
+    distanceFromBottom > 120 &&
+    !props.loading &&
+    !props.paginating &&
+    !props.reachedStart &&
+    props.items.length > 0 &&
+    Date.now() > autoPaginateBlockedUntil
+  ) {
+    autoPaginateBlockedUntil = Date.now() + 450;
+    requestLoadOlder();
+  }
 }
 
 function requestLoadOlder(): void {
@@ -1266,13 +1291,14 @@ watch(
     }
     deleteTarget.value = null;
     flashedEventId.value = null;
+    autoPaginateBlockedUntil = Date.now() + 600;
     void nextTick(() => {
       if (draft.value.length > 0) {
         resizeComposer();
       } else {
         resetComposerHeight();
       }
-      scrollToBottom(false);
+      settleBottomScroll();
     });
   },
 );
@@ -1320,7 +1346,7 @@ watch(
       return;
     }
     if (nextLen > prevLen && pinnedToBottom) {
-      void nextTick(() => scrollToBottom(false));
+      settleBottomScroll();
     }
   },
 );

@@ -3,6 +3,7 @@ use std::{
     path::PathBuf,
     pin::pin,
     sync::Arc,
+    time::Duration,
 };
 
 use futures_util::StreamExt;
@@ -273,6 +274,25 @@ pub async fn spawn_room_list_watcher(
         while let Some(diffs) = entries_stream.next().await {
             for diff in diffs {
                 diff.apply(&mut rooms);
+            }
+
+            let debounce = tokio::time::sleep(Duration::from_millis(40));
+            tokio::pin!(debounce);
+            loop {
+                tokio::select! {
+                    biased;
+                    next_batch = entries_stream.next() => {
+                        match next_batch {
+                            Some(more) => {
+                                for diff in more {
+                                    diff.apply(&mut rooms);
+                                }
+                            }
+                            None => break,
+                        }
+                    }
+                    _ = &mut debounce => break,
+                }
             }
 
             let notif_settings = client.notification_settings().await;

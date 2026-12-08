@@ -50,6 +50,34 @@ import {
 } from "../lib/media";
 import { markdownToMatrixHtml } from "../lib/richtext";
 
+const TIMELINE_CACHE_LIMIT = 15;
+const timelineCache = new Map<string, TimelineItem[]>();
+const capabilitiesCache = new Map<string, RoomCapabilities>();
+
+function touchTimelineCache(roomId: string, items: TimelineItem[]): void {
+  if (timelineCache.has(roomId)) {
+    timelineCache.delete(roomId);
+  }
+  timelineCache.set(roomId, items);
+  while (timelineCache.size > TIMELINE_CACHE_LIMIT) {
+    const oldest = timelineCache.keys().next().value;
+    if (!oldest) break;
+    timelineCache.delete(oldest);
+  }
+}
+
+function setCapabilitiesCache(roomId: string, caps: RoomCapabilities): void {
+  if (capabilitiesCache.has(roomId)) {
+    capabilitiesCache.delete(roomId);
+  }
+  capabilitiesCache.set(roomId, caps);
+  while (capabilitiesCache.size > 60) {
+    const oldest = capabilitiesCache.keys().next().value;
+    if (!oldest) break;
+    capabilitiesCache.delete(oldest);
+  }
+}
+
 const session = ref<Session | null>(null);
 const rooms = ref<RoomSummary[]>([]);
 const folders = ref<Folder[]>([]);
@@ -144,6 +172,7 @@ function bootstrap(): () => void {
           }
         }),
         onTimelineItems((update) => {
+          touchTimelineCache(update.room_id, update.items);
           if (active && update.room_id === selectedRoomId.value) {
             timelineItems.value = update.items;
           }
@@ -246,6 +275,8 @@ async function signOut(): Promise<void> {
   try {
     await logout();
     clearMediaCache();
+    timelineCache.clear();
+    capabilitiesCache.clear();
     session.value = null;
     rooms.value = [];
     folders.value = [];
@@ -279,22 +310,25 @@ async function selectRoom(
     return;
   }
   selectedRoomId.value = roomId;
-  roomCapabilities.value = null;
-  capabilitiesLoading.value = true;
+  const cachedCaps = capabilitiesCache.get(roomId) ?? null;
+  roomCapabilities.value = cachedCaps;
+  capabilitiesLoading.value = cachedCaps === null;
   activeThreadRoot.value = null;
   threadItems.value = [];
   threadLoading.value = false;
   threadPaginating.value = false;
   threadReachedStart.value = false;
   highlightEventId.value = null;
-  timelineItems.value = [];
+  const cachedItems = timelineCache.get(roomId);
+  timelineItems.value = cachedItems ? [...cachedItems] : [];
   typingUsers.value = [];
-  timelineLoading.value = true;
+  timelineLoading.value = !cachedItems || cachedItems.length === 0;
   reachedStart.value = false;
   error.value = null;
 
   void getRoomCapabilities(roomId)
     .then((caps) => {
+      setCapabilitiesCache(roomId, caps);
       if (selectedRoomId.value === roomId) {
         roomCapabilities.value = caps;
       }
@@ -308,6 +342,7 @@ async function selectRoom(
 
   try {
     const items = await openRoom(roomId, 40);
+    touchTimelineCache(roomId, items);
     if (selectedRoomId.value === roomId) {
       timelineItems.value = items;
       void markRead(roomId).catch(() => {});

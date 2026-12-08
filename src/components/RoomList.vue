@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import { useVirtualizer } from "@tanstack/vue-virtual";
 import { HugeiconsIcon } from "@hugeicons/vue";
 import AlertCircleIcon from "@hugeicons/core-free-icons/AlertCircleIcon";
 import Archive01Icon from "@hugeicons/core-free-icons/Archive01Icon";
@@ -82,6 +83,7 @@ const emit = defineEmits<{
 }>();
 
 const searchInput = ref<HTMLInputElement | null>(null);
+const listScroller = ref<HTMLElement | null>(null);
 
 const pillBaseClass =
   "relative inline-flex items-center gap-1.5 h-8 md:h-7 px-2.5 rounded-full text-[0.75rem] leading-none font-medium whitespace-nowrap shrink-0 transition-colors duration-150 before:content-[''] before:absolute before:-inset-y-1.5 before:inset-x-0 md:before:hidden";
@@ -204,6 +206,18 @@ const filteredRooms = computed(() => {
       (room.last_preview?.toLowerCase().includes(query) ?? false),
   );
 });
+
+const roomVirtualizerOptions = computed(() => ({
+  count: filteredRooms.value.length,
+  getScrollElement: () => listScroller.value,
+  estimateSize: () => 64,
+  getItemKey: (index: number) => filteredRooms.value[index]?.room_id ?? index,
+  overscan: 8,
+}));
+
+const roomVirtualizer = useVirtualizer(roomVirtualizerOptions);
+const virtualRoomRows = computed(() => roomVirtualizer.value.getVirtualItems());
+const totalRoomsHeight = computed(() => roomVirtualizer.value.getTotalSize());
 
 function isFilterActive(candidate: ViewFilter): boolean {
   const current = props.activeFilter;
@@ -724,20 +738,30 @@ function resetFilters(): void {
       </div>
     </section>
 
-    <ul
+    <div
       v-else
-      class="flex-1 space-y-0.5 overflow-x-hidden overflow-y-auto px-2 py-2 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pl-[calc(0.5rem+env(safe-area-inset-left))] pr-[calc(0.5rem+env(safe-area-inset-right))] md:px-2"
+      ref="listScroller"
+      class="flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain px-2 py-2 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pl-[calc(0.5rem+env(safe-area-inset-left))] pr-[calc(0.5rem+env(safe-area-inset-right))] md:px-2"
     >
-      <ContextMenu v-for="room in filteredRooms" :key="room.room_id">
-        <ContextMenuTrigger as-child>
-          <li
-            class="group relative flex items-center rounded-[11px] transition-colors duration-150"
-            :class="
-              room.room_id === selectedRoomId
-                ? 'bg-accent'
-                : 'hover:bg-row-hover active:bg-row-hover/90'
-            "
+      <ul
+        class="relative w-full"
+        :style="{ height: `${totalRoomsHeight}px` }"
+      >
+        <template v-for="vRow in virtualRoomRows" :key="String(vRow.key)">
+          <ContextMenu
+            v-for="room in filteredRooms[vRow.index] ? [filteredRooms[vRow.index]!] : []"
+            :key="room.room_id"
           >
+            <ContextMenuTrigger as-child>
+              <li
+                class="group absolute left-0 top-0 flex w-full items-center rounded-[11px] transition-colors duration-150"
+                :style="{ transform: `translateY(${vRow.start}px)` }"
+                :class="
+                  room.room_id === selectedRoomId
+                    ? 'bg-accent'
+                    : 'hover:bg-row-hover active:bg-row-hover/90'
+                "
+              >
             <button
               type="button"
               :aria-current="
@@ -989,8 +1013,10 @@ function resetFilters(): void {
             />
             <span>Manage categories</span>
           </ContextMenuItem>
-        </ContextMenuContent>
-      </ContextMenu>
-    </ul>
+            </ContextMenuContent>
+          </ContextMenu>
+        </template>
+      </ul>
+    </div>
   </aside>
 </template>
