@@ -5,19 +5,14 @@ import { HugeiconsIcon } from "@hugeicons/vue";
 import AlertCircleIcon from "@hugeicons/core-free-icons/AlertCircleIcon";
 import Archive01Icon from "@hugeicons/core-free-icons/Archive01Icon";
 import Cancel01Icon from "@hugeicons/core-free-icons/Cancel01Icon";
-import ComputerIcon from "@hugeicons/core-free-icons/ComputerIcon";
 import FolderAddIcon from "@hugeicons/core-free-icons/FolderAddIcon";
-import HashtagIcon from "@hugeicons/core-free-icons/HashtagIcon";
-import Logout01Icon from "@hugeicons/core-free-icons/Logout01Icon";
-import Moon02Icon from "@hugeicons/core-free-icons/Moon02Icon";
 import MoreHorizontalIcon from "@hugeicons/core-free-icons/MoreHorizontalIcon";
 import Notification01Icon from "@hugeicons/core-free-icons/Notification01Icon";
 import NotificationOff01Icon from "@hugeicons/core-free-icons/NotificationOff01Icon";
 import PinIcon from "@hugeicons/core-free-icons/PinIcon";
 import PinOffIcon from "@hugeicons/core-free-icons/PinOffIcon";
 import Search01Icon from "@hugeicons/core-free-icons/Search01Icon";
-import Sun02Icon from "@hugeicons/core-free-icons/Sun02Icon";
-import UserAccountIcon from "@hugeicons/core-free-icons/UserAccountIcon";
+import Settings01Icon from "@hugeicons/core-free-icons/Settings01Icon";
 import RoomAvatar from "@/components/RoomAvatar.vue";
 import { Button } from "@/components/ui/button";
 import {
@@ -52,18 +47,15 @@ import {
   type ViewFilter,
 } from "@/lib/format";
 import type { Folder, Network, RoomSummary, SyncStateEvent } from "@/lib/ipc";
-import type { ThemePreference } from "@/lib/theme";
 
 const props = defineProps<{
   rooms: RoomSummary[];
   folders: Folder[];
   selectedRoomId: string | null;
   syncState: SyncStateEvent;
-  submitting: boolean;
   error: string | null;
   activeFilter: ViewFilter;
   searchQuery: string;
-  theme: ThemePreference;
 }>();
 
 const emit = defineEmits<{
@@ -76,11 +68,14 @@ const emit = defineEmits<{
   (e: "toggle-folder", folderId: string, roomId: string): void;
   (e: "open-categories"): void;
   (e: "open-accounts"): void;
-  (e: "open-optin"): void;
+  (e: "open-settings"): void;
   (e: "open-search", initialQuery?: string): void;
-  (e: "cycle-theme"): void;
-  (e: "sign-out"): void;
 }>();
+
+const isMacDesktop =
+  typeof navigator !== "undefined" &&
+  /Mac/i.test(navigator.platform || navigator.userAgent) &&
+  !/iPhone|iPad|Android/i.test(navigator.userAgent);
 
 const searchInput = ref<HTMLInputElement | null>(null);
 const listScroller = ref<HTMLElement | null>(null);
@@ -112,26 +107,6 @@ const syncDotClass = computed(() => {
     return "bg-destructive";
   }
   return "bg-status-idle";
-});
-
-const themeIcon = computed(() => {
-  if (props.theme === "light") {
-    return Sun02Icon;
-  }
-  if (props.theme === "dark") {
-    return Moon02Icon;
-  }
-  return ComputerIcon;
-});
-
-const themeLabel = computed(() => {
-  if (props.theme === "light") {
-    return "Theme: Light. Switch to Dark";
-  }
-  if (props.theme === "dark") {
-    return "Theme: Dark. Switch to System";
-  }
-  return "Theme: System. Switch to Light";
 });
 
 const activeRooms = computed(() =>
@@ -265,10 +240,20 @@ function resetFilters(): void {
     aria-label="Chats"
     class="flex h-full min-h-0 w-full shrink-0 flex-col overflow-hidden bg-sidebar md:w-[280px] md:min-w-[280px] md:max-w-[380px] md:border-r md:border-border lg:w-[328px]"
   >
+    <div
+      v-if="isMacDesktop"
+      data-tauri-drag-region
+      class="hidden md:block h-7 shrink-0"
+    />
+
     <header
-      class="flex h-[calc(56px+env(safe-area-inset-top))] shrink-0 items-center justify-between gap-2 pl-[calc(1rem+env(safe-area-inset-left))] pr-[calc(0.625rem+env(safe-area-inset-right))] pt-[env(safe-area-inset-top)] md:h-14 md:pl-4 md:pr-2.5 md:pt-0"
+      data-tauri-drag-region
+      class="flex h-[calc(56px+env(safe-area-inset-top))] shrink-0 items-center justify-between gap-2 pl-[calc(1rem+env(safe-area-inset-left))] pr-[calc(0.625rem+env(safe-area-inset-right))] pt-[env(safe-area-inset-top)] md:h-12 md:pl-4 md:pr-2.5 md:pt-0"
     >
-      <div class="flex min-w-0 items-center gap-2">
+      <div
+        data-tauri-drag-region
+        class="flex min-w-0 items-center gap-2 select-none"
+      >
         <h1 class="text-[1.125rem] font-semibold leading-none tracking-[-0.025em] text-foreground">
           Meld
         </h1>
@@ -288,19 +273,19 @@ function resetFilters(): void {
         </span>
       </div>
 
-      <div class="hidden md:flex shrink-0 items-center gap-0.5">
+      <div class="flex shrink-0 items-center gap-1">
         <Tooltip>
           <TooltipTrigger as-child>
             <Button
               type="button"
               variant="ghost"
               size="icon-sm"
-              aria-label="Search all messages"
+              aria-label="Search messages"
               @click="emit('open-search', searchQuery)"
             >
               <HugeiconsIcon
                 :icon="Search01Icon"
-                :size="17"
+                :size="18"
                 :stroke-width="1.75"
                 aria-hidden="true"
               />
@@ -315,193 +300,19 @@ function resetFilters(): void {
               type="button"
               variant="ghost"
               size="icon-sm"
-              :aria-label="themeLabel"
-              @click="emit('cycle-theme')"
+              aria-label="Settings"
+              @click="emit('open-settings')"
             >
               <HugeiconsIcon
-                :icon="themeIcon"
-                :size="17"
+                :icon="Settings01Icon"
+                :size="18"
                 :stroke-width="1.75"
                 aria-hidden="true"
               />
             </Button>
           </TooltipTrigger>
-          <TooltipContent side="bottom">{{ themeLabel }}</TooltipContent>
+          <TooltipContent side="bottom">Settings (Cmd+,)</TooltipContent>
         </Tooltip>
-
-        <Tooltip>
-          <TooltipTrigger as-child>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Manage categories"
-              @click="emit('open-categories')"
-            >
-              <HugeiconsIcon
-                :icon="FolderAddIcon"
-                :size="17"
-                :stroke-width="1.75"
-                aria-hidden="true"
-              />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent side="bottom">Manage categories</TooltipContent>
-        </Tooltip>
-
-        <Tooltip>
-          <TooltipTrigger as-child>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Channels and mute settings"
-              @click="emit('open-optin')"
-            >
-              <HugeiconsIcon
-                :icon="HashtagIcon"
-                :size="17"
-                :stroke-width="1.75"
-                aria-hidden="true"
-              />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent side="bottom">Channels &amp; mute</TooltipContent>
-        </Tooltip>
-
-        <Tooltip>
-          <TooltipTrigger as-child>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Manage accounts"
-              @click="emit('open-accounts')"
-            >
-              <HugeiconsIcon
-                :icon="UserAccountIcon"
-                :size="17"
-                :stroke-width="1.75"
-                aria-hidden="true"
-              />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent side="bottom">Manage accounts</TooltipContent>
-        </Tooltip>
-
-        <Tooltip>
-          <TooltipTrigger as-child>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Sign out"
-              :disabled="submitting"
-              @click="emit('sign-out')"
-            >
-              <HugeiconsIcon
-                :icon="Logout01Icon"
-                :size="17"
-                :stroke-width="1.75"
-                aria-hidden="true"
-              />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent side="bottom">Sign out</TooltipContent>
-        </Tooltip>
-      </div>
-
-      <div class="flex md:hidden shrink-0 items-center gap-1">
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Search all messages"
-          @click="emit('open-search', searchQuery)"
-        >
-          <HugeiconsIcon
-            :icon="Search01Icon"
-            :size="19"
-            :stroke-width="1.75"
-            aria-hidden="true"
-          />
-        </Button>
-
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Manage accounts"
-          @click="emit('open-accounts')"
-        >
-          <HugeiconsIcon
-            :icon="UserAccountIcon"
-            :size="19"
-            :stroke-width="1.75"
-            aria-hidden="true"
-          />
-        </Button>
-
-        <DropdownMenu>
-          <DropdownMenuTrigger as-child>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label="More app options"
-            >
-              <HugeiconsIcon
-                :icon="MoreHorizontalIcon"
-                :size="19"
-                :stroke-width="1.75"
-                aria-hidden="true"
-              />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem @select="emit('open-categories')">
-              <HugeiconsIcon
-                :icon="FolderAddIcon"
-                :size="16"
-                :stroke-width="1.75"
-                aria-hidden="true"
-              />
-              <span>Manage categories</span>
-            </DropdownMenuItem>
-            <DropdownMenuItem @select="emit('open-optin')">
-              <HugeiconsIcon
-                :icon="HashtagIcon"
-                :size="16"
-                :stroke-width="1.75"
-                aria-hidden="true"
-              />
-              <span>Channels &amp; mute</span>
-            </DropdownMenuItem>
-            <DropdownMenuItem @select="emit('cycle-theme')">
-              <HugeiconsIcon
-                :icon="themeIcon"
-                :size="16"
-                :stroke-width="1.75"
-                aria-hidden="true"
-              />
-              <span>{{ themeLabel }}</span>
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              variant="destructive"
-              :disabled="submitting"
-              @select="emit('sign-out')"
-            >
-              <HugeiconsIcon
-                :icon="Logout01Icon"
-                :size="16"
-                :stroke-width="1.75"
-                aria-hidden="true"
-              />
-              <span>Sign out</span>
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
       </div>
     </header>
 
@@ -547,7 +358,7 @@ function resetFilters(): void {
 
     <nav
       aria-label="Chat filters"
-      class="no-scrollbar flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-border pb-2.5 pt-1 pl-[calc(0.75rem+env(safe-area-inset-left))] pr-[calc(0.75rem+env(safe-area-inset-right))] md:px-3"
+      class="no-scrollbar filter-fade-x flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-border pb-2.5 pt-1 pl-[calc(0.75rem+env(safe-area-inset-left))] pr-6 md:pl-3 md:pr-6"
     >
       <button
         type="button"

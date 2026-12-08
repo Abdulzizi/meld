@@ -20,7 +20,6 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -52,6 +51,7 @@ const ALLOWED_FLOW_IDS = new Set(["qr", "phone"]);
 const props = defineProps<{
   open: boolean;
   session: Session;
+  embedded?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -530,7 +530,13 @@ watch(
       actionError.value = null;
     }
   },
+  { immediate: true },
 );
+
+defineExpose({
+  isPairing: computed(() => pairingNetwork.value !== null),
+  exitPairing,
+});
 
 onUnmounted(() => {
   cancelActiveProcess();
@@ -542,18 +548,48 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <Dialog :open="open" @update:open="handleOpenChange">
-    <DialogContent
-      class="flex max-h-[88dvh] max-w-[520px] flex-col gap-0 overflow-hidden p-0"
+  <component
+    :is="embedded ? 'div' : Dialog"
+    v-bind="embedded ? { class: 'flex min-h-0 flex-1 flex-col' } : { open }"
+    @update:open="handleOpenChange"
+  >
+    <component
+      :is="embedded ? 'div' : DialogContent"
+      :class="
+        embedded
+          ? 'flex min-h-0 flex-1 flex-col gap-0 overflow-hidden'
+          : 'flex max-h-[88dvh] max-w-[520px] flex-col gap-0 overflow-hidden p-0'
+      "
       @escape-key-down="handleDialogEscape"
     >
       <template v-if="pairingNetwork === null">
-        <DialogHeader class="shrink-0 flex-row items-start justify-between gap-3 px-5 pb-4 pt-5 pr-12 sm:px-6 sm:pt-6 sm:pr-14">
+        <div
+          class="shrink-0 flex items-start justify-between gap-3"
+          :class="embedded ? 'pb-4' : 'px-5 pb-4 pt-5 pr-12 sm:px-6 sm:pt-6 sm:pr-14'"
+        >
           <div class="min-w-0">
-            <DialogTitle class="text-[1.0625rem] font-semibold tracking-[-0.02em]">
+            <h3
+              v-if="embedded"
+              class="text-[1.0625rem] font-semibold tracking-[-0.02em] text-foreground"
+            >
+              Accounts
+            </h3>
+            <DialogTitle
+              v-else
+              class="text-[1.0625rem] font-semibold tracking-[-0.02em]"
+            >
               Accounts
             </DialogTitle>
-            <DialogDescription class="mt-1 text-[0.8125rem] text-muted-foreground">
+            <p
+              v-if="embedded"
+              class="mt-1 text-[0.8125rem] text-muted-foreground"
+            >
+              Link WhatsApp and Telegram numbers with QR code or phone login.
+            </p>
+            <DialogDescription
+              v-else
+              class="mt-1 text-[0.8125rem] text-muted-foreground"
+            >
               Link WhatsApp and Telegram numbers with QR code or phone login.
             </DialogDescription>
           </div>
@@ -574,9 +610,12 @@ onUnmounted(() => {
               aria-hidden="true"
             />
           </Button>
-        </DialogHeader>
+        </div>
 
-        <div class="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 pb-6 sm:px-6">
+        <div
+          class="min-h-0 flex-1 space-y-5 overflow-y-auto"
+          :class="embedded ? 'pr-0.5 pb-2' : 'px-5 pb-6 sm:px-6'"
+        >
           <div class="flex items-center justify-between gap-3 rounded-[12px] bg-row-hover/70 px-3.5 py-2.5 text-[0.8125rem]">
             <div class="min-w-0">
               <p class="truncate font-medium text-foreground">
@@ -817,7 +856,10 @@ onUnmounted(() => {
       </template>
 
       <template v-else>
-        <DialogHeader class="shrink-0 flex-row items-center gap-2 px-4 pb-3 pt-4 pr-12 sm:px-5 sm:pt-5 sm:pr-14">
+        <div
+          class="shrink-0 flex items-center gap-2"
+          :class="embedded ? 'pb-3' : 'px-4 pb-3 pt-4 pr-12 sm:px-5 sm:pt-5 sm:pr-14'"
+        >
           <Button
             type="button"
             variant="ghost"
@@ -833,16 +875,28 @@ onUnmounted(() => {
             />
           </Button>
           <div class="min-w-0">
-            <DialogTitle class="text-[1rem] font-semibold tracking-[-0.02em]">
+            <h3
+              v-if="embedded"
+              class="text-[1rem] font-semibold tracking-[-0.02em] text-foreground"
+            >
+              Add {{ networkTitle(pairingNetwork) }} number
+            </h3>
+            <DialogTitle
+              v-else
+              class="text-[1rem] font-semibold tracking-[-0.02em]"
+            >
               Add {{ networkTitle(pairingNetwork) }} number
             </DialogTitle>
-            <DialogDescription class="sr-only">
+            <DialogDescription v-if="!embedded" class="sr-only">
               Pair a {{ networkTitle(pairingNetwork) }} account with your self-hosted bridge.
             </DialogDescription>
           </div>
-        </DialogHeader>
+        </div>
 
-        <div class="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 pb-6 sm:px-6">
+        <div
+          class="min-h-0 flex-1 space-y-5 overflow-y-auto"
+          :class="embedded ? 'pr-0.5 pb-2' : 'px-5 pb-6 sm:px-6'"
+        >
           <div
             v-if="pairingFlows.length > 1 && pairingStep?.step_type !== 'complete'"
             class="grid grid-cols-2 gap-1 rounded-[10px] bg-row-hover p-1"
@@ -1162,6 +1216,6 @@ onUnmounted(() => {
           </p>
         </div>
       </template>
-    </DialogContent>
-  </Dialog>
+    </component>
+  </component>
 </template>

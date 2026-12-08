@@ -1,12 +1,10 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from "vue";
-import AccountsModal from "@/components/AccountsModal.vue";
-import CategoryModal from "@/components/CategoryModal.vue";
 import ChatPane from "@/components/ChatPane.vue";
 import LoginView from "@/components/LoginView.vue";
-import OptInModal from "@/components/OptInModal.vue";
 import RoomList from "@/components/RoomList.vue";
 import SearchModal from "@/components/SearchModal.vue";
+import SettingsModal, { type SettingsTab } from "@/components/SettingsModal.vue";
 import ThreadDrawer from "@/components/ThreadDrawer.vue";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { ViewFilter } from "@/lib/format";
@@ -69,17 +67,21 @@ const {
   toggleRoomInFolder,
 } = useSessionStore();
 
-const { theme, cycleTheme } = useTheme();
+const { theme, setTheme, cycleTheme } = useTheme();
 
 const searchQuery = ref("");
 const activeFilter = ref<ViewFilter>({ kind: "all" });
-const showCategoryModal = ref(false);
-const showAccountsModal = ref(false);
-const showOptInModal = ref(false);
+const showSettingsModal = ref(false);
+const settingsTab = ref<SettingsTab>("general");
 const showSearchModal = ref(false);
 const searchInitialQuery = ref("");
 
 let cleanupBootstrap: (() => void) | null = null;
+
+function openSettings(tab: SettingsTab = "general"): void {
+  settingsTab.value = tab;
+  showSettingsModal.value = true;
+}
 
 function openUniversalSearch(initial?: string): void {
   searchInitialQuery.value = initial ?? "";
@@ -90,6 +92,26 @@ function handleSelectSearchHit(hit: SearchHit): void {
   void selectRoom(hit.room_id, hit.event_id);
 }
 
+function stepVisibleRoom(delta: -1 | 1): void {
+  const visible = rooms.value.filter((r) => !r.is_archived);
+  if (visible.length === 0) {
+    return;
+  }
+  const currentIdx = selectedRoomId.value
+    ? visible.findIndex((r) => r.room_id === selectedRoomId.value)
+    : -1;
+  const nextIdx =
+    currentIdx < 0
+      ? delta > 0
+        ? 0
+        : visible.length - 1
+      : (currentIdx + delta + visible.length) % visible.length;
+  const target = visible[nextIdx];
+  if (target) {
+    void selectRoom(target.room_id);
+  }
+}
+
 function onGlobalKeydown(event: KeyboardEvent): void {
   if (!session.value) {
     return;
@@ -97,6 +119,27 @@ function onGlobalKeydown(event: KeyboardEvent): void {
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
     event.preventDefault();
     openUniversalSearch(searchQuery.value);
+    return;
+  }
+  if ((event.metaKey || event.ctrlKey) && event.key === ",") {
+    event.preventDefault();
+    openSettings("general");
+    return;
+  }
+  if (
+    event.altKey &&
+    !event.metaKey &&
+    !event.ctrlKey &&
+    !showSettingsModal.value &&
+    !showSearchModal.value
+  ) {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      stepVisibleRoom(1);
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      stepVisibleRoom(-1);
+    }
   }
 }
 
@@ -170,9 +213,7 @@ async function handleSignIn(payload: {
         :folders="folders"
         :selected-room-id="selectedRoomId"
         :sync-state="syncState"
-        :submitting="submitting"
         :error="error"
-        :theme="theme"
         v-model:active-filter="activeFilter"
         v-model:search-query="searchQuery"
         @select-room="selectRoom"
@@ -180,12 +221,10 @@ async function handleSignIn(payload: {
         @toggle-mute="toggleMute"
         @toggle-archive="toggleArchive"
         @toggle-folder="toggleRoomInFolder"
-        @open-categories="showCategoryModal = true"
-        @open-accounts="showAccountsModal = true"
-        @open-optin="showOptInModal = true"
+        @open-categories="openSettings('categories')"
+        @open-accounts="openSettings('accounts')"
+        @open-settings="openSettings('general')"
         @open-search="openUniversalSearch"
-        @cycle-theme="cycleTheme"
-        @sign-out="signOut"
       />
 
       <div
@@ -234,8 +273,8 @@ async function handleSignIn(payload: {
           @toggle-mute="toggleMute"
           @toggle-archive="toggleArchive"
           @toggle-folder="toggleRoomInFolder"
-          @open-categories="showCategoryModal = true"
-          @open-accounts="showAccountsModal = true"
+          @open-categories="openSettings('categories')"
+          @open-accounts="openSettings('accounts')"
         />
 
         <ThreadDrawer
@@ -252,24 +291,22 @@ async function handleSignIn(payload: {
         />
       </main>
 
-      <CategoryModal
-        v-model:open="showCategoryModal"
-        :folders="folders"
-        @create="createFolder"
-        @rename="renameFolder"
-        @delete="handleDeleteFolder"
-      />
-
-      <AccountsModal
-        v-model:open="showAccountsModal"
+      <SettingsModal
+        v-model:open="showSettingsModal"
+        :initial-tab="settingsTab"
         :session="session"
-      />
-
-      <OptInModal
-        v-model:open="showOptInModal"
+        :sync-state="syncState"
         :rooms="rooms"
+        :folders="folders"
+        :theme="theme"
+        :submitting="submitting"
+        @set-theme="setTheme"
+        @sign-out="signOut"
         @toggle-mute="toggleMute"
         @toggle-archive="toggleArchive"
+        @create-folder="createFolder"
+        @rename-folder="renameFolder"
+        @delete-folder="handleDeleteFolder"
       />
 
       <SearchModal

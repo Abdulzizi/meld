@@ -38,6 +38,7 @@ const props = withDefaults(
 
 const rootEl = ref<HTMLElement | null>(null);
 const resolvedUrl = ref<string | null>(null);
+const imgLoaded = ref(false);
 const imgFailed = ref(false);
 const isVisible = ref(false);
 
@@ -47,6 +48,7 @@ let loadToken = 0;
 function syncAvatar(): void {
   const raw = props.avatarUrl?.trim();
   imgFailed.value = false;
+  imgLoaded.value = false;
   loadToken += 1;
   const currentToken = loadToken;
 
@@ -150,7 +152,10 @@ const fallbackStyle = computed(() => ({
       alt=""
       :width="px"
       :height="px"
-      class="h-full w-full rounded-full object-cover"
+      decoding="async"
+      class="h-full w-full rounded-full object-cover transition-opacity duration-150"
+      :class="imgLoaded ? 'opacity-100' : 'opacity-0'"
+      @load="imgLoaded = true"
       @error="imgFailed = true"
     />
     <span

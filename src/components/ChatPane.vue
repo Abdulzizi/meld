@@ -166,6 +166,7 @@ const textareaRef = ref<HTMLTextAreaElement | null>(null);
 const fileInputRef = ref<HTMLInputElement | null>(null);
 const showJumpButton = ref(false);
 const unseenWhileScrolled = ref(0);
+const unreadDividerEventId = ref<string | null>(null);
 const freshMessageIds = ref<Set<string>>(new Set());
 const swipeOffsetX = ref(0);
 const replyTarget = ref<TimelineItem | null>(null);
@@ -204,6 +205,7 @@ let swipeAxis: "none" | "x" | "y" = "none";
 let swipeStartedAt = 0;
 let prevTailEventId: string | null = null;
 let prevObservedRoomId: string | null = null;
+let initialUnreadSnapshot = 0;
 
 const roomTitle = computed(() =>
   props.room ? props.room.name || props.room.room_id : "",
@@ -1346,6 +1348,8 @@ watch(
     pendingAnchor = null;
     showJumpButton.value = false;
     unseenWhileScrolled.value = 0;
+    unreadDividerEventId.value = null;
+    initialUnreadSnapshot = props.room?.unread_count ?? 0;
     freshMessageIds.value = new Set();
     swipeOffsetX.value = 0;
     swipeTracking = false;
@@ -1463,6 +1467,26 @@ watch(
     prevObservedRoomId = props.room?.room_id ?? null;
     prevTailEventId = nextTailId;
 
+    if (
+      initialUnreadSnapshot > 0 &&
+      unreadDividerEventId.value === null &&
+      nextLen > 0
+    ) {
+      let remaining = initialUnreadSnapshot;
+      let boundary: string | null = null;
+      for (let i = props.items.length - 1; i >= 0; i -= 1) {
+        const it = props.items[i];
+        if (!it || it.is_own) continue;
+        boundary = it.event_id;
+        remaining -= 1;
+        if (remaining <= 0) break;
+      }
+      if (boundary && boundary !== props.items[0]?.event_id) {
+        unreadDividerEventId.value = boundary;
+      }
+      initialUnreadSnapshot = 0;
+    }
+
     if (nextLen > prevLen && pinnedToBottom) {
       settleBottomScroll();
     }
@@ -1555,9 +1579,10 @@ watch(
       <div class="relative flex-1 min-h-0 flex flex-col">
         <div class="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-col">
           <header
+            data-tauri-drag-region
             class="pointer-events-auto surface-glass h-[calc(56px+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] pl-[calc(0.5rem+env(safe-area-inset-left))] pr-[calc(0.5rem+env(safe-area-inset-right))] md:h-14 md:pt-0 md:px-4 border-b border-border flex items-center justify-between gap-3 shrink-0"
           >
-            <div class="flex items-center gap-2.5 md:gap-3 min-w-0 flex-1">
+            <div data-tauri-drag-region class="flex items-center gap-2.5 md:gap-3 min-w-0 flex-1">
               <button
                 type="button"
                 class="md:hidden inline-flex h-11 w-11 items-center justify-center rounded-[10px] text-accent-text hover:bg-row-hover transition-colors duration-150 shrink-0"
@@ -1834,15 +1859,20 @@ watch(
 
         <div
           ref="scroller"
-          class="flex-1 overflow-y-auto overflow-x-hidden pt-[calc(56px+env(safe-area-inset-top)+16px)] scroll-pt-[calc(56px+env(safe-area-inset-top)+16px)] md:pt-[72px] md:scroll-pt-[72px] pb-4 px-3 md:px-6 flex flex-col"
+          class="flex-1 overflow-y-auto overflow-x-hidden overscroll-y-contain pt-[calc(56px+env(safe-area-inset-top)+16px)] scroll-pt-[calc(56px+env(safe-area-inset-top)+16px)] md:pt-[72px] md:scroll-pt-[72px] pb-4 px-3 md:px-6 flex flex-col"
           @scroll="onScroll"
         >
           <div
             v-if="loading && items.length === 0"
             role="status"
-            class="m-auto text-[0.8125rem] text-muted-foreground"
+            aria-label="Loading messages"
+            class="mx-auto mt-auto flex w-full max-w-[820px] flex-col gap-3 py-4"
           >
-            Loading messages...
+            <div class="h-10 w-[56%] max-w-[280px] rounded-[18px] bg-bubble-in/70" />
+            <div class="h-14 w-[64%] max-w-[340px] self-end rounded-[18px] bg-primary/18" />
+            <div class="h-9 w-[42%] max-w-[220px] rounded-[18px] bg-bubble-in/70" />
+            <div class="h-12 w-[50%] max-w-[260px] self-end rounded-[18px] bg-primary/18" />
+            <span class="sr-only">Loading messages...</span>
           </div>
 
           <template v-else>
@@ -1887,13 +1917,24 @@ watch(
                     class="absolute left-0 top-0 w-full flow-root"
                     :style="{ transform: `translateY(${vRow.start}px)` }"
                   >
-                  <div v-if="entry.showDate" class="my-4 first:mt-1 flex justify-center">
-                    <span
-                      class="px-2 py-0.5 text-[0.75rem] font-medium leading-none tracking-[-0.005em] text-muted-foreground tabular-nums select-none"
+                    <div v-if="entry.showDate" class="my-4 first:mt-1 flex justify-center">
+                      <span
+                        class="px-2 py-0.5 text-[0.75rem] font-medium leading-none tracking-[-0.005em] text-muted-foreground tabular-nums select-none"
+                      >
+                        {{ entry.dateLabel }}
+                      </span>
+                    </div>
+
+                    <div
+                      v-if="unreadDividerEventId === entry.item.event_id"
+                      class="my-3 flex items-center gap-3 px-2 select-none"
                     >
-                      {{ entry.dateLabel }}
-                    </span>
-                  </div>
+                      <span class="h-px flex-1 bg-primary/35" />
+                      <span class="text-[0.6875rem] font-semibold tracking-[0.01em] text-accent-text">
+                        New messages
+                      </span>
+                      <span class="h-px flex-1 bg-primary/35" />
+                    </div>
 
                   <div
                     v-if="entry.item.kind === 'notice'"
