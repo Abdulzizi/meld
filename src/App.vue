@@ -4,6 +4,7 @@ import AccountsModal from "@/components/AccountsModal.vue";
 import CategoryModal from "@/components/CategoryModal.vue";
 import ChatPane from "@/components/ChatPane.vue";
 import LoginView from "@/components/LoginView.vue";
+import OptInModal from "@/components/OptInModal.vue";
 import RoomList from "@/components/RoomList.vue";
 import SearchModal from "@/components/SearchModal.vue";
 import ThreadDrawer from "@/components/ThreadDrawer.vue";
@@ -74,6 +75,7 @@ const searchQuery = ref("");
 const activeFilter = ref<ViewFilter>({ kind: "all" });
 const showCategoryModal = ref(false);
 const showAccountsModal = ref(false);
+const showOptInModal = ref(false);
 const showSearchModal = ref(false);
 const searchInitialQuery = ref("");
 
@@ -175,6 +177,7 @@ async function handleSignIn(payload: {
         @toggle-folder="toggleRoomInFolder"
         @open-categories="showCategoryModal = true"
         @open-accounts="showAccountsModal = true"
+        @open-optin="showOptInModal = true"
         @open-search="openUniversalSearch"
         @cycle-theme="cycleTheme"
         @sign-out="signOut"
@@ -245,6 +248,13 @@ async function handleSignIn(payload: {
       <AccountsModal
         v-model:open="showAccountsModal"
         :session="session"
+      />
+
+      <OptInModal
+        v-model:open="showOptInModal"
+        :rooms="rooms"
+        @toggle-mute="toggleMute"
+        @toggle-archive="toggleArchive"
       />
 
       <SearchModal

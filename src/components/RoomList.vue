@@ -6,6 +6,7 @@ import Archive01Icon from "@hugeicons/core-free-icons/Archive01Icon";
 import Cancel01Icon from "@hugeicons/core-free-icons/Cancel01Icon";
 import ComputerIcon from "@hugeicons/core-free-icons/ComputerIcon";
 import FolderAddIcon from "@hugeicons/core-free-icons/FolderAddIcon";
+import HashtagIcon from "@hugeicons/core-free-icons/HashtagIcon";
 import Logout01Icon from "@hugeicons/core-free-icons/Logout01Icon";
 import Moon02Icon from "@hugeicons/core-free-icons/Moon02Icon";
 import MoreHorizontalIcon from "@hugeicons/core-free-icons/MoreHorizontalIcon";
@@ -74,6 +75,7 @@ const emit = defineEmits<{
   (e: "toggle-folder", folderId: string, roomId: string): void;
   (e: "open-categories"): void;
   (e: "open-accounts"): void;
+  (e: "open-optin"): void;
   (e: "open-search", initialQuery?: string): void;
   (e: "cycle-theme"): void;
   (e: "sign-out"): void;
@@ -339,6 +341,26 @@ function resetFilters(): void {
               type="button"
               variant="ghost"
               size="icon-sm"
+              aria-label="Channels and mute settings"
+              @click="emit('open-optin')"
+            >
+              <HugeiconsIcon
+                :icon="HashtagIcon"
+                :size="17"
+                :stroke-width="1.75"
+                aria-hidden="true"
+              />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom">Channels &amp; mute</TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger as-child>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
               aria-label="Manage accounts"
               @click="emit('open-accounts')"
             >
@@ -431,6 +453,15 @@ function resetFilters(): void {
                 aria-hidden="true"
               />
               <span>Manage categories</span>
+            </DropdownMenuItem>
+            <DropdownMenuItem @select="emit('open-optin')">
+              <HugeiconsIcon
+                :icon="HashtagIcon"
+                :size="16"
+                :stroke-width="1.75"
+                aria-hidden="true"
+              />
+              <span>Channels &amp; mute</span>
             </DropdownMenuItem>
             <DropdownMenuItem @select="emit('cycle-theme')">
               <HugeiconsIcon

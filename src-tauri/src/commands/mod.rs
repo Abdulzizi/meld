@@ -57,6 +57,7 @@ use crate::{
         Folder, Network, RoomCapabilities, RoomSummary, SearchHit, SearchResponse, Session,
         TimelineItem,
     },
+    provision::{self as prov_client, ProvisionAuth},
 };
 
 const FOLDERS_EVENT_TYPE: &str = "org.meld.folders";
@@ -1059,6 +1060,111 @@ pub async fn search_messages(
         hits,
         next_batch: room_events.next_batch,
     })
+}
+
+fn normalize_telegram_channel_target(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Enter a Telegram channel @username or t.me link.".to_owned());
+    }
+    if trimmed.starts_with("https://t.me/")
+        || trimmed.starts_with("http://t.me/")
+        || trimmed.starts_with("https://telegram.me/")
+        || trimmed.starts_with("http://telegram.me/")
+        || trimmed.starts_with("tg://")
+    {
+        return Ok(trimmed.to_owned());
+    }
+    if trimmed.starts_with("t.me/") || trimmed.starts_with("telegram.me/") {
+        return Ok(format!("https://{trimmed}"));
+    }
+    let handle = trimmed.strip_prefix('@').unwrap_or(trimmed);
+    let valid_len = (4..=32).contains(&handle.len());
+    let valid_chars = handle.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+        && handle.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && !handle.ends_with('_');
+    if valid_len && valid_chars {
+        return Ok(format!("https://t.me/{handle}"));
+    }
+    Err("Enter a valid Telegram channel @username or t.me invite link.".to_owned())
+}
+
+async fn resolve_telegram_bot_room(state: &State<'_, AppState>) -> Result<Room, String> {
+    let (client, auth) = {
+        let guard = state.active.lock().await;
+        let active = guard
+            .as_ref()
+            .ok_or_else(|| "no active session".to_owned())?;
+        let access_token = active
+            .client
+            .access_token()
+            .ok_or_else(|| "missing matrix access token".to_owned())?;
+        (
+            active.client.clone(),
+            ProvisionAuth {
+                homeserver_url: active.session.homeserver_url.clone(),
+                user_id: active.session.user_id.clone(),
+                access_token,
+            },
+        )
+    };
+
+    let bot_mxid = match prov_client::whoami(&state.http, &auth, Network::Telegram).await {
+        Ok(info) if info.bridge_bot.as_deref().is_some_and(|b| !b.trim().is_empty()) => {
+            info.bridge_bot.unwrap()
+        }
+        _ => {
+            let server = auth
+                .user_id
+                .split_once(':')
+                .map(|(_, s)| s)
+                .ok_or_else(|| "could not determine homeserver name".to_owned())?;
+            format!("@telegrambot:{server}")
+        }
+    };
+
+    let bot_user_id: OwnedUserId = bot_mxid
+        .parse()
+        .map_err(|e| format!("invalid telegram bridge bot user id: {e}"))?;
+
+    if let Some(existing) = client.get_dm_room(&bot_user_id) {
+        return Ok(existing);
+    }
+
+    client
+        .create_dm(&bot_user_id)
+        .await
+        .map_err(|e| format!("could not open Telegram bridge bot room: {e}"))
+}
+
+#[tauri::command]
+pub async fn telegram_channel_opt_in(
+    state: State<'_, AppState>,
+    target: String,
+) -> Result<String, String> {
+    let link = normalize_telegram_channel_target(&target)?;
+    let room = resolve_telegram_bot_room(&state).await?;
+    let content = AnyMessageLikeEventContent::RoomMessage(RoomMessageEventContent::text_plain(
+        format!("join {link}"),
+    ));
+    room.send(content)
+        .await
+        .map_err(|e| format!("could not send join request to Telegram bridge: {e}"))?;
+    Ok(format!(
+        "Join request sent to the Telegram bridge for {link}. It will appear in your chats once bridged."
+    ))
+}
+
+#[tauri::command]
+pub async fn telegram_sync_chats(state: State<'_, AppState>) -> Result<String, String> {
+    let room = resolve_telegram_bot_room(&state).await?;
+    let content = AnyMessageLikeEventContent::RoomMessage(RoomMessageEventContent::text_plain(
+        "sync-chats",
+    ));
+    room.send(content)
+        .await
+        .map_err(|e| format!("could not request Telegram chat sync: {e}"))?;
+    Ok("Sync request sent to the Telegram bridge.".to_owned())
 }
 
 #[tauri::command]

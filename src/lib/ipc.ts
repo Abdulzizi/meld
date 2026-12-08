@@ -435,6 +435,14 @@ export function searchMessages(
   });
 }
 
+export function telegramChannelOptIn(target: string): Promise<string> {
+  return invoke<string>("telegram_channel_opt_in", { target });
+}
+
+export function telegramSyncChats(): Promise<string> {
+  return invoke<string>("telegram_sync_chats");
+}
+
 export function getFolders(): Promise<Folder[]> {
   return invoke<Folder[]>("get_folders");
 }

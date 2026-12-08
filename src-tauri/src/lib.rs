@@ -44,6 +44,8 @@ pub fn run() {
             commands::set_room_archived,
             commands::set_room_muted,
             commands::search_messages,
+            commands::telegram_channel_opt_in,
+            commands::telegram_sync_chats,
             commands::get_folders,
             commands::save_folders,
             commands::provision_whoami,
