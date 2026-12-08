@@ -2,18 +2,23 @@ use std::sync::Arc;
 
 use matrix_sdk::{
     notification_settings::RoomNotificationMode,
+    room::edit::EditedContent,
     ruma::{
         api::client::receipt::create_receipt::v3::ReceiptType,
         events::{
-            room::message::RoomMessageEventContent, AnyGlobalAccountDataEventContent,
-            AnyMessageLikeEventContent, GlobalAccountDataEventType,
+            room::message::{
+                MessageType, RoomMessageEventContent, RoomMessageEventContentWithoutRelation,
+            },
+            AnyGlobalAccountDataEventContent, AnyMessageLikeEventContent,
+            GlobalAccountDataEventType,
         },
         serde::Raw,
-        OwnedRoomId,
+        OwnedEventId, OwnedRoomId,
     },
     store::RoomLoadSettings,
     Client, Room,
 };
+use matrix_sdk_ui::timeline::TimelineEventItemId;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::{Mutex, RwLock};
@@ -224,11 +229,38 @@ pub async fn paginate_back(
         .map_err(|e| e.to_string())
 }
 
+fn build_text_msgtype(body: String, formatted_body: Option<String>) -> MessageType {
+    match formatted_body.filter(|html| !html.trim().is_empty()) {
+        Some(html) => MessageType::text_html(body, html),
+        None => MessageType::text_plain(body),
+    }
+}
+
+fn parse_event_item_id(event_id: &str) -> Result<TimelineEventItemId, String> {
+    let parsed: OwnedEventId = event_id
+        .parse()
+        .map_err(|e| format!("invalid event id: {e}"))?;
+    Ok(TimelineEventItemId::EventId(parsed))
+}
+
+async fn require_active_timeline(
+    active_timeline: &Arc<Mutex<Option<ActiveTimeline>>>,
+    room_id: &str,
+) -> Result<Arc<matrix_sdk_ui::timeline::Timeline>, String> {
+    let guard = active_timeline.lock().await;
+    match guard.as_ref() {
+        Some(active) if active.room_id == room_id => Ok(active.timeline.clone()),
+        _ => Err("room timeline is not open".to_owned()),
+    }
+}
+
 #[tauri::command]
 pub async fn send_text(
     state: State<'_, AppState>,
     room_id: String,
     body: String,
+    formatted_body: Option<String>,
+    reply_to: Option<String>,
 ) -> Result<(), String> {
     let trimmed = body.trim();
     if trimmed.is_empty() {
@@ -236,9 +268,7 @@ pub async fn send_text(
     }
 
     let (client, _, active_timeline) = active_handles(&state).await?;
-    let content = AnyMessageLikeEventContent::RoomMessage(RoomMessageEventContent::text_plain(
-        body,
-    ));
+    let msgtype = build_text_msgtype(body, formatted_body);
 
     let active_tl = {
         let guard = active_timeline.lock().await;
@@ -248,6 +278,19 @@ pub async fn send_text(
             .map(|t| t.timeline.clone())
     };
 
+    if let Some(reply_id) = reply_to.filter(|id| !id.trim().is_empty()) {
+        let target: OwnedEventId = reply_id
+            .parse()
+            .map_err(|e| format!("invalid reply event id: {e}"))?;
+        let timeline = active_tl.ok_or_else(|| "room timeline is not open".to_owned())?;
+        timeline
+            .send_reply(RoomMessageEventContentWithoutRelation::new(msgtype), target)
+            .await
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+
+    let content = AnyMessageLikeEventContent::RoomMessage(RoomMessageEventContent::new(msgtype));
     if let Some(timeline) = active_tl {
         timeline.send(content).await.map_err(|e| e.to_string())?;
     } else {
@@ -256,6 +299,62 @@ pub async fn send_text(
     }
 
     Ok(())
+}
+
+#[tauri::command]
+pub async fn send_reaction(
+    state: State<'_, AppState>,
+    room_id: String,
+    event_id: String,
+    key: String,
+) -> Result<bool, String> {
+    if key.trim().is_empty() {
+        return Err("reaction key cannot be empty".to_owned());
+    }
+    let (_, _, active_timeline) = active_handles(&state).await?;
+    let timeline = require_active_timeline(&active_timeline, &room_id).await?;
+    let item_id = parse_event_item_id(&event_id)?;
+    timeline
+        .toggle_reaction(&item_id, &key)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn edit_message(
+    state: State<'_, AppState>,
+    room_id: String,
+    event_id: String,
+    body: String,
+    formatted_body: Option<String>,
+) -> Result<(), String> {
+    if body.trim().is_empty() {
+        return Err("message body cannot be empty".to_owned());
+    }
+    let (_, _, active_timeline) = active_handles(&state).await?;
+    let timeline = require_active_timeline(&active_timeline, &room_id).await?;
+    let item_id = parse_event_item_id(&event_id)?;
+    let msgtype = build_text_msgtype(body, formatted_body);
+    let content = EditedContent::RoomMessage(RoomMessageEventContentWithoutRelation::new(msgtype));
+    timeline
+        .edit(&item_id, content)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn delete_message(
+    state: State<'_, AppState>,
+    room_id: String,
+    event_id: String,
+) -> Result<(), String> {
+    let (_, _, active_timeline) = active_handles(&state).await?;
+    let timeline = require_active_timeline(&active_timeline, &room_id).await?;
+    let item_id = parse_event_item_id(&event_id)?;
+    timeline
+        .redact(&item_id, None)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

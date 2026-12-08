@@ -1,6 +1,8 @@
 import { computed, ref } from "vue";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import {
+  deleteMessage as ipcDeleteMessage,
+  editMessage as ipcEditMessage,
   getFolders,
   login,
   logout,
@@ -13,6 +15,7 @@ import {
   restoreSession,
   roomsSnapshot,
   saveFolders,
+  sendReaction,
   sendText,
   setRoomArchived,
   setRoomMuted,
@@ -23,6 +26,7 @@ import {
   type SyncStateEvent,
   type TimelineItem,
 } from "../lib/ipc";
+import { markdownToMatrixHtml } from "../lib/richtext";
 
 const session = ref<Session | null>(null);
 const rooms = ref<RoomSummary[]>([]);
@@ -246,7 +250,7 @@ async function loadOlderMessages(): Promise<void> {
   }
 }
 
-async function sendMessage(body: string): Promise<boolean> {
+async function sendMessage(body: string, replyTo?: string): Promise<boolean> {
   const roomId = selectedRoomId.value;
   const trimmed = body.trim();
   if (!roomId || !trimmed || sending.value) {
@@ -255,13 +259,60 @@ async function sendMessage(body: string): Promise<boolean> {
   sending.value = true;
   error.value = null;
   try {
-    await sendText(roomId, body);
+    const formatted = markdownToMatrixHtml(body);
+    await sendText(roomId, body, formatted, replyTo);
     return true;
   } catch (err) {
     error.value = formatError(err);
     return false;
   } finally {
     sending.value = false;
+  }
+}
+
+async function toggleReaction(eventId: string, key: string): Promise<void> {
+  const roomId = selectedRoomId.value;
+  if (!roomId || !eventId || !key.trim()) {
+    return;
+  }
+  error.value = null;
+  try {
+    await sendReaction(roomId, eventId, key);
+  } catch (err) {
+    error.value = formatError(err);
+  }
+}
+
+async function editMessage(eventId: string, body: string): Promise<boolean> {
+  const roomId = selectedRoomId.value;
+  const trimmed = body.trim();
+  if (!roomId || !eventId || !trimmed || sending.value) {
+    return false;
+  }
+  sending.value = true;
+  error.value = null;
+  try {
+    const formatted = markdownToMatrixHtml(body);
+    await ipcEditMessage(roomId, eventId, body, formatted);
+    return true;
+  } catch (err) {
+    error.value = formatError(err);
+    return false;
+  } finally {
+    sending.value = false;
+  }
+}
+
+async function deleteMessage(eventId: string): Promise<void> {
+  const roomId = selectedRoomId.value;
+  if (!roomId || !eventId) {
+    return;
+  }
+  error.value = null;
+  try {
+    await ipcDeleteMessage(roomId, eventId);
+  } catch (err) {
+    error.value = formatError(err);
   }
 }
 
@@ -404,6 +455,9 @@ export function useSessionStore() {
     clearSelectedRoom,
     loadOlderMessages,
     sendMessage,
+    toggleReaction,
+    editMessage,
+    deleteMessage,
     togglePin,
     toggleArchive,
     toggleMute,

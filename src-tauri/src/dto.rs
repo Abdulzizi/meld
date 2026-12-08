@@ -44,6 +44,22 @@ pub struct Folder {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReplyTo {
+    pub event_id: String,
+    pub sender: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sender_name: Option<String>,
+    pub preview: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReactionGroup {
+    pub key: String,
+    pub count: usize,
+    pub mine: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TimelineItem {
     pub event_id: String,
     pub sender: String,
@@ -54,6 +70,11 @@ pub struct TimelineItem {
     pub kind: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub body: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub formatted_body: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<ReplyTo>,
+    pub reactions: Vec<ReactionGroup>,
     pub edited: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub send_state: Option<String>,

@@ -1,12 +1,15 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { HugeiconsIcon, type IconSvgObject } from "@hugeicons/vue";
 import AlertCircleIcon from "@hugeicons/core-free-icons/AlertCircleIcon";
 import Archive01Icon from "@hugeicons/core-free-icons/Archive01Icon";
 import ArrowDown01Icon from "@hugeicons/core-free-icons/ArrowDown01Icon";
 import ArrowLeft01Icon from "@hugeicons/core-free-icons/ArrowLeft01Icon";
+import ArrowTurnBackwardIcon from "@hugeicons/core-free-icons/ArrowTurnBackwardIcon";
 import ArrowUp02Icon from "@hugeicons/core-free-icons/ArrowUp02Icon";
 import BubbleChatIcon from "@hugeicons/core-free-icons/BubbleChatIcon";
+import Cancel01Icon from "@hugeicons/core-free-icons/Cancel01Icon";
+import Copy01Icon from "@hugeicons/core-free-icons/Copy01Icon";
 import Delete02Icon from "@hugeicons/core-free-icons/Delete02Icon";
 import File01Icon from "@hugeicons/core-free-icons/File01Icon";
 import Folder01Icon from "@hugeicons/core-free-icons/Folder01Icon";
@@ -16,10 +19,13 @@ import Mic01Icon from "@hugeicons/core-free-icons/Mic01Icon";
 import MoreHorizontalIcon from "@hugeicons/core-free-icons/MoreHorizontalIcon";
 import Notification01Icon from "@hugeicons/core-free-icons/Notification01Icon";
 import NotificationOff01Icon from "@hugeicons/core-free-icons/NotificationOff01Icon";
+import PencilEdit01Icon from "@hugeicons/core-free-icons/PencilEdit01Icon";
 import PinIcon from "@hugeicons/core-free-icons/PinIcon";
 import PinOffIcon from "@hugeicons/core-free-icons/PinOffIcon";
+import SmileIcon from "@hugeicons/core-free-icons/SmileIcon";
+import Tick02Icon from "@hugeicons/core-free-icons/Tick02Icon";
 import Video01Icon from "@hugeicons/core-free-icons/Video01Icon";
-import type { Folder, RoomSummary, TimelineItem } from "@/lib/ipc";
+import type { Folder, ReplyTo, RoomSummary, TimelineItem } from "@/lib/ipc";
 import {
   dateKey,
   formatDateDivider,
@@ -28,8 +34,24 @@ import {
   senderLabel,
   toEpochMs,
 } from "@/lib/format";
+import { renderRichMessage, stripReplyFallback } from "@/lib/richtext";
 import RoomAvatar from "./RoomAvatar.vue";
 import { Button } from "./ui/button";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from "./ui/context-menu";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "./ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -61,6 +83,7 @@ interface MediaDescriptor {
 }
 
 const CLUSTER_WINDOW_MS = 3 * 60 * 1000;
+const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🙏"] as const;
 
 const props = defineProps<{
   room: RoomSummary | null;
@@ -75,7 +98,10 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: "back"): void;
-  (e: "send", body: string): void;
+  (e: "send", body: string, replyTo?: string): void;
+  (e: "react", eventId: string, key: string): void;
+  (e: "edit", eventId: string, body: string): void;
+  (e: "delete", eventId: string): void;
   (e: "load-older"): void;
   (e: "toggle-pin", roomId: string): void;
   (e: "toggle-mute", roomId: string): void;
@@ -88,9 +114,14 @@ const draft = ref("");
 const scroller = ref<HTMLElement | null>(null);
 const textareaRef = ref<HTMLTextAreaElement | null>(null);
 const showJumpButton = ref(false);
+const replyTarget = ref<TimelineItem | null>(null);
+const editTarget = ref<TimelineItem | null>(null);
+const deleteTarget = ref<TimelineItem | null>(null);
+const flashedEventId = ref<string | null>(null);
 
 let pinnedToBottom = true;
 let pendingAnchor: ScrollAnchor | null = null;
+let flashTimer: number | null = null;
 
 const roomTitle = computed(() =>
   props.room ? props.room.name || props.room.room_id : "",
@@ -117,8 +148,68 @@ const canSend = computed(
   () => !props.sending && draft.value.trim().length > 0,
 );
 
+function isRemoteEvent(item: TimelineItem): boolean {
+  return item.event_id.startsWith("$");
+}
+
+function canActOn(item: TimelineItem): boolean {
+  return item.kind !== "redacted" && isRemoteEvent(item);
+}
+
+function canEdit(item: TimelineItem): boolean {
+  return item.is_own && item.kind === "text" && isRemoteEvent(item);
+}
+
+function canDelete(item: TimelineItem): boolean {
+  return item.is_own && item.kind !== "redacted" && isRemoteEvent(item);
+}
+
+function canCopy(item: TimelineItem): boolean {
+  return Boolean(
+    item.body && item.body.trim().length > 0 && item.kind !== "redacted",
+  );
+}
+
+function hasAnyMenuAction(item: TimelineItem): boolean {
+  return canActOn(item) || canCopy(item);
+}
+
+function hasReacted(item: TimelineItem, key: string): boolean {
+  return item.reactions.some((r) => r.key === key && r.mine);
+}
+
+function replySenderLabel(reply: ReplyTo): string {
+  const named = reply.sender_name?.trim();
+  if (named) {
+    return named;
+  }
+  if (reply.sender) {
+    const localpart = reply.sender.replace(/^@/, "").split(":")[0];
+    if (localpart) {
+      return localpart;
+    }
+  }
+  return "Message";
+}
+
+function previewForItem(item: TimelineItem): string {
+  if (item.kind === "redacted") {
+    return "Message deleted";
+  }
+  if (item.kind === "text" || item.kind === "notice") {
+    const raw = item.body ?? "";
+    return item.reply_to ? stripReplyFallback(raw) : raw;
+  }
+  const desc = mediaDescriptor(item.kind);
+  const caption = item.body?.trim();
+  return caption ? `${desc.label}: ${caption}` : desc.label;
+}
+
 function canCluster(a: TimelineItem, b: TimelineItem): boolean {
   if (a.kind === "notice" || b.kind === "notice") {
+    return false;
+  }
+  if (a.reactions.length > 0) {
     return false;
   }
   if (a.sender !== b.sender || a.is_own !== b.is_own) {
@@ -136,12 +227,15 @@ const groupedItems = computed<GroupedTimelineEntry[]>(() => {
   let prevKey = "";
   for (let i = 0; i < list.length; i += 1) {
     const item = list[i];
+    if (!item) {
+      continue;
+    }
     const key = dateKey(item.ts);
     const showDate = key !== prevKey;
     prevKey = key;
 
-    const prev = i > 0 ? list[i - 1] : null;
-    const next = i < list.length - 1 ? list[i + 1] : null;
+    const prev = i > 0 ? (list[i - 1] ?? null) : null;
+    const next = i < list.length - 1 ? (list[i + 1] ?? null) : null;
 
     result.push({
       item,
@@ -219,21 +313,52 @@ function toIsoString(ts: number): string | undefined {
   return date.toISOString();
 }
 
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
+
 function scrollToBottom(smooth = false): void {
   const el = scroller.value;
   if (!el) {
     return;
   }
-  const reduced =
-    typeof window !== "undefined" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  if (smooth && !reduced) {
+  if (smooth && !prefersReducedMotion()) {
     el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
   } else {
     el.scrollTop = el.scrollHeight;
   }
   pinnedToBottom = true;
   showJumpButton.value = false;
+}
+
+function jumpToEvent(eventId: string): void {
+  const root = scroller.value;
+  if (!root || !eventId) {
+    return;
+  }
+  const escaped =
+    typeof CSS !== "undefined" && typeof CSS.escape === "function"
+      ? CSS.escape(eventId)
+      : eventId.replaceAll('"', '\\"');
+  const target = root.querySelector<HTMLElement>(`[data-event-id="${escaped}"]`);
+  if (!target) {
+    return;
+  }
+  target.scrollIntoView({
+    behavior: prefersReducedMotion() ? "auto" : "smooth",
+    block: "center",
+  });
+  flashedEventId.value = eventId;
+  if (flashTimer !== null) {
+    window.clearTimeout(flashTimer);
+  }
+  flashTimer = window.setTimeout(() => {
+    flashedEventId.value = null;
+    flashTimer = null;
+  }, 1400);
 }
 
 function onScroll(): void {
@@ -278,20 +403,97 @@ function resetComposerHeight(): void {
   el.style.height = "";
 }
 
+function focusComposer(): void {
+  void nextTick(() => {
+    resizeComposer();
+    textareaRef.value?.focus();
+  });
+}
+
+function startReply(item: TimelineItem): void {
+  editTarget.value = null;
+  replyTarget.value = item;
+  focusComposer();
+}
+
+function startEdit(item: TimelineItem): void {
+  replyTarget.value = null;
+  editTarget.value = item;
+  const raw = item.body ?? "";
+  draft.value = item.reply_to ? stripReplyFallback(raw) : raw;
+  focusComposer();
+}
+
+function cancelComposerMode(): void {
+  const wasEditing = editTarget.value !== null;
+  replyTarget.value = null;
+  editTarget.value = null;
+  if (wasEditing) {
+    draft.value = "";
+    resetComposerHeight();
+  }
+}
+
+function copyItemText(item: TimelineItem): void {
+  const raw = item.body;
+  if (!raw) {
+    return;
+  }
+  const text = item.reply_to ? stripReplyFallback(raw) : raw;
+  void navigator.clipboard?.writeText(text).catch(() => {});
+}
+
+function confirmDelete(): void {
+  const target = deleteTarget.value;
+  if (!target) {
+    return;
+  }
+  deleteTarget.value = null;
+  if (replyTarget.value?.event_id === target.event_id) {
+    replyTarget.value = null;
+  }
+  if (editTarget.value?.event_id === target.event_id) {
+    cancelComposerMode();
+  }
+  emit("delete", target.event_id);
+}
+
 function handleSend(): void {
   const value = draft.value;
   if (!value.trim() || props.sending || !props.room) {
     return;
   }
+
+  if (editTarget.value) {
+    const target = editTarget.value;
+    const original = target.reply_to
+      ? stripReplyFallback(target.body ?? "")
+      : (target.body ?? "");
+    editTarget.value = null;
+    draft.value = "";
+    resetComposerHeight();
+    if (value.trim() !== original.trim()) {
+      emit("edit", target.event_id, value);
+    }
+    return;
+  }
+
+  const replyId = replyTarget.value?.event_id;
+  replyTarget.value = null;
   draft.value = "";
   resetComposerHeight();
   pinnedToBottom = true;
   showJumpButton.value = false;
-  emit("send", value);
+  emit("send", value, replyId);
   void nextTick(() => scrollToBottom(false));
 }
 
 function handleKeydown(event: KeyboardEvent): void {
+  if (event.key === "Escape" && (replyTarget.value || editTarget.value)) {
+    event.preventDefault();
+    cancelComposerMode();
+    return;
+  }
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
     event.preventDefault();
     handleSend();
@@ -335,12 +537,26 @@ onMounted(() => {
   }
 });
 
+onUnmounted(() => {
+  if (flashTimer !== null) {
+    window.clearTimeout(flashTimer);
+    flashTimer = null;
+  }
+});
+
 watch(
   () => props.room?.room_id,
   () => {
     pendingAnchor = null;
     showJumpButton.value = false;
     pinnedToBottom = true;
+    replyTarget.value = null;
+    if (editTarget.value !== null) {
+      editTarget.value = null;
+      draft.value = "";
+    }
+    deleteTarget.value = null;
+    flashedEventId.value = null;
     void nextTick(() => {
       if (draft.value.length > 0) {
         resizeComposer();
@@ -748,13 +964,15 @@ watch(
 
                   <div
                     v-if="entry.item.kind === 'notice'"
-                    class="max-w-[min(86%,520px)] mx-auto my-2 rounded-[14px] border border-border bg-sidebar px-3.5 py-2 text-[0.8125rem] leading-[1.4] text-muted-foreground whitespace-pre-wrap [overflow-wrap:anywhere]"
-                  >
-                    {{ entry.item.body ?? "" }}
-                  </div>
+                    :data-event-id="entry.item.event_id"
+                    class="rich-body max-w-[min(86%,520px)] mx-auto my-2 rounded-[14px] border border-border bg-sidebar px-3.5 py-2 text-[0.8125rem] leading-[1.4] text-muted-foreground"
+                    :class="flashedEventId === entry.item.event_id ? 'reply-flash' : undefined"
+                    v-html="renderRichMessage(entry.item.body, entry.item.formatted_body, false)"
+                  />
 
                   <div
                     v-else
+                    :data-event-id="entry.item.event_id"
                     class="flex flex-col"
                     :class="[
                       entry.item.is_own ? 'items-end' : 'items-start',
@@ -773,112 +991,605 @@ watch(
                     </span>
 
                     <div
-                      class="group/msg flex items-end w-full"
+                      class="group/msg flex items-end gap-1 w-full"
                       :class="entry.item.is_own ? 'justify-end' : 'justify-start'"
                     >
+                      <template v-if="entry.item.is_own && hasAnyMenuAction(entry.item)">
+                        <div class="md:hidden [@media(hover:none)]:inline-flex items-center shrink-0">
+                          <DropdownMenu>
+                            <DropdownMenuTrigger as-child>
+                              <button
+                                type="button"
+                                aria-label="Message actions"
+                                class="relative inline-flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground hover:bg-row-hover hover:text-foreground before:content-[''] before:absolute before:-inset-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                              >
+                                <HugeiconsIcon
+                                  :icon="MoreHorizontalIcon"
+                                  :size="16"
+                                  :stroke-width="1.75"
+                                  aria-hidden="true"
+                                />
+                              </button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="start" class="w-56">
+                              <div
+                                v-if="canActOn(entry.item)"
+                                class="flex items-center justify-between gap-0.5 px-1 py-1"
+                              >
+                                <DropdownMenuItem
+                                  v-for="emoji in QUICK_REACTIONS"
+                                  :key="emoji"
+                                  :aria-label="`React with ${emoji}`"
+                                  class="min-h-0 h-9 w-9 justify-center p-0 text-[1rem] rounded-[8px]"
+                                  :class="hasReacted(entry.item, emoji) ? 'bg-accent' : undefined"
+                                  @select="emit('react', entry.item.event_id, emoji)"
+                                >
+                                  {{ emoji }}
+                                </DropdownMenuItem>
+                              </div>
+                              <DropdownMenuSeparator v-if="canActOn(entry.item)" />
+                              <DropdownMenuItem
+                                v-if="canActOn(entry.item)"
+                                @select="startReply(entry.item)"
+                              >
+                                <HugeiconsIcon
+                                  :icon="ArrowTurnBackwardIcon"
+                                  :size="16"
+                                  :stroke-width="1.75"
+                                  aria-hidden="true"
+                                />
+                                <span>Reply</span>
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                v-if="canCopy(entry.item)"
+                                @select="copyItemText(entry.item)"
+                              >
+                                <HugeiconsIcon
+                                  :icon="Copy01Icon"
+                                  :size="16"
+                                  :stroke-width="1.75"
+                                  aria-hidden="true"
+                                />
+                                <span>Copy text</span>
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                v-if="canEdit(entry.item)"
+                                @select="startEdit(entry.item)"
+                              >
+                                <HugeiconsIcon
+                                  :icon="PencilEdit01Icon"
+                                  :size="16"
+                                  :stroke-width="1.75"
+                                  aria-hidden="true"
+                                />
+                                <span>Edit</span>
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                v-if="canDelete(entry.item)"
+                                variant="destructive"
+                                @select="deleteTarget = entry.item"
+                              >
+                                <HugeiconsIcon
+                                  :icon="Delete02Icon"
+                                  :size="16"
+                                  :stroke-width="1.75"
+                                  aria-hidden="true"
+                                />
+                                <span>Delete</span>
+                              </DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        </div>
+
+                        <div
+                          class="hidden md:flex [@media(hover:none)]:hidden items-center gap-0.5 shrink-0 pb-1 opacity-0 group-hover/msg:opacity-100 group-focus-within/msg:opacity-100 group-has-[[data-state=open]]/msg:opacity-100 transition-opacity duration-150"
+                        >
+                          <time
+                            v-if="!showInlineMeta(entry)"
+                            :datetime="toIsoString(entry.item.ts)"
+                            class="text-[0.6875rem] text-muted-foreground tabular-nums pr-1 select-none"
+                          >
+                            {{ formatTime(entry.item.ts) }}
+                          </time>
+
+                          <DropdownMenu>
+                            <DropdownMenuTrigger as-child>
+                              <button
+                                type="button"
+                                aria-label="Message actions"
+                                class="inline-flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground hover:bg-row-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                              >
+                                <HugeiconsIcon
+                                  :icon="MoreHorizontalIcon"
+                                  :size="15"
+                                  :stroke-width="1.75"
+                                  aria-hidden="true"
+                                />
+                              </button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end" class="w-44">
+                              <DropdownMenuItem
+                                v-if="canCopy(entry.item)"
+                                @select="copyItemText(entry.item)"
+                              >
+                                <HugeiconsIcon
+                                  :icon="Copy01Icon"
+                                  :size="15"
+                                  :stroke-width="1.75"
+                                  aria-hidden="true"
+                                />
+                                <span>Copy text</span>
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                v-if="canEdit(entry.item)"
+                                @select="startEdit(entry.item)"
+                              >
+                                <HugeiconsIcon
+                                  :icon="PencilEdit01Icon"
+                                  :size="15"
+                                  :stroke-width="1.75"
+                                  aria-hidden="true"
+                                />
+                                <span>Edit</span>
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                v-if="canDelete(entry.item)"
+                                variant="destructive"
+                                @select="deleteTarget = entry.item"
+                              >
+                                <HugeiconsIcon
+                                  :icon="Delete02Icon"
+                                  :size="15"
+                                  :stroke-width="1.75"
+                                  aria-hidden="true"
+                                />
+                                <span>Delete</span>
+                              </DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+
+                          <button
+                            v-if="canActOn(entry.item)"
+                            type="button"
+                            aria-label="Reply to message"
+                            class="inline-flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground hover:bg-row-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                            @click="startReply(entry.item)"
+                          >
+                            <HugeiconsIcon
+                              :icon="ArrowTurnBackwardIcon"
+                              :size="15"
+                              :stroke-width="1.75"
+                              aria-hidden="true"
+                            />
+                          </button>
+
+                          <DropdownMenu v-if="canActOn(entry.item)">
+                            <DropdownMenuTrigger as-child>
+                              <button
+                                type="button"
+                                aria-label="Add reaction"
+                                class="inline-flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground hover:bg-row-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                              >
+                                <HugeiconsIcon
+                                  :icon="SmileIcon"
+                                  :size="15"
+                                  :stroke-width="1.75"
+                                  aria-hidden="true"
+                                />
+                              </button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent
+                              align="end"
+                              side="top"
+                              class="min-w-0 w-auto p-1 rounded-full"
+                            >
+                              <div class="flex items-center gap-0.5">
+                                <DropdownMenuItem
+                                  v-for="emoji in QUICK_REACTIONS"
+                                  :key="emoji"
+                                  :aria-label="`React with ${emoji}`"
+                                  class="min-h-0 h-8 w-8 justify-center p-0 text-[1rem] rounded-full"
+                                  :class="hasReacted(entry.item, emoji) ? 'bg-accent' : undefined"
+                                  @select="emit('react', entry.item.event_id, emoji)"
+                                >
+                                  {{ emoji }}
+                                </DropdownMenuItem>
+                              </div>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        </div>
+                      </template>
                       <time
-                        v-if="entry.item.is_own && !showInlineMeta(entry)"
+                        v-else-if="entry.item.is_own && !showInlineMeta(entry)"
                         :datetime="toIsoString(entry.item.ts)"
-                        class="hidden md:inline-block opacity-0 group-hover/msg:opacity-100 transition-opacity duration-150 text-[0.6875rem] text-muted-foreground tabular-nums px-2 pb-1.5 select-none shrink-0"
+                        class="hidden md:inline-block opacity-0 group-hover/msg:opacity-100 transition-opacity duration-150 text-[0.6875rem] text-muted-foreground tabular-nums px-1.5 pb-1.5 select-none shrink-0"
                       >
                         {{ formatTime(entry.item.ts) }}
                       </time>
 
-                      <div
-                        class="max-w-[82%] md:max-w-[min(72%,560px)] min-w-0 px-3.5 py-2 flex flex-col"
-                        :class="[
-                          bubbleRadiusClass(entry),
-                          bubbleSurfaceClass(entry.item),
-                        ]"
-                        :title="!showInlineMeta(entry) ? formatTime(entry.item.ts) : undefined"
-                      >
-                        <div
-                          v-if="entry.item.kind === 'redacted'"
-                          class="flex items-center gap-1.5 text-[0.875rem] md:text-[0.8125rem] leading-[1.42]"
+                      <ContextMenu>
+                        <ContextMenuTrigger
+                          as-child
+                          :disabled="!hasAnyMenuAction(entry.item)"
                         >
-                          <HugeiconsIcon
-                            :icon="Delete02Icon"
-                            :size="14"
-                            :stroke-width="1.75"
-                            class="shrink-0"
-                            aria-hidden="true"
-                          />
-                          <span>Message deleted</span>
-                        </div>
-
-                        <div
-                          v-else-if="entry.item.kind === 'text'"
-                          class="text-[0.9375rem] md:text-[0.875rem] leading-[1.42] whitespace-pre-wrap [overflow-wrap:anywhere]"
-                        >
-                          {{ entry.item.body ?? "" }}
-                        </div>
-
-                        <div v-else class="flex items-center gap-2.5 min-w-0">
-                          <span
-                            class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full"
-                            :class="
-                              entry.item.is_own
-                                ? 'bg-primary-foreground/15 text-primary-foreground'
-                                : 'bg-background text-foreground'
-                            "
+                          <div
+                            class="max-w-[76%] md:max-w-[min(68%,560px)] min-w-0 px-3.5 py-2 flex flex-col transition-shadow duration-150"
+                            :class="[
+                              bubbleRadiusClass(entry),
+                              bubbleSurfaceClass(entry.item),
+                              flashedEventId === entry.item.event_id ? 'reply-flash' : undefined,
+                            ]"
+                            :title="!showInlineMeta(entry) ? formatTime(entry.item.ts) : undefined"
                           >
-                            <HugeiconsIcon
-                              :icon="mediaDescriptor(entry.item.kind).icon"
-                              :size="16"
-                              :stroke-width="1.75"
-                              aria-hidden="true"
-                            />
-                          </span>
-                          <div class="min-w-0 flex flex-col gap-0.5">
-                            <span
-                              class="text-[0.9375rem] md:text-[0.875rem] font-medium leading-[1.35]"
-                            >
-                              {{ mediaDescriptor(entry.item.kind).label }}
-                            </span>
-                            <span
-                              v-if="entry.item.body && entry.item.body.trim().length > 0"
-                              class="text-[0.8125rem] leading-[1.35] whitespace-pre-wrap [overflow-wrap:anywhere]"
+                            <button
+                              v-if="entry.item.reply_to && entry.item.kind !== 'redacted'"
+                              type="button"
+                              class="w-full text-left mb-1.5 rounded-[10px] border-l-2 px-2.5 py-1.5 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
                               :class="
                                 entry.item.is_own
+                                  ? 'bg-primary-foreground/15 hover:bg-primary-foreground/20 border-primary-foreground/80 text-primary-foreground'
+                                  : 'bg-background/70 hover:bg-background border-primary text-foreground'
+                              "
+                              @click="jumpToEvent(entry.item.reply_to.event_id)"
+                            >
+                              <span class="block text-[0.75rem] font-semibold leading-tight truncate">
+                                {{ replySenderLabel(entry.item.reply_to) }}
+                              </span>
+                              <span
+                                class="mt-0.5 block text-[0.75rem] leading-[1.35] line-clamp-2 [overflow-wrap:anywhere]"
+                                :class="
+                                  entry.item.is_own
+                                    ? 'text-bubble-out-meta'
+                                    : 'text-muted-foreground'
+                                "
+                              >
+                                {{ stripReplyFallback(entry.item.reply_to.preview) }}
+                              </span>
+                            </button>
+
+                            <div
+                              v-if="entry.item.kind === 'redacted'"
+                              class="flex items-center gap-1.5 text-[0.875rem] md:text-[0.8125rem] leading-[1.42]"
+                            >
+                              <HugeiconsIcon
+                                :icon="Delete02Icon"
+                                :size="14"
+                                :stroke-width="1.75"
+                                class="shrink-0"
+                                aria-hidden="true"
+                              />
+                              <span>Message deleted</span>
+                            </div>
+
+                            <div
+                              v-else-if="entry.item.kind === 'text'"
+                              class="rich-body text-[0.9375rem] md:text-[0.875rem] leading-[1.42]"
+                              :class="entry.item.is_own ? 'rich-body-own' : undefined"
+                              v-html="
+                                renderRichMessage(
+                                  entry.item.body,
+                                  entry.item.formatted_body,
+                                  Boolean(entry.item.reply_to),
+                                )
+                              "
+                            />
+
+                            <div v-else class="flex items-center gap-2.5 min-w-0">
+                              <span
+                                class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full"
+                                :class="
+                                  entry.item.is_own
+                                    ? 'bg-primary-foreground/15 text-primary-foreground'
+                                    : 'bg-background text-foreground'
+                                "
+                              >
+                                <HugeiconsIcon
+                                  :icon="mediaDescriptor(entry.item.kind).icon"
+                                  :size="16"
+                                  :stroke-width="1.75"
+                                  aria-hidden="true"
+                                />
+                              </span>
+                              <div class="min-w-0 flex flex-col gap-0.5">
+                                <span
+                                  class="text-[0.9375rem] md:text-[0.875rem] font-medium leading-[1.35]"
+                                >
+                                  {{ mediaDescriptor(entry.item.kind).label }}
+                                </span>
+                                <span
+                                  v-if="entry.item.body && entry.item.body.trim().length > 0"
+                                  class="text-[0.8125rem] leading-[1.35] whitespace-pre-wrap [overflow-wrap:anywhere]"
+                                  :class="
+                                    entry.item.is_own
+                                      ? 'text-bubble-out-meta'
+                                      : 'text-muted-foreground'
+                                  "
+                                >
+                                  {{ entry.item.body }}
+                                </span>
+                              </div>
+                            </div>
+
+                            <div
+                              v-if="showInlineMeta(entry)"
+                              class="mt-1 flex items-center justify-end gap-1.5 text-[0.6875rem] leading-none tabular-nums"
+                              :class="
+                                entry.item.is_own && entry.item.kind !== 'redacted'
                                   ? 'text-bubble-out-meta'
                                   : 'text-muted-foreground'
                               "
                             >
-                              {{ entry.item.body }}
-                            </span>
+                              <span v-if="entry.item.edited">edited</span>
+                              <span v-if="entry.item.send_state === 'sending'">sending...</span>
+                              <span
+                                v-else-if="entry.item.send_state === 'failed'"
+                                class="rounded px-1.5 py-0.5 text-[0.6875rem] font-semibold bg-destructive-subtle text-destructive"
+                              >
+                                Failed
+                              </span>
+                              <time :datetime="toIsoString(entry.item.ts)">
+                                {{ formatTime(entry.item.ts) }}
+                              </time>
+                            </div>
                           </div>
+                        </ContextMenuTrigger>
+
+                        <ContextMenuContent
+                          v-if="hasAnyMenuAction(entry.item)"
+                          class="w-56"
+                        >
+                          <div
+                            v-if="canActOn(entry.item)"
+                            class="flex items-center justify-between gap-0.5 px-1 py-1"
+                          >
+                            <ContextMenuItem
+                              v-for="emoji in QUICK_REACTIONS"
+                              :key="emoji"
+                              :aria-label="`React with ${emoji}`"
+                              class="min-h-0 h-8 w-8 justify-center p-0 text-[1rem] rounded-[8px]"
+                              :class="hasReacted(entry.item, emoji) ? 'bg-accent' : undefined"
+                              @select="emit('react', entry.item.event_id, emoji)"
+                            >
+                              {{ emoji }}
+                            </ContextMenuItem>
+                          </div>
+                          <ContextMenuSeparator v-if="canActOn(entry.item)" />
+                          <ContextMenuItem
+                            v-if="canActOn(entry.item)"
+                            @select="startReply(entry.item)"
+                          >
+                            <HugeiconsIcon
+                              :icon="ArrowTurnBackwardIcon"
+                              :size="16"
+                              :stroke-width="1.75"
+                              aria-hidden="true"
+                            />
+                            <span>Reply</span>
+                          </ContextMenuItem>
+                          <ContextMenuItem
+                            v-if="canCopy(entry.item)"
+                            @select="copyItemText(entry.item)"
+                          >
+                            <HugeiconsIcon
+                              :icon="Copy01Icon"
+                              :size="16"
+                              :stroke-width="1.75"
+                              aria-hidden="true"
+                            />
+                            <span>Copy text</span>
+                          </ContextMenuItem>
+                          <ContextMenuItem
+                            v-if="canEdit(entry.item)"
+                            @select="startEdit(entry.item)"
+                          >
+                            <HugeiconsIcon
+                              :icon="PencilEdit01Icon"
+                              :size="16"
+                              :stroke-width="1.75"
+                              aria-hidden="true"
+                            />
+                            <span>Edit</span>
+                          </ContextMenuItem>
+                          <ContextMenuItem
+                            v-if="canDelete(entry.item)"
+                            variant="destructive"
+                            @select="deleteTarget = entry.item"
+                          >
+                            <HugeiconsIcon
+                              :icon="Delete02Icon"
+                              :size="16"
+                              :stroke-width="1.75"
+                              aria-hidden="true"
+                            />
+                            <span>Delete</span>
+                          </ContextMenuItem>
+                        </ContextMenuContent>
+                      </ContextMenu>
+
+                      <template v-if="!entry.item.is_own && hasAnyMenuAction(entry.item)">
+                        <div class="md:hidden [@media(hover:none)]:inline-flex items-center shrink-0">
+                          <DropdownMenu>
+                            <DropdownMenuTrigger as-child>
+                              <button
+                                type="button"
+                                aria-label="Message actions"
+                                class="relative inline-flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground hover:bg-row-hover hover:text-foreground before:content-[''] before:absolute before:-inset-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                              >
+                                <HugeiconsIcon
+                                  :icon="MoreHorizontalIcon"
+                                  :size="16"
+                                  :stroke-width="1.75"
+                                  aria-hidden="true"
+                                />
+                              </button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end" class="w-56">
+                              <div
+                                v-if="canActOn(entry.item)"
+                                class="flex items-center justify-between gap-0.5 px-1 py-1"
+                              >
+                                <DropdownMenuItem
+                                  v-for="emoji in QUICK_REACTIONS"
+                                  :key="emoji"
+                                  :aria-label="`React with ${emoji}`"
+                                  class="min-h-0 h-9 w-9 justify-center p-0 text-[1rem] rounded-[8px]"
+                                  :class="hasReacted(entry.item, emoji) ? 'bg-accent' : undefined"
+                                  @select="emit('react', entry.item.event_id, emoji)"
+                                >
+                                  {{ emoji }}
+                                </DropdownMenuItem>
+                              </div>
+                              <DropdownMenuSeparator v-if="canActOn(entry.item)" />
+                              <DropdownMenuItem
+                                v-if="canActOn(entry.item)"
+                                @select="startReply(entry.item)"
+                              >
+                                <HugeiconsIcon
+                                  :icon="ArrowTurnBackwardIcon"
+                                  :size="16"
+                                  :stroke-width="1.75"
+                                  aria-hidden="true"
+                                />
+                                <span>Reply</span>
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                v-if="canCopy(entry.item)"
+                                @select="copyItemText(entry.item)"
+                              >
+                                <HugeiconsIcon
+                                  :icon="Copy01Icon"
+                                  :size="16"
+                                  :stroke-width="1.75"
+                                  aria-hidden="true"
+                                />
+                                <span>Copy text</span>
+                              </DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
                         </div>
 
                         <div
-                          v-if="showInlineMeta(entry)"
-                          class="mt-1 flex items-center justify-end gap-1.5 text-[0.6875rem] leading-none tabular-nums"
-                          :class="
-                            entry.item.is_own && entry.item.kind !== 'redacted'
-                              ? 'text-bubble-out-meta'
-                              : 'text-muted-foreground'
-                          "
+                          class="hidden md:flex [@media(hover:none)]:hidden items-center gap-0.5 shrink-0 pb-1 opacity-0 group-hover/msg:opacity-100 group-focus-within/msg:opacity-100 group-has-[[data-state=open]]/msg:opacity-100 transition-opacity duration-150"
                         >
-                          <span v-if="entry.item.edited">edited</span>
-                          <span v-if="entry.item.send_state === 'sending'">sending...</span>
-                          <span
-                            v-else-if="entry.item.send_state === 'failed'"
-                            class="rounded px-1.5 py-0.5 text-[0.6875rem] font-semibold bg-destructive-subtle text-destructive"
+                          <DropdownMenu v-if="canActOn(entry.item)">
+                            <DropdownMenuTrigger as-child>
+                              <button
+                                type="button"
+                                aria-label="Add reaction"
+                                class="inline-flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground hover:bg-row-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                              >
+                                <HugeiconsIcon
+                                  :icon="SmileIcon"
+                                  :size="15"
+                                  :stroke-width="1.75"
+                                  aria-hidden="true"
+                                />
+                              </button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent
+                              align="start"
+                              side="top"
+                              class="min-w-0 w-auto p-1 rounded-full"
+                            >
+                              <div class="flex items-center gap-0.5">
+                                <DropdownMenuItem
+                                  v-for="emoji in QUICK_REACTIONS"
+                                  :key="emoji"
+                                  :aria-label="`React with ${emoji}`"
+                                  class="min-h-0 h-8 w-8 justify-center p-0 text-[1rem] rounded-full"
+                                  :class="hasReacted(entry.item, emoji) ? 'bg-accent' : undefined"
+                                  @select="emit('react', entry.item.event_id, emoji)"
+                                >
+                                  {{ emoji }}
+                                </DropdownMenuItem>
+                              </div>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+
+                          <button
+                            v-if="canActOn(entry.item)"
+                            type="button"
+                            aria-label="Reply to message"
+                            class="inline-flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground hover:bg-row-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                            @click="startReply(entry.item)"
                           >
-                            Failed
-                          </span>
-                          <time :datetime="toIsoString(entry.item.ts)">
+                            <HugeiconsIcon
+                              :icon="ArrowTurnBackwardIcon"
+                              :size="15"
+                              :stroke-width="1.75"
+                              aria-hidden="true"
+                            />
+                          </button>
+
+                          <DropdownMenu v-if="canCopy(entry.item)">
+                            <DropdownMenuTrigger as-child>
+                              <button
+                                type="button"
+                                aria-label="Message actions"
+                                class="inline-flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground hover:bg-row-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                              >
+                                <HugeiconsIcon
+                                  :icon="MoreHorizontalIcon"
+                                  :size="15"
+                                  :stroke-width="1.75"
+                                  aria-hidden="true"
+                                />
+                              </button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="start" class="w-40">
+                              <DropdownMenuItem @select="copyItemText(entry.item)">
+                                <HugeiconsIcon
+                                  :icon="Copy01Icon"
+                                  :size="15"
+                                  :stroke-width="1.75"
+                                  aria-hidden="true"
+                                />
+                                <span>Copy text</span>
+                              </DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+
+                          <time
+                            v-if="!showInlineMeta(entry)"
+                            :datetime="toIsoString(entry.item.ts)"
+                            class="text-[0.6875rem] text-muted-foreground tabular-nums pl-1 select-none"
+                          >
                             {{ formatTime(entry.item.ts) }}
                           </time>
                         </div>
-                      </div>
-
+                      </template>
                       <time
-                        v-if="!entry.item.is_own && !showInlineMeta(entry)"
+                        v-else-if="!entry.item.is_own && !showInlineMeta(entry)"
                         :datetime="toIsoString(entry.item.ts)"
-                        class="hidden md:inline-block opacity-0 group-hover/msg:opacity-100 transition-opacity duration-150 text-[0.6875rem] text-muted-foreground tabular-nums px-2 pb-1.5 select-none shrink-0"
+                        class="hidden md:inline-block opacity-0 group-hover/msg:opacity-100 transition-opacity duration-150 text-[0.6875rem] text-muted-foreground tabular-nums px-1.5 pb-1.5 select-none shrink-0"
                       >
                         {{ formatTime(entry.item.ts) }}
                       </time>
+                    </div>
+
+                    <div
+                      v-if="entry.item.reactions.length > 0"
+                      class="mt-1 mb-0.5 flex flex-wrap gap-1 max-w-[82%] md:max-w-[min(68%,560px)]"
+                      :class="entry.item.is_own ? 'justify-end' : 'justify-start'"
+                    >
+                      <button
+                        v-for="reaction in entry.item.reactions"
+                        :key="reaction.key"
+                        type="button"
+                        :aria-pressed="reaction.mine"
+                        :aria-label="`Toggle ${reaction.key} reaction, ${reaction.count}`"
+                        :disabled="!isRemoteEvent(entry.item)"
+                        class="relative inline-flex items-center gap-1 h-7 md:h-6 px-2 rounded-full border text-[0.75rem] leading-none tabular-nums transition-colors duration-150 before:content-[''] before:absolute before:-inset-y-2 before:inset-x-0 md:before:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                        :class="
+                          reaction.mine
+                            ? 'bg-accent border-ring/50 text-foreground font-semibold'
+                            : 'bg-sidebar border-border text-muted-foreground hover:bg-row-hover hover:text-foreground'
+                        "
+                        @click="emit('react', entry.item.event_id, reaction.key)"
+                      >
+                        <span>{{ reaction.key }}</span>
+                        <span>{{ reaction.count }}</span>
+                      </button>
                     </div>
                   </div>
                 </template>
@@ -908,8 +1619,45 @@ watch(
         @submit.prevent="handleSend"
       >
         <div class="mx-auto w-full max-w-[820px]">
+          <div
+            v-if="replyTarget || editTarget"
+            class="mb-2 flex items-center justify-between gap-2.5 rounded-[12px] border border-border bg-sidebar px-3 py-2"
+          >
+            <HugeiconsIcon
+              :icon="editTarget ? PencilEdit01Icon : ArrowTurnBackwardIcon"
+              :size="16"
+              :stroke-width="1.75"
+              class="text-accent-text shrink-0"
+              aria-hidden="true"
+            />
+            <div class="min-w-0 flex-1 flex flex-col gap-0.5">
+              <span class="text-[0.75rem] font-semibold leading-tight text-foreground truncate">
+                <template v-if="editTarget">Editing message</template>
+                <template v-else-if="replyTarget">
+                  Replying to {{ replyTarget.is_own ? "yourself" : senderLabel(replyTarget) }}
+                </template>
+              </span>
+              <span class="text-[0.75rem] leading-tight text-muted-foreground truncate">
+                {{ previewForItem((editTarget ?? replyTarget)!) }}
+              </span>
+            </div>
+            <button
+              type="button"
+              :aria-label="editTarget ? 'Cancel edit' : 'Cancel reply'"
+              class="relative inline-flex h-8 w-8 md:h-6 md:w-6 shrink-0 items-center justify-center rounded-[8px] text-muted-foreground hover:bg-row-hover hover:text-foreground before:content-[''] before:absolute before:-inset-1.5 md:before:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              @click="cancelComposerMode"
+            >
+              <HugeiconsIcon
+                :icon="Cancel01Icon"
+                :size="15"
+                :stroke-width="1.75"
+                aria-hidden="true"
+              />
+            </button>
+          </div>
+
           <label for="chat-composer" class="sr-only">
-            Message {{ roomTitle }}
+            {{ editTarget ? "Edit message" : `Message ${roomTitle}` }}
           </label>
           <div
             class="flex items-end gap-2 rounded-[22px] border border-input bg-background pl-4 pr-1.5 py-1.5 transition-colors duration-150 has-[textarea:focus-visible]:border-ring has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-offset-2 has-[textarea:focus-visible]:outline-ring"
@@ -919,7 +1667,7 @@ watch(
               ref="textareaRef"
               v-model="draft"
               rows="1"
-              placeholder="Message"
+              :placeholder="editTarget ? 'Edit message' : 'Message'"
               :disabled="sending"
               class="flex-1 min-w-0 min-h-[36px] md:min-h-[32px] max-h-[120px] resize-none bg-transparent py-[7px] md:py-[6px] text-[0.9375rem] md:text-[0.875rem] leading-[22px] md:leading-[20px] text-foreground placeholder:text-muted-foreground overflow-y-auto focus-visible:outline-none"
               @input="resizeComposer"
@@ -927,7 +1675,7 @@ watch(
             ></textarea>
             <button
               type="submit"
-              aria-label="Send message"
+              :aria-label="editTarget ? 'Save edit' : 'Send message'"
               :disabled="!canSend"
               class="relative inline-flex h-9 w-9 md:h-8 md:w-8 shrink-0 items-center justify-center rounded-full transition-colors duration-150 before:content-[''] before:absolute before:-inset-1 md:before:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
               :class="
@@ -937,7 +1685,7 @@ watch(
               "
             >
               <HugeiconsIcon
-                :icon="ArrowUp02Icon"
+                :icon="editTarget ? Tick02Icon : ArrowUp02Icon"
                 :size="18"
                 :stroke-width="2"
                 aria-hidden="true"
@@ -947,5 +1695,47 @@ watch(
         </div>
       </form>
     </template>
+
+    <Dialog
+      :open="Boolean(deleteTarget)"
+      @update:open="(open) => { if (!open) deleteTarget = null; }"
+    >
+      <DialogContent class="max-w-[400px] gap-4 p-5 sm:p-6">
+        <DialogHeader class="pr-8">
+          <DialogTitle class="text-[1.0625rem] font-semibold tracking-[-0.02em]">
+            Delete message?
+          </DialogTitle>
+          <DialogDescription class="text-[0.8125rem] leading-[1.45] text-muted-foreground">
+            This removes the message from this chat and synced bridges where supported.
+          </DialogDescription>
+        </DialogHeader>
+
+        <p
+          v-if="deleteTarget"
+          class="rounded-[10px] border border-border bg-sidebar px-3 py-2 text-[0.8125rem] leading-[1.4] text-muted-foreground line-clamp-3 [overflow-wrap:anywhere]"
+        >
+          {{ previewForItem(deleteTarget) }}
+        </p>
+
+        <DialogFooter class="flex justify-end gap-2 pt-1">
+          <Button
+            type="button"
+            variant="secondary"
+            class="h-11 md:h-9 px-4"
+            @click="deleteTarget = null"
+          >
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            variant="destructive"
+            class="h-11 md:h-9 px-4 bg-destructive-subtle text-destructive hover:brightness-95"
+            @click="confirmDelete"
+          >
+            Delete
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   </section>
 </template>

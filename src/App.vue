@@ -31,6 +31,9 @@ const {
   clearSelectedRoom,
   loadOlderMessages,
   sendMessage,
+  toggleReaction,
+  editMessage,
+  deleteMessage,
   togglePin,
   toggleArchive,
   toggleMute,
@@ -141,6 +144,9 @@ async function handleSignIn(payload: {
           :error="error"
           @back="clearSelectedRoom"
           @send="sendMessage"
+          @react="toggleReaction"
+          @edit="editMessage"
+          @delete="deleteMessage"
           @load-older="loadOlderMessages"
           @toggle-pin="togglePin"
           @toggle-mute="toggleMute"

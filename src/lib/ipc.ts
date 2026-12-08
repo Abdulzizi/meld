@@ -31,6 +31,19 @@ export interface Folder {
   rooms: string[];
 }
 
+export interface ReplyTo {
+  event_id: string;
+  sender: string;
+  sender_name?: string;
+  preview: string;
+}
+
+export interface ReactionGroup {
+  key: string;
+  count: number;
+  mine: boolean;
+}
+
 export interface TimelineItem {
   event_id: string;
   sender: string;
@@ -47,6 +60,9 @@ export interface TimelineItem {
     | "redacted"
     | "unsupported";
   body?: string;
+  formatted_body?: string;
+  reply_to?: ReplyTo;
+  reactions: ReactionGroup[];
   edited: boolean;
   send_state?: "sending" | "sent" | "failed";
 }
@@ -89,8 +105,44 @@ export function paginateBack(roomId: string): Promise<boolean> {
   return invoke<boolean>("paginate_back", { roomId });
 }
 
-export function sendText(roomId: string, body: string): Promise<void> {
-  return invoke<void>("send_text", { roomId, body });
+export function sendText(
+  roomId: string,
+  body: string,
+  formattedBody?: string,
+  replyTo?: string,
+): Promise<void> {
+  return invoke<void>("send_text", {
+    roomId,
+    body,
+    formattedBody: formattedBody ?? null,
+    replyTo: replyTo ?? null,
+  });
+}
+
+export function sendReaction(
+  roomId: string,
+  eventId: string,
+  key: string,
+): Promise<boolean> {
+  return invoke<boolean>("send_reaction", { roomId, eventId, key });
+}
+
+export function editMessage(
+  roomId: string,
+  eventId: string,
+  body: string,
+  formattedBody?: string,
+): Promise<void> {
+  return invoke<void>("edit_message", {
+    roomId,
+    eventId,
+    body,
+    formattedBody: formattedBody ?? null,
+  });
+}
+
+export function deleteMessage(roomId: string, eventId: string): Promise<void> {
+  return invoke<void>("delete_message", { roomId, eventId });
 }
 
 export function markRead(roomId: string): Promise<void> {

@@ -18,7 +18,10 @@
   --muted-foreground: #5c5c66;
   --bubble-in: #e9e9eb;
   --bubble-in-foreground: #1c1c1e;
+  --bubble-in-link: #0055b8;
+  --bubble-in-code: rgba(0, 0, 0, 0.07);
   --bubble-out-meta: #e6f0ff;
+  --bubble-out-code: rgba(255, 255, 255, 0.18);
   --primary: #0066d6;
   --primary-foreground: #ffffff;
   --accent-text: #0066d6;
@@ -134,7 +137,10 @@
   --muted-foreground: #a1a1aa;
   --bubble-in: #2c2c2e;
   --bubble-in-foreground: #f2f2f7;
+  --bubble-in-link: #6bb6ff;
+  --bubble-in-code: rgba(255, 255, 255, 0.12);
   --bubble-out-meta: #f0f6ff;
+  --bubble-out-code: rgba(255, 255, 255, 0.18);
   --primary: #0a6ce0;
   --primary-foreground: #ffffff;
   --accent-text: #4da3ff;
@@ -301,6 +307,113 @@
 .safe-x {
   padding-left: env(safe-area-inset-left);
   padding-right: env(safe-area-inset-right);
+}
+
+.rich-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.rich-body p {
+  margin: 0;
+}
+
+.rich-body p + p {
+  margin-top: 0.375rem;
+}
+
+.rich-body a {
+  color: var(--bubble-in-link);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-thickness: 1px;
+  overflow-wrap: anywhere;
+}
+
+.rich-body-own a {
+  color: var(--primary-foreground);
+}
+
+.rich-body strong,
+.rich-body b {
+  font-weight: 600;
+}
+
+.rich-body em,
+.rich-body i {
+  font-style: italic;
+}
+
+.rich-body del,
+.rich-body s {
+  text-decoration: line-through;
+}
+
+.rich-body u {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.rich-body code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.84em;
+  padding: 0.08em 0.35em;
+  border-radius: 5px;
+  background-color: var(--bubble-in-code);
+}
+
+.rich-body-own code {
+  background-color: var(--bubble-out-code);
+}
+
+.rich-body pre {
+  margin: 0.375rem 0;
+  padding: 0.5rem 0.65rem;
+  border-radius: 10px;
+  background-color: var(--bubble-in-code);
+  overflow-x: auto;
+  white-space: pre;
+  max-width: 100%;
+}
+
+.rich-body-own pre {
+  background-color: var(--bubble-out-code);
+}
+
+.rich-body pre code {
+  padding: 0;
+  border-radius: 0;
+  background-color: transparent;
+}
+
+.rich-body blockquote {
+  margin: 0.25rem 0;
+  padding-left: 0.625rem;
+  border-left: 2px solid currentColor;
+}
+
+.rich-body ul,
+.rich-body ol {
+  margin: 0.25rem 0;
+  padding-left: 1.25rem;
+  white-space: normal;
+}
+
+.rich-body ul {
+  list-style-type: disc;
+}
+
+.rich-body ol {
+  list-style-type: decimal;
+}
+
+.rich-body li + li {
+  margin-top: 0.125rem;
+}
+
+.reply-flash {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
 }
 
 @media (prefers-reduced-motion: reduce) {
