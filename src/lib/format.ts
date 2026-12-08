@@ -1,9 +1,68 @@
 import type { IconSvgObject } from "@hugeicons/vue";
+import Alert02Icon from "@hugeicons/core-free-icons/Alert02Icon";
+import AlertCircleIcon from "@hugeicons/core-free-icons/AlertCircleIcon";
 import BubbleChatIcon from "@hugeicons/core-free-icons/BubbleChatIcon";
+import Call02Icon from "@hugeicons/core-free-icons/Call02Icon";
+import CheckmarkCircle02Icon from "@hugeicons/core-free-icons/CheckmarkCircle02Icon";
 import DiscordIcon from "@hugeicons/core-free-icons/DiscordIcon";
+import InformationCircleIcon from "@hugeicons/core-free-icons/InformationCircleIcon";
+import LockIcon from "@hugeicons/core-free-icons/LockIcon";
+import LockOpenIcon from "@hugeicons/core-free-icons/LockOpenIcon";
 import TelegramIcon from "@hugeicons/core-free-icons/TelegramIcon";
+import Video01Icon from "@hugeicons/core-free-icons/Video01Icon";
 import WhatsappIcon from "@hugeicons/core-free-icons/WhatsappIcon";
 import type { Network, TimelineItem } from "./ipc";
+
+export type NoticeTone = "default" | "warning" | "error" | "success";
+
+export interface NoticePresentation {
+  icon: IconSvgObject | null;
+  tone: NoticeTone;
+  text: string;
+  html?: string;
+}
+
+const NOTICE_PREFIX_RULES: ReadonlyArray<{
+  pattern: RegExp;
+  icon: IconSvgObject;
+  tone: NoticeTone;
+}> = [
+  { pattern: /^\s*\u26A0\uFE0F?\s*/, icon: Alert02Icon, tone: "warning" },
+  { pattern: /^\s*(?:\u274C|\u2716\uFE0F?|\u{1F6AB})\s*/u, icon: AlertCircleIcon, tone: "error" },
+  { pattern: /^\s*(?:\u2705|\u2714\uFE0F?)\s*/, icon: CheckmarkCircle02Icon, tone: "success" },
+  { pattern: /^\s*\u2139\uFE0F?\s*/, icon: InformationCircleIcon, tone: "default" },
+  { pattern: /^\s*\u{1F4DE}\s*/u, icon: Call02Icon, tone: "default" },
+  { pattern: /^\s*\u{1F4F9}\s*/u, icon: Video01Icon, tone: "default" },
+  { pattern: /^\s*\u{1F512}\s*/u, icon: LockIcon, tone: "default" },
+  { pattern: /^\s*\u{1F513}\s*/u, icon: LockOpenIcon, tone: "default" },
+];
+
+export function parseNoticePresentation(
+  body?: string,
+  formattedBody?: string,
+): NoticePresentation {
+  const raw = body ?? "";
+  for (const rule of NOTICE_PREFIX_RULES) {
+    if (rule.pattern.test(raw)) {
+      const text = raw.replace(rule.pattern, "");
+      const tone: NoticeTone =
+        rule.tone === "warning" &&
+        /(not bridged|failed|unsupported|rejected|error)/i.test(text)
+          ? "error"
+          : rule.tone;
+      let html = formattedBody;
+      if (html) {
+        const htmlPattern = new RegExp(
+          `^((?:\\s*<(?:p|span|div|strong|b|em|i)(?:\\s[^>]*)?>)*)${rule.pattern.source.slice(1)}`,
+          rule.pattern.flags,
+        );
+        html = html.replace(htmlPattern, "$1");
+      }
+      return { icon: rule.icon, tone, text, html };
+    }
+  }
+  return { icon: null, tone: "default", text: raw, html: formattedBody };
+}
 
 export type ViewFilter =
   | { kind: "all" }

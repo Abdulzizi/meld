@@ -3,6 +3,7 @@ pub mod media;
 pub mod session;
 pub mod sync;
 pub mod timeline;
+pub mod voice;
 
 use std::{
     collections::{HashMap, HashSet},

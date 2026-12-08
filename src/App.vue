@@ -20,6 +20,8 @@ const {
   error,
   selectedRoomId,
   selectedRoom,
+  roomCapabilities,
+  capabilitiesLoading,
   timelineItems,
   typingUsers,
   timelineLoading,
@@ -145,6 +147,8 @@ async function handleSignIn(payload: {
       >
         <ChatPane
           :room="selectedRoom"
+          :capabilities="roomCapabilities"
+          :capabilities-loading="capabilitiesLoading"
           :items="timelineItems"
           :typing-users="typingUsers"
           :sync-state="syncState"

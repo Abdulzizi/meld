@@ -21,6 +21,7 @@ pub fn run() {
             commands::restore_session,
             commands::rooms_snapshot,
             commands::open_room,
+            commands::get_room_capabilities,
             commands::paginate_back,
             commands::send_text,
             commands::send_reaction,

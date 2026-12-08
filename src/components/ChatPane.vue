@@ -19,6 +19,7 @@ import Folder01Icon from "@hugeicons/core-free-icons/Folder01Icon";
 import FolderAddIcon from "@hugeicons/core-free-icons/FolderAddIcon";
 import Image01Icon from "@hugeicons/core-free-icons/Image01Icon";
 import Mic01Icon from "@hugeicons/core-free-icons/Mic01Icon";
+import MicOff01Icon from "@hugeicons/core-free-icons/MicOff01Icon";
 import MoreHorizontalIcon from "@hugeicons/core-free-icons/MoreHorizontalIcon";
 import Notification01Icon from "@hugeicons/core-free-icons/Notification01Icon";
 import NotificationOff01Icon from "@hugeicons/core-free-icons/NotificationOff01Icon";
@@ -45,6 +46,7 @@ import {
   prepareVoiceRecording,
   type Folder,
   type ReplyTo,
+  type RoomCapabilities,
   type RoomSummary,
   type SyncStateEvent,
   type TimelineItem,
@@ -55,6 +57,7 @@ import {
   formatDateDivider,
   formatTime,
   networkLabel,
+  parseNoticePresentation,
   senderLabel,
   toEpochMs,
 } from "@/lib/format";
@@ -119,6 +122,8 @@ const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🙏"] as co
 
 const props = defineProps<{
   room: RoomSummary | null;
+  capabilities?: RoomCapabilities | null;
+  capabilitiesLoading?: boolean;
   items: TimelineItem[];
   typingUsers: TypingUser[];
   syncState: SyncStateEvent;
@@ -335,8 +340,26 @@ const roomSubtitle = computed(() => {
   return parts.join(" · ");
 });
 
+const canSendMessages = computed(
+  () => props.capabilities?.can_send_messages ?? true,
+);
+
+const voiceUnsupportedReason = computed<string | null>(() => {
+  if (!props.capabilities) {
+    return null;
+  }
+  if (!props.capabilities.can_send_voice) {
+    return (
+      props.capabilities.voice_unsupported_reason ||
+      "Voice notes are not supported in this chat."
+    );
+  }
+  return null;
+});
+
 const canSend = computed(
   () =>
+    canSendMessages.value &&
     !props.sending &&
     (draft.value.trim().length > 0 || pendingFile.value !== null),
 );
@@ -380,6 +403,13 @@ async function beginVoiceRecording(): Promise<void> {
   if (recordingBusy.value || recordingState.value !== "idle" || props.sending || !props.room) {
     return;
   }
+  if (voiceUnsupportedReason.value) {
+    attachmentError.value = voiceUnsupportedReason.value;
+    return;
+  }
+  if (props.capabilitiesLoading) {
+    return;
+  }
   recordingBusy.value = true;
   attachmentError.value = null;
   try {
@@ -401,7 +431,7 @@ async function beginVoiceRecording(): Promise<void> {
     await startRecording({
       outputPath,
       quality: "medium",
-      maxDuration: 300,
+      maxDuration: props.capabilities?.max_voice_duration_secs ?? 300,
     });
     recordingAccumulatedMs = 0;
     recordingStartedAt = Date.now();
@@ -733,6 +763,13 @@ function bubbleSurfaceClass(item: TimelineItem): string {
     return "bg-primary text-primary-foreground px-3.5 py-2";
   }
   return "bg-bubble-in text-bubble-in-foreground px-3.5 py-2";
+}
+
+function noticeSurfaceClass(tone: "default" | "warning" | "error" | "success"): string {
+  if (tone === "error") {
+    return "border-destructive/25 bg-destructive-subtle text-destructive";
+  }
+  return "border-border bg-sidebar text-muted-foreground";
 }
 
 function mediaDescriptor(kind: TimelineItem["kind"]): MediaDescriptor {
@@ -1612,10 +1649,31 @@ watch(
                   <div
                     v-if="entry.item.kind === 'notice'"
                     :data-event-id="entry.item.event_id"
-                    class="rich-body max-w-[min(86%,520px)] mx-auto my-2 rounded-[14px] border border-border bg-sidebar px-3.5 py-2 text-[0.8125rem] leading-[1.4] text-muted-foreground"
-                    :class="flashedEventId === entry.item.event_id ? 'reply-flash' : undefined"
-                    v-html="renderRichMessage(entry.item.body, entry.item.formatted_body, false)"
-                  />
+                    class="max-w-[min(86%,520px)] mx-auto my-2 flex items-start gap-2 rounded-[14px] border px-3.5 py-2 text-[0.8125rem] leading-[1.4]"
+                    :class="[
+                      noticeSurfaceClass(parseNoticePresentation(entry.item.body, entry.item.formatted_body).tone),
+                      flashedEventId === entry.item.event_id ? 'reply-flash' : undefined,
+                    ]"
+                  >
+                    <HugeiconsIcon
+                      v-if="parseNoticePresentation(entry.item.body, entry.item.formatted_body).icon"
+                      :icon="parseNoticePresentation(entry.item.body, entry.item.formatted_body).icon!"
+                      :size="15"
+                      :stroke-width="1.8"
+                      class="mt-0.5 shrink-0"
+                      aria-hidden="true"
+                    />
+                    <div
+                      class="rich-body min-w-0"
+                      v-html="
+                        renderRichMessage(
+                          parseNoticePresentation(entry.item.body, entry.item.formatted_body).text,
+                          parseNoticePresentation(entry.item.body, entry.item.formatted_body).html,
+                          false,
+                        )
+                      "
+                    />
+                  </div>
 
                   <div
                     v-else
@@ -2528,7 +2586,22 @@ watch(
             }}
           </label>
           <div
-            v-if="recordingState !== 'idle'"
+            v-if="!canSendMessages"
+            role="status"
+            class="flex items-center justify-center gap-2 rounded-[18px] border border-border bg-sidebar px-3.5 py-2.5 text-[0.8125rem] text-muted-foreground"
+          >
+            <HugeiconsIcon
+              :icon="AlertCircleIcon"
+              :size="15"
+              :stroke-width="1.75"
+              class="shrink-0"
+              aria-hidden="true"
+            />
+            <span>{{ voiceUnsupportedReason || "You cannot send messages in this chat." }}</span>
+          </div>
+
+          <div
+            v-else-if="recordingState !== 'idle'"
             class="flex items-center gap-2 rounded-[22px] border border-destructive/40 bg-background px-1.5 py-1.5"
           >
             <button
@@ -2632,22 +2705,33 @@ watch(
               @keydown="handleKeydown"
               @paste="handlePaste"
             ></textarea>
-            <button
-              v-if="showMicButton"
-              type="button"
-              aria-label="Record voice note"
-              title="Record voice note"
-              :disabled="sending || recordingBusy"
-              class="relative inline-flex h-9 w-9 md:h-8 md:w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-all duration-150 motion-safe:active:scale-95 hover:bg-row-hover hover:text-foreground before:content-[''] before:absolute before:-inset-1 md:before:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
-              @click="beginVoiceRecording"
-            >
-              <HugeiconsIcon
-                :icon="Mic01Icon"
-                :size="18"
-                :stroke-width="1.75"
-                aria-hidden="true"
-              />
-            </button>
+            <Tooltip v-if="showMicButton">
+              <TooltipTrigger as-child>
+                <button
+                  type="button"
+                  :aria-label="voiceUnsupportedReason || 'Record voice note'"
+                  :aria-disabled="voiceUnsupportedReason ? 'true' : undefined"
+                  :disabled="sending || recordingBusy || Boolean(capabilitiesLoading)"
+                  class="relative inline-flex h-9 w-9 md:h-8 md:w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-all duration-150 before:content-[''] before:absolute before:-inset-1 md:before:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
+                  :class="
+                    voiceUnsupportedReason
+                      ? 'opacity-45 hover:bg-row-hover/60'
+                      : 'motion-safe:active:scale-95 hover:bg-row-hover hover:text-foreground'
+                  "
+                  @click="beginVoiceRecording"
+                >
+                  <HugeiconsIcon
+                    :icon="voiceUnsupportedReason ? MicOff01Icon : Mic01Icon"
+                    :size="18"
+                    :stroke-width="1.75"
+                    aria-hidden="true"
+                  />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="top">
+                {{ voiceUnsupportedReason || "Record voice note" }}
+              </TooltipContent>
+            </Tooltip>
             <button
               v-else
               type="submit"

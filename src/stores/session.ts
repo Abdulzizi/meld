@@ -5,6 +5,7 @@ import {
   deleteMessage as ipcDeleteMessage,
   editMessage as ipcEditMessage,
   getFolders,
+  getRoomCapabilities,
   login,
   logout,
   markRead,
@@ -27,6 +28,7 @@ import {
   setRoomPinned,
   setTyping as ipcSetTyping,
   type Folder,
+  type RoomCapabilities,
   type RoomSummary,
   type Session,
   type SyncStateEvent,
@@ -52,6 +54,8 @@ const submitting = ref(false);
 const error = ref<string | null>(null);
 
 const selectedRoomId = ref<string | null>(null);
+const roomCapabilities = ref<RoomCapabilities | null>(null);
+const capabilitiesLoading = ref(false);
 const timelineItems = ref<TimelineItem[]>([]);
 const typingUsers = ref<TypingUser[]>([]);
 const timelineLoading = ref(false);
@@ -212,6 +216,8 @@ async function signOut(): Promise<void> {
     rooms.value = [];
     folders.value = [];
     selectedRoomId.value = null;
+    roomCapabilities.value = null;
+    capabilitiesLoading.value = false;
     timelineItems.value = [];
     typingUsers.value = [];
     syncState.value = { state: "offline" };
@@ -227,11 +233,26 @@ async function selectRoom(roomId: string): Promise<void> {
     return;
   }
   selectedRoomId.value = roomId;
+  roomCapabilities.value = null;
+  capabilitiesLoading.value = true;
   timelineItems.value = [];
   typingUsers.value = [];
   timelineLoading.value = true;
   reachedStart.value = false;
   error.value = null;
+
+  void getRoomCapabilities(roomId)
+    .then((caps) => {
+      if (selectedRoomId.value === roomId) {
+        roomCapabilities.value = caps;
+      }
+    })
+    .catch(() => {})
+    .finally(() => {
+      if (selectedRoomId.value === roomId) {
+        capabilitiesLoading.value = false;
+      }
+    });
 
   try {
     const items = await openRoom(roomId, 40);
@@ -252,6 +273,8 @@ async function selectRoom(roomId: string): Promise<void> {
 
 function clearSelectedRoom(): void {
   selectedRoomId.value = null;
+  roomCapabilities.value = null;
+  capabilitiesLoading.value = false;
   timelineItems.value = [];
   typingUsers.value = [];
   timelineLoading.value = false;
@@ -592,6 +615,8 @@ export function useSessionStore() {
     error,
     selectedRoomId,
     selectedRoom,
+    roomCapabilities,
+    capabilitiesLoading,
     timelineItems,
     typingUsers,
     timelineLoading,

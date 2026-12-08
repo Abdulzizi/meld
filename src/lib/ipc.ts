@@ -24,6 +24,13 @@ export interface RoomSummary {
   last_ts?: number;
 }
 
+export interface RoomCapabilities {
+  can_send_messages: boolean;
+  can_send_voice: boolean;
+  voice_unsupported_reason?: string;
+  max_voice_duration_secs?: number;
+}
+
 export interface Folder {
   id: string;
   name: string;
@@ -196,6 +203,10 @@ export function roomsSnapshot(): Promise<RoomSummary[]> {
 
 export function openRoom(roomId: string, limit?: number): Promise<TimelineItem[]> {
   return invoke<TimelineItem[]>("open_room", { roomId, limit });
+}
+
+export function getRoomCapabilities(roomId: string): Promise<RoomCapabilities> {
+  return invoke<RoomCapabilities>("get_room_capabilities", { roomId });
 }
 
 export function paginateBack(roomId: string): Promise<boolean> {

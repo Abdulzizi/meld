@@ -35,6 +35,7 @@ use tokio::sync::{Mutex, RwLock};
 
 use crate::{
     core::{
+        bridge::probe_room_capabilities,
         media::{fetch_media_bytes, percent_decode, MAX_UPLOAD_BYTES},
         session::{
             build_client, clear_persisted_data, clear_store_and_bridge_cache,
@@ -44,9 +45,10 @@ use crate::{
         start_active_session,
         sync::collect_joined_summaries,
         timeline::{open_room_timeline, ActiveTimeline},
+        voice::encode_voice_file,
         AppState,
     },
-    dto::{Folder, Network, RoomSummary, Session, TimelineItem},
+    dto::{Folder, Network, RoomCapabilities, RoomSummary, Session, TimelineItem},
 };
 
 const FOLDERS_EVENT_TYPE: &str = "org.meld.folders";
@@ -513,16 +515,32 @@ fn voice_tmp_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
 }
 
 fn resolve_voice_tmp_file(app: &AppHandle, file_path: &str) -> Result<std::path::PathBuf, String> {
-    let base_dir = voice_tmp_dir(app)?
-        .canonicalize()
-        .map_err(|e| format!("voice dir error: {e}"))?;
     let candidate = std::path::PathBuf::from(file_path)
         .canonicalize()
         .map_err(|_| "recorded voice file not found".to_owned())?;
-    if !candidate.starts_with(&base_dir) || !candidate.is_file() {
+    if !candidate.is_file() {
         return Err("invalid voice recording path".to_owned());
     }
-    Ok(candidate)
+
+    let voice_dir = voice_tmp_dir(app)?
+        .canonicalize()
+        .map_err(|e| format!("voice dir error: {e}"))?;
+    if candidate.starts_with(&voice_dir) {
+        return Ok(candidate);
+    }
+
+    if let Ok(cache_dir) = app.path().app_cache_dir()
+        && let Ok(canon_cache) = cache_dir.canonicalize()
+        && candidate.starts_with(&canon_cache)
+        && candidate
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with("voice_"))
+    {
+        return Ok(candidate);
+    }
+
+    Err("invalid voice recording path".to_owned())
 }
 
 fn cleanup_stale_voice_files(dir: &std::path::Path) {
@@ -542,84 +560,18 @@ fn cleanup_stale_voice_files(dir: &std::path::Path) {
     }
 }
 
-fn infer_audio_mime(path: &std::path::Path) -> (mime::Mime, String) {
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(str::to_ascii_lowercase)
-        .unwrap_or_else(|| "wav".to_owned());
-    let (mime_str, normalized_ext) = match ext.as_str() {
-        "m4a" | "mp4" | "aac" => ("audio/mp4", "m4a"),
-        "ogg" | "oga" | "opus" => ("audio/ogg", "ogg"),
-        "mp3" => ("audio/mpeg", "mp3"),
-        "webm" => ("audio/webm", "webm"),
-        _ => ("audio/wav", "wav"),
+#[tauri::command]
+pub async fn get_room_capabilities(
+    state: State<'_, AppState>,
+    room_id: String,
+) -> Result<RoomCapabilities, String> {
+    let (client, bridge_cache, _) = active_handles(&state).await?;
+    let room = resolve_room(&client, &room_id)?;
+    let network = {
+        let cache = bridge_cache.read().await;
+        cache.get(&room_id).copied().unwrap_or(Network::Matrix)
     };
-    let parsed = mime_str.parse().unwrap_or(mime::APPLICATION_OCTET_STREAM);
-    let ts = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    (parsed, format!("voice-{ts}.{normalized_ext}"))
-}
-
-fn extract_wav_waveform(bytes: &[u8], bars: usize) -> Option<Vec<f32>> {
-    if bytes.len() < 44 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" || bars == 0 {
-        return None;
-    }
-    let mut offset = 12usize;
-    let mut audio_format = 0u16;
-    let mut bits_per_sample = 0u16;
-    let mut data_slice: Option<&[u8]> = None;
-    while offset + 8 <= bytes.len() {
-        let id = &bytes[offset..offset + 4];
-        let size = u32::from_le_bytes(bytes[offset + 4..offset + 8].try_into().ok()?) as usize;
-        offset += 8;
-        let end = offset.saturating_add(size).min(bytes.len());
-        if id == b"fmt " && end - offset >= 16 {
-            audio_format = u16::from_le_bytes(bytes[offset..offset + 2].try_into().ok()?);
-            bits_per_sample = u16::from_le_bytes(bytes[offset + 14..offset + 16].try_into().ok()?);
-        } else if id == b"data" {
-            data_slice = Some(&bytes[offset..end]);
-            break;
-        }
-        offset = end + (size % 2);
-    }
-    let pcm = data_slice?;
-    let mut amps: Vec<f32> = Vec::new();
-    match (audio_format, bits_per_sample) {
-        (1, 16) => {
-            let step = ((pcm.len() / 2) / 1600).max(1);
-            let mut i = 0;
-            while i + 1 < pcm.len() {
-                let s = i16::from_le_bytes([pcm[i], pcm[i + 1]]) as f32 / 32768.0;
-                amps.push(s.abs());
-                i += step * 2;
-            }
-        }
-        (3, 32) => {
-            let step = ((pcm.len() / 4) / 1600).max(1);
-            let mut i = 0;
-            while i + 3 < pcm.len() {
-                let s = f32::from_le_bytes([pcm[i], pcm[i + 1], pcm[i + 2], pcm[i + 3]]);
-                amps.push(s.abs().min(1.0));
-                i += step * 4;
-            }
-        }
-        _ => return None,
-    }
-    if amps.is_empty() {
-        return None;
-    }
-    let peak = amps.iter().copied().fold(0.0f32, f32::max).max(0.01);
-    let mut out = Vec::with_capacity(bars);
-    for idx in 0..bars {
-        let start = idx * amps.len() / bars;
-        let end = (((idx + 1) * amps.len()) / bars).max(start + 1).min(amps.len());
-        let bucket = amps[start..end].iter().copied().fold(0.0f32, f32::max);
-        out.push((bucket / peak).clamp(0.04, 1.0));
-    }
-    Some(out)
+    Ok(probe_room_capabilities(&client, &room, network).await)
 }
 
 #[tauri::command]
@@ -655,23 +607,37 @@ pub async fn send_voice_note(
     reply_to: Option<String>,
 ) -> Result<(), String> {
     let path = resolve_voice_tmp_file(&app, &file_path)?;
-    let bytes = std::fs::read(&path).map_err(|e| format!("could not read voice recording: {e}"))?;
+    let (client, bridge_cache, active_timeline) = active_handles(&state).await?;
+    let room = resolve_room(&client, &room_id)?;
+    let network = {
+        let cache = bridge_cache.read().await;
+        cache.get(&room_id).copied().unwrap_or(Network::Matrix)
+    };
+    let caps = probe_room_capabilities(&client, &room, network).await;
+    if !caps.can_send_voice {
+        let _ = std::fs::remove_file(&path);
+        return Err(caps
+            .voice_unsupported_reason
+            .unwrap_or_else(|| "Voice notes are not supported in this chat.".to_owned()));
+    }
+
+    let encode_path = path.clone();
+    let encoded_res =
+        tokio::task::spawn_blocking(move || encode_voice_file(&encode_path, duration_ms))
+            .await
+            .map_err(|e| format!("voice encoding task failed: {e}"))?;
     let _ = std::fs::remove_file(&path);
-    if bytes.is_empty() {
+    let encoded = encoded_res?;
+
+    if encoded.bytes.is_empty() {
         return Err("voice recording is empty".to_owned());
     }
-    if bytes.len() > MAX_UPLOAD_BYTES {
+    if encoded.bytes.len() > MAX_UPLOAD_BYTES {
         return Err("voice recording exceeds the 24 MB homeserver limit".to_owned());
     }
 
-    let (mime_type, filename) = infer_audio_mime(&path);
-    let waveform = if mime_type.subtype().as_str() == "wav" {
-        extract_wav_waveform(&bytes, 48)
-    } else {
-        None
-    };
-    let size = UInt::try_from(bytes.len() as u64).ok();
-    let duration = (duration_ms > 0).then(|| Duration::from_millis(duration_ms));
+    let size = UInt::try_from(encoded.bytes.len() as u64).ok();
+    let duration = (encoded.duration_ms > 0).then(|| Duration::from_millis(encoded.duration_ms));
     let in_reply_to = match reply_to.filter(|s| !s.trim().is_empty()) {
         Some(reply_id) => Some(
             reply_id
@@ -685,16 +651,22 @@ pub async fn send_voice_note(
         info: Some(AttachmentInfo::Voice(BaseAudioInfo {
             duration,
             size,
-            waveform,
+            waveform: encoded.waveform,
         })),
         in_reply_to,
         ..Default::default()
     };
 
-    let (_, _, active_timeline) = active_handles(&state).await?;
     let timeline = require_active_timeline(&active_timeline, &room_id).await?;
     timeline
-        .send_attachment(AttachmentSource::Data { bytes, filename }, mime_type, config)
+        .send_attachment(
+            AttachmentSource::Data {
+                bytes: encoded.bytes,
+                filename: encoded.filename,
+            },
+            encoded.mime_type,
+            config,
+        )
         .await
         .map_err(|e| e.to_string())?;
 

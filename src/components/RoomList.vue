@@ -46,6 +46,7 @@ import {
   formatTimestamp,
   networkIcon,
   networkLabel,
+  parseNoticePresentation,
   type ViewFilter,
 } from "@/lib/format";
 import type { Folder, Network, RoomSummary, SyncStateEvent } from "@/lib/ipc";
@@ -723,9 +724,24 @@ function resetFilters(): void {
                   class="flex min-h-[1.25rem] min-w-0 items-center justify-between gap-2"
                 >
                   <span
-                    class="min-w-0 flex-1 truncate text-[0.8125rem] leading-[1.35] text-muted-foreground md:group-hover:pr-7 md:group-focus-within:pr-7 md:group-has-[[data-state=open]]:pr-7 [@media(hover:none)]:pr-0"
+                    class="flex min-w-0 flex-1 items-center gap-1 text-[0.8125rem] leading-[1.35] text-muted-foreground md:group-hover:pr-7 md:group-focus-within:pr-7 md:group-has-[[data-state=open]]:pr-7 [@media(hover:none)]:pr-0"
                   >
-                    {{ room.last_preview || "" }}
+                    <HugeiconsIcon
+                      v-if="parseNoticePresentation(room.last_preview).icon"
+                      :icon="parseNoticePresentation(room.last_preview).icon!"
+                      :size="13"
+                      :stroke-width="1.8"
+                      class="shrink-0"
+                      :class="
+                        parseNoticePresentation(room.last_preview).tone === 'error'
+                          ? 'text-destructive'
+                          : undefined
+                      "
+                      aria-hidden="true"
+                    />
+                    <span class="min-w-0 truncate">
+                      {{ parseNoticePresentation(room.last_preview).text }}
+                    </span>
                   </span>
                   <span
                     v-if="room.unread_count > 0"

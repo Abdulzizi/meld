@@ -36,6 +36,16 @@ pub struct RoomSummary {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RoomCapabilities {
+    pub can_send_messages: bool,
+    pub can_send_voice: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voice_unsupported_reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_voice_duration_secs: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Folder {
     pub id: String,
     pub name: String,
