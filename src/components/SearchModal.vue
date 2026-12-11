@@ -344,7 +344,7 @@ onUnmounted(() => {
           role="status"
           class="flex h-[160px] items-center justify-center text-[0.8125rem] text-muted-foreground"
         >
-          Searching messages...
+          Searching messages…
         </div>
 
         <div
@@ -426,7 +426,7 @@ onUnmounted(() => {
               :disabled="loadingMore"
               @click="runSearch(true)"
             >
-              {{ loadingMore ? "Loading more..." : "Load more results" }}
+              {{ loadingMore ? "Loading more…" : "Load more results" }}
             </Button>
           </li>
         </ul>

@@ -2,7 +2,10 @@ use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
     pin::pin,
-    sync::Arc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     time::Duration,
 };
 
@@ -14,20 +17,22 @@ use matrix_sdk::{
         room::message::{MessageType, SyncRoomMessageEvent},
         AnyMessageLikeEventContent, AnySyncMessageLikeEvent, AnySyncTimelineEvent,
     },
-    Client, Room, RoomState,
+    Client, Room, RoomState, SessionChange,
 };
 use matrix_sdk_ui::{
     eyeball_im::Vector,
     room_list_service::RoomListItem,
     sync_service::{State, SyncService},
 };
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::{
-    sync::{mpsc, Mutex, RwLock},
+    sync::{broadcast::error::RecvError, mpsc, Mutex, RwLock},
     task::JoinHandle,
 };
 
-use crate::dto::{Network, RoomSummary, SyncStateEvent};
+use crate::dto::{Network, RoomSummary, SessionExpiredEvent, SyncStateEvent};
+
+use super::{session::clear_persisted_data, AppState};
 
 use super::bridge::{probe_room_network, save_bridge_cache};
 
@@ -180,7 +185,8 @@ pub async fn collect_joined_summaries(
 pub fn spawn_sync_state_watcher(
     app: AppHandle,
     client: Client,
-    sync_service: &SyncService,
+    sync_service: Arc<SyncService>,
+    foreground: Arc<AtomicBool>,
 ) -> JoinHandle<()> {
     let mut state_sub = sync_service.state();
 
@@ -191,12 +197,65 @@ pub fn spawn_sync_state_watcher(
         }
         let _ = app.emit("sync_state", map_sync_state(initial_state));
 
+        let mut backoff = Duration::from_secs(1);
         while let Some(state) = state_sub.next().await {
+            let restart = matches!(state, State::Error(_) | State::Terminated);
             if matches!(state, State::Running) {
+                backoff = Duration::from_secs(1);
                 client.send_queue().set_enabled(true).await;
             }
             let payload = map_sync_state(state);
             let _ = app.emit("sync_state", payload);
+
+            if restart {
+                tokio::time::sleep(backoff).await;
+                backoff = (backoff * 2).min(Duration::from_secs(60));
+                if foreground.load(Ordering::Relaxed) {
+                    sync_service.start().await;
+                }
+            }
+        }
+    })
+}
+
+pub fn spawn_session_watcher(app: AppHandle, client: Client) -> JoinHandle<()> {
+    let mut changes = client.subscribe_to_session_changes();
+
+    tokio::spawn(async move {
+        loop {
+            match changes.recv().await {
+                Ok(SessionChange::UnknownToken(data)) => {
+                    tokio::spawn(async move {
+                        let state = app.state::<AppState>();
+                        let active = {
+                            let mut guard = state.active.lock().await;
+                            let same = guard.as_ref().is_some_and(|a| {
+                                a.client.user_id() == client.user_id()
+                                    && a.client.device_id() == client.device_id()
+                            });
+                            if same {
+                                guard.take()
+                            } else {
+                                None
+                            }
+                        };
+                        let Some(active) = active else {
+                            return;
+                        };
+                        active.shutdown().await;
+                        let _ = clear_persisted_data(&state.data_dir);
+                        let _ = app.emit(
+                            "session_expired",
+                            SessionExpiredEvent {
+                                soft_logout: data.soft_logout,
+                            },
+                        );
+                    });
+                    break;
+                }
+                Ok(_) | Err(RecvError::Lagged(_)) => {}
+                Err(RecvError::Closed) => break,
+            }
         }
     })
 }

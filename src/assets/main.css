@@ -38,6 +38,8 @@
   --status-ok: #1e8e3e;
   --status-idle: #73737d;
   --shadow-float: 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 12px 32px rgba(0, 0, 0, 0.12), 0 2px 6px rgba(0, 0, 0, 0.05);
+  --shadow-raised: 0 1px 3px rgba(0, 0, 0, 0.08);
+  --shadow-media: 0 20px 60px rgba(0, 0, 0, 0.6);
   --wa-bg: #e2f7ea;
   --wa-text: #116d32;
   --tg-bg: #e1f3fc;
@@ -221,6 +223,8 @@
   --color-status-ok: var(--status-ok);
   --color-status-idle: var(--status-idle);
   --shadow-float: var(--shadow-float);
+  --shadow-raised: var(--shadow-raised);
+  --shadow-media: var(--shadow-media);
   --radius-control: var(--radius-control);
   --radius-surface: var(--radius-surface);
   --radius-bubble: var(--radius-bubble);
@@ -513,6 +517,77 @@
 .meld-bar-leave-to {
   opacity: 0;
   transform: translate3d(0, 6px, 0);
+}
+
+@keyframes meld-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.meld-fade-in {
+  animation: meld-fade-in var(--dur-base) var(--ease-out-expo) both;
+}
+
+@keyframes meld-react-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes meld-react-bump {
+  0% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(1.12);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.meld-toast-enter-active,
+.meld-toast-leave-active {
+  transition:
+    opacity var(--dur-fast) var(--ease-out-expo),
+    transform var(--dur-fast) var(--ease-out-expo);
+}
+
+.meld-toast-enter-from,
+.meld-toast-leave-to {
+  opacity: 0;
+  transform: translate3d(0, 6px, 0);
+}
+
+.meld-toast-leave-active {
+  position: absolute;
+}
+
+.meld-toast-move {
+  transition: transform var(--dur-fast) var(--ease-out-expo);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .meld-react-pop {
+    animation: meld-react-pop var(--dur-base) var(--ease-out-expo) both;
+  }
+
+  .meld-react-bump {
+    animation: meld-react-bump var(--dur-base) var(--ease-out-expo) both;
+  }
 }
 
 .meld-drawer-enter-active,

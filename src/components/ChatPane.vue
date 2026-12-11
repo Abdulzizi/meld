@@ -69,6 +69,8 @@ import {
   MAX_UPLOAD_BYTES,
 } from "@/lib/media";
 import { renderRichMessage, stripReplyFallback } from "@/lib/richtext";
+import { showToast, warnQuiet } from "@/lib/toast";
+import { getDraft, setDraft } from "@/stores/session";
 import MediaLightbox from "./MediaLightbox.vue";
 import MediaMessage from "./MediaMessage.vue";
 import RoomAvatar from "./RoomAvatar.vue";
@@ -160,7 +162,7 @@ const emit = defineEmits<{
   (e: "open-accounts"): void;
 }>();
 
-const draft = ref("");
+const draft = ref(props.room ? getDraft(props.room.room_id) : "");
 const scroller = ref<HTMLElement | null>(null);
 const textareaRef = ref<HTMLTextAreaElement | null>(null);
 const fileInputRef = ref<HTMLInputElement | null>(null);
@@ -183,6 +185,7 @@ const recordingBusy = ref(false);
 const recordingMs = ref(0);
 const dragActive = ref(false);
 const flashedEventId = ref<string | null>(null);
+const reactionMotion = ref(new Map<string, "pop" | "bump">());
 
 let recordingTimer: number | null = null;
 let recordingStartedAt = 0;
@@ -196,6 +199,10 @@ let lastMarkedEventId: string | null = null;
 let pinnedToBottom = true;
 let pendingAnchor: ScrollAnchor | null = null;
 let flashTimer: number | null = null;
+let reactionSnapshot = new Map<string, number>();
+let reactionSnapshotEvents = new Set<string>();
+let reactionSnapshotRoomId: string | null = null;
+let reactionMotionTimer: number | null = null;
 let dragDepth = 0;
 let autoPaginateBlockedUntil = 0;
 let swipeStartX = 0;
@@ -227,16 +234,16 @@ const typingSubtitle = computed(() => {
     return "";
   }
   if (props.room?.is_dm && list.length === 1) {
-    return "typing...";
+    return "typing…";
   }
   const names = list.map((u) => formatUserLabel(u.user_id, u.display_name));
   if (names.length === 1) {
-    return `${names[0]} is typing...`;
+    return `${names[0]} is typing…`;
   }
   if (names.length === 2) {
-    return `${names[0]} and ${names[1]} are typing...`;
+    return `${names[0]} and ${names[1]} are typing…`;
   }
-  return `${names.length} people are typing...`;
+  return `${names.length} people are typing…`;
 });
 
 const readStatusMap = computed(() => {
@@ -377,7 +384,7 @@ const voiceUnsupportedReason = computed<string | null>(() => {
 const canSend = computed(
   () =>
     canSendMessages.value &&
-    !props.sending &&
+    !(props.sending && pendingFile.value !== null) &&
     (draft.value.trim().length > 0 || pendingFile.value !== null),
 );
 
@@ -411,7 +418,7 @@ function startRecordingClock(): void {
             recordingMs.value = status.durationMs;
           }
         })
-        .catch(() => {});
+        .catch(warnQuiet("recorder status"));
     }
   }, 250);
 }
@@ -509,8 +516,8 @@ async function discardVoiceRecording(): Promise<void> {
       }
     } catch {
       if (fallbackBase) {
-        void discardVoiceNote(`${fallbackBase}.wav`).catch(() => {});
-        void discardVoiceNote(`${fallbackBase}.m4a`).catch(() => {});
+        void discardVoiceNote(`${fallbackBase}.wav`).catch(warnQuiet("discard voice note"));
+        void discardVoiceNote(`${fallbackBase}.m4a`).catch(warnQuiet("discard voice note"));
       }
     }
   }
@@ -972,6 +979,25 @@ function jumpToEvent(eventId: string): void {
   }, 1500);
 }
 
+function scrollToUnreadDivider(eventId: string): void {
+  const idx = groupedItems.value.findIndex(
+    (entry) => entry.item.event_id === eventId,
+  );
+  if (idx < 0) {
+    scrollToBottom(false);
+    return;
+  }
+  const align = () =>
+    rowVirtualizer.value.scrollToIndex(idx, { align: "start", behavior: "auto" });
+  pinnedToBottom = false;
+  autoPaginateBlockedUntil = Date.now() + 600;
+  align();
+  window.requestAnimationFrame(() => {
+    align();
+    onScroll();
+  });
+}
+
 function settleBottomScroll(): void {
   void nextTick(() => {
     scrollToBottom(false);
@@ -1207,7 +1233,10 @@ function copyItemText(item: TimelineItem): void {
     return;
   }
   const text = item.reply_to ? stripReplyFallback(raw) : raw;
-  void navigator.clipboard?.writeText(text).catch(() => {});
+  void navigator.clipboard
+    ?.writeText(text)
+    .then(() => showToast("Copied"))
+    .catch(() => showToast("Could not copy"));
 }
 
 function confirmDelete(): void {
@@ -1226,11 +1255,14 @@ function confirmDelete(): void {
 }
 
 function handleSend(): void {
-  if (props.sending || !props.room) {
+  if (!props.room) {
     return;
   }
 
   if (pendingFile.value) {
+    if (props.sending) {
+      return;
+    }
     const file = pendingFile.value;
     const caption = draft.value.trim() ? draft.value : undefined;
     const replyId = replyTarget.value?.event_id;
@@ -1336,6 +1368,10 @@ onUnmounted(() => {
     window.clearTimeout(flashTimer);
     flashTimer = null;
   }
+  if (reactionMotionTimer !== null) {
+    window.clearTimeout(reactionMotionTimer);
+    reactionMotionTimer = null;
+  }
   if (pendingPreviewUrl.value) {
     URL.revokeObjectURL(pendingPreviewUrl.value);
     pendingPreviewUrl.value = null;
@@ -1372,6 +1408,7 @@ watch(
     deleteTarget.value = null;
     flashedEventId.value = null;
     autoPaginateBlockedUntil = Date.now() + 600;
+    draft.value = roomId ? getDraft(roomId) : "";
     void nextTick(() => {
       if (draft.value.length > 0) {
         resizeComposer();
@@ -1381,6 +1418,56 @@ watch(
       settleBottomScroll();
     });
   },
+);
+
+watch(draft, (value) => {
+  const roomId = props.room?.room_id;
+  if (roomId && !editTarget.value) {
+    setDraft(roomId, value);
+  }
+});
+
+watch(
+  () => props.items,
+  (items) => {
+    const counts = new Map<string, number>();
+    const events = new Set<string>();
+    for (const item of items) {
+      if (!item.event_id) continue;
+      events.add(item.event_id);
+      for (const reaction of item.reactions) {
+        counts.set(`${item.event_id}|${reaction.key}`, reaction.count);
+      }
+    }
+    const roomId = props.room?.room_id ?? null;
+    if (roomId === reactionSnapshotRoomId) {
+      const motion = new Map<string, "pop" | "bump">();
+      for (const [key, count] of counts) {
+        const prev = reactionSnapshot.get(key);
+        if (prev === undefined) {
+          if (reactionSnapshotEvents.has(key.slice(0, key.indexOf("|")))) {
+            motion.set(key, "pop");
+          }
+        } else if (prev !== count) {
+          motion.set(key, "bump");
+        }
+      }
+      if (motion.size > 0) {
+        reactionMotion.value = motion;
+        if (reactionMotionTimer !== null) {
+          window.clearTimeout(reactionMotionTimer);
+        }
+        reactionMotionTimer = window.setTimeout(() => {
+          reactionMotion.value = new Map();
+          reactionMotionTimer = null;
+        }, 400);
+      }
+    }
+    reactionSnapshot = counts;
+    reactionSnapshotEvents = events;
+    reactionSnapshotRoomId = roomId;
+  },
+  { immediate: true },
 );
 
 watch(
@@ -1466,6 +1553,7 @@ watch(
 
     prevObservedRoomId = props.room?.room_id ?? null;
     prevTailEventId = nextTailId;
+    let jumpToDividerId: string | null = null;
 
     if (
       initialUnreadSnapshot > 0 &&
@@ -1483,8 +1571,15 @@ watch(
       }
       if (boundary && boundary !== props.items[0]?.event_id) {
         unreadDividerEventId.value = boundary;
+        jumpToDividerId = boundary;
       }
       initialUnreadSnapshot = 0;
+    }
+
+    if (jumpToDividerId) {
+      const target = jumpToDividerId;
+      void nextTick(() => scrollToUnreadDivider(target));
+      return;
     }
 
     if (nextLen > prevLen && pinnedToBottom) {
@@ -1585,7 +1680,7 @@ watch(
             <div data-tauri-drag-region class="flex items-center gap-2.5 md:gap-3 min-w-0 flex-1">
               <button
                 type="button"
-                class="md:hidden inline-flex h-11 w-11 items-center justify-center rounded-[10px] text-accent-text hover:bg-row-hover transition-colors duration-150 shrink-0"
+                class="md:hidden inline-flex h-11 w-11 items-center justify-center rounded-[10px] text-accent-text hover:bg-row-hover transition-[color,background-color,opacity,transform] duration-150 motion-safe:active:scale-95 shrink-0"
                 aria-label="Back to chats"
                 @click="emit('back')"
               >
@@ -1872,7 +1967,7 @@ watch(
             <div class="h-14 w-[64%] max-w-[340px] self-end rounded-[18px] bg-primary/18" />
             <div class="h-9 w-[42%] max-w-[220px] rounded-[18px] bg-bubble-in/70" />
             <div class="h-12 w-[50%] max-w-[260px] self-end rounded-[18px] bg-primary/18" />
-            <span class="sr-only">Loading messages...</span>
+            <span class="sr-only">Loading messages…</span>
           </div>
 
           <template v-else>
@@ -1900,7 +1995,7 @@ watch(
                   :disabled="paginating"
                   @click="requestLoadOlder"
                 >
-                  {{ paginating ? "Loading older messages..." : "Load older messages" }}
+                  {{ paginating ? "Loading older messages…" : "Load older messages" }}
                 </Button>
               </div>
 
@@ -1997,7 +2092,7 @@ watch(
                               <button
                                 type="button"
                                 aria-label="Message actions"
-                                class="relative inline-flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground hover:bg-row-hover hover:text-foreground before:content-[''] before:absolute before:-inset-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                                class="relative inline-flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground transition-[color,background-color,transform] duration-150 motion-safe:active:scale-95 hover:bg-row-hover hover:text-foreground before:content-[''] before:absolute before:-inset-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                               >
                                 <HugeiconsIcon
                                   :icon="MoreHorizontalIcon"
@@ -2016,7 +2111,7 @@ watch(
                                   v-for="emoji in QUICK_REACTIONS"
                                   :key="emoji"
                                   :aria-label="`React with ${emoji}`"
-                                  class="min-h-0 h-9 w-9 justify-center p-0 text-[1rem] rounded-[8px]"
+                                  class="min-h-0 h-9 w-9 justify-center p-0 text-[1rem] rounded-[8px] transition-transform duration-150 motion-safe:hover:scale-110 motion-safe:active:scale-125"
                                   :class="hasReacted(entry.item, emoji) ? 'bg-accent' : undefined"
                                   @select="emit('react', entry.item.event_id, emoji)"
                                 >
@@ -2105,7 +2200,7 @@ watch(
                               <button
                                 type="button"
                                 aria-label="Message actions"
-                                class="inline-flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground hover:bg-row-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                                class="inline-flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground transition-[color,background-color,transform] duration-150 motion-safe:active:scale-95 hover:bg-row-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                               >
                                 <HugeiconsIcon
                                   :icon="MoreHorizontalIcon"
@@ -2160,7 +2255,7 @@ watch(
                             v-if="canActOn(entry.item)"
                             type="button"
                             aria-label="Reply to message"
-                            class="inline-flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground hover:bg-row-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                            class="inline-flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground transition-[color,background-color,transform] duration-150 motion-safe:active:scale-95 hover:bg-row-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                             @click="startReply(entry.item)"
                           >
                             <HugeiconsIcon
@@ -2176,7 +2271,7 @@ watch(
                               <button
                                 type="button"
                                 aria-label="Add reaction"
-                                class="inline-flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground hover:bg-row-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                                class="inline-flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground transition-[color,background-color,transform] duration-150 motion-safe:active:scale-95 hover:bg-row-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                               >
                                 <HugeiconsIcon
                                   :icon="SmileIcon"
@@ -2196,7 +2291,7 @@ watch(
                                   v-for="emoji in QUICK_REACTIONS"
                                   :key="emoji"
                                   :aria-label="`React with ${emoji}`"
-                                  class="min-h-0 h-8 w-8 justify-center p-0 text-[1rem] rounded-full"
+                                  class="min-h-0 h-8 w-8 justify-center p-0 text-[1rem] rounded-full transition-transform duration-150 motion-safe:hover:scale-110 motion-safe:active:scale-125"
                                   :class="hasReacted(entry.item, emoji) ? 'bg-accent' : undefined"
                                   @select="emit('react', entry.item.event_id, emoji)"
                                 >
@@ -2329,7 +2424,7 @@ watch(
                               <span
                                 v-if="entry.item.send_state === 'queued'"
                                 :title="entry.item.send_error || 'Queued until back online'"
-                                class="inline-flex items-center gap-0.5"
+                                class="meld-fade-in inline-flex items-center gap-0.5"
                               >
                                 <HugeiconsIcon
                                   :icon="Clock01Icon"
@@ -2341,7 +2436,7 @@ watch(
                               </span>
                               <span
                                 v-else-if="entry.item.send_state === 'sending'"
-                                class="inline-flex items-center gap-0.5"
+                                class="meld-fade-in inline-flex items-center gap-0.5"
                               >
                                 <HugeiconsIcon
                                   :icon="Clock01Icon"
@@ -2363,6 +2458,8 @@ watch(
                                   entry.item.send_state !== 'sending' &&
                                   entry.item.send_state !== 'failed'
                                 "
+                                :key="readStatusMap.readEventIds.has(entry.item.event_id) ? 'read' : 'sent'"
+                                class="meld-fade-in"
                                 :icon="
                                   readStatusMap.readEventIds.has(entry.item.event_id)
                                     ? TickDouble02Icon
@@ -2388,7 +2485,7 @@ watch(
                               v-for="emoji in QUICK_REACTIONS"
                               :key="emoji"
                               :aria-label="`React with ${emoji}`"
-                              class="min-h-0 h-8 w-8 justify-center p-0 text-[1rem] rounded-[8px]"
+                              class="min-h-0 h-8 w-8 justify-center p-0 text-[1rem] rounded-[8px] transition-transform duration-150 motion-safe:hover:scale-110 motion-safe:active:scale-125"
                               :class="hasReacted(entry.item, emoji) ? 'bg-accent' : undefined"
                               @select="emit('react', entry.item.event_id, emoji)"
                             >
@@ -2467,7 +2564,7 @@ watch(
                               <button
                                 type="button"
                                 aria-label="Message actions"
-                                class="relative inline-flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground hover:bg-row-hover hover:text-foreground before:content-[''] before:absolute before:-inset-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                                class="relative inline-flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground transition-[color,background-color,transform] duration-150 motion-safe:active:scale-95 hover:bg-row-hover hover:text-foreground before:content-[''] before:absolute before:-inset-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                               >
                                 <HugeiconsIcon
                                   :icon="MoreHorizontalIcon"
@@ -2486,7 +2583,7 @@ watch(
                                   v-for="emoji in QUICK_REACTIONS"
                                   :key="emoji"
                                   :aria-label="`React with ${emoji}`"
-                                  class="min-h-0 h-9 w-9 justify-center p-0 text-[1rem] rounded-[8px]"
+                                  class="min-h-0 h-9 w-9 justify-center p-0 text-[1rem] rounded-[8px] transition-transform duration-150 motion-safe:hover:scale-110 motion-safe:active:scale-125"
                                   :class="hasReacted(entry.item, emoji) ? 'bg-accent' : undefined"
                                   @select="emit('react', entry.item.event_id, emoji)"
                                 >
@@ -2542,7 +2639,7 @@ watch(
                               <button
                                 type="button"
                                 aria-label="Add reaction"
-                                class="inline-flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground hover:bg-row-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                                class="inline-flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground transition-[color,background-color,transform] duration-150 motion-safe:active:scale-95 hover:bg-row-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                               >
                                 <HugeiconsIcon
                                   :icon="SmileIcon"
@@ -2562,7 +2659,7 @@ watch(
                                   v-for="emoji in QUICK_REACTIONS"
                                   :key="emoji"
                                   :aria-label="`React with ${emoji}`"
-                                  class="min-h-0 h-8 w-8 justify-center p-0 text-[1rem] rounded-full"
+                                  class="min-h-0 h-8 w-8 justify-center p-0 text-[1rem] rounded-full transition-transform duration-150 motion-safe:hover:scale-110 motion-safe:active:scale-125"
                                   :class="hasReacted(entry.item, emoji) ? 'bg-accent' : undefined"
                                   @select="emit('react', entry.item.event_id, emoji)"
                                 >
@@ -2576,7 +2673,7 @@ watch(
                             v-if="canActOn(entry.item)"
                             type="button"
                             aria-label="Reply to message"
-                            class="inline-flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground hover:bg-row-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                            class="inline-flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground transition-[color,background-color,transform] duration-150 motion-safe:active:scale-95 hover:bg-row-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                             @click="startReply(entry.item)"
                           >
                             <HugeiconsIcon
@@ -2592,7 +2689,7 @@ watch(
                               <button
                                 type="button"
                                 aria-label="Message actions"
-                                class="inline-flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground hover:bg-row-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                                class="inline-flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground transition-[color,background-color,transform] duration-150 motion-safe:active:scale-95 hover:bg-row-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                               >
                                 <HugeiconsIcon
                                   :icon="MoreHorizontalIcon"
@@ -2645,23 +2742,27 @@ watch(
                         :aria-pressed="reaction.mine"
                         :aria-label="`Toggle ${reaction.key} reaction, ${reaction.count}`"
                         :disabled="!isRemoteEvent(entry.item)"
-                        class="relative inline-flex items-center gap-1 h-7 md:h-6 px-2 rounded-full border text-[0.75rem] leading-none tabular-nums transition-colors duration-150 before:content-[''] before:absolute before:-inset-y-2 before:inset-x-0 md:before:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                        :class="
+                        class="relative inline-flex items-center gap-1 h-7 md:h-6 px-2 rounded-full border text-[0.75rem] leading-none tabular-nums transition-[color,background-color,transform] duration-150 motion-safe:active:scale-95 before:content-[''] before:absolute before:-inset-y-2 before:inset-x-0 md:before:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                        :class="[
                           reaction.mine
                             ? 'bg-accent border-ring/50 text-foreground font-semibold'
-                            : 'bg-sidebar border-border text-muted-foreground hover:bg-row-hover hover:text-foreground'
-                        "
+                            : 'bg-sidebar border-border text-muted-foreground hover:bg-row-hover hover:text-foreground',
+                          reactionMotion.get(`${entry.item.event_id}|${reaction.key}`) === 'pop' ? 'meld-react-pop' : undefined,
+                        ]"
                         @click="emit('react', entry.item.event_id, reaction.key)"
                       >
                         <span>{{ reaction.key }}</span>
-                        <span>{{ reaction.count }}</span>
+                        <span
+                          class="inline-block"
+                          :class="reactionMotion.get(`${entry.item.event_id}|${reaction.key}`) === 'bump' ? 'meld-react-bump' : undefined"
+                        >{{ reaction.count }}</span>
                       </button>
                     </div>
 
                     <button
                       v-if="entry.item.thread_summary && entry.item.thread_summary.reply_count > 0"
                       type="button"
-                      class="mt-1 inline-flex max-w-[78%] items-center gap-1.5 rounded-[10px] border border-border bg-sidebar px-2.5 py-1 text-[0.75rem] font-medium text-accent-text transition-colors duration-150 hover:bg-row-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                      class="mt-1 inline-flex max-w-[78%] items-center gap-1.5 rounded-[10px] border border-border bg-sidebar px-2.5 py-1 text-[0.75rem] font-medium text-accent-text transition-[color,background-color,transform] duration-150 motion-safe:active:scale-95 hover:bg-row-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                       @click="emit('open-thread', entry.item)"
                     >
                       <HugeiconsIcon
@@ -2917,7 +3018,7 @@ watch(
                 {{ pendingFile.name }}
               </span>
               <span class="text-[0.75rem] leading-tight text-muted-foreground tabular-nums">
-                {{ sending ? "Uploading..." : formatFileSize(pendingFile.size) }}
+                {{ sending ? "Uploading…" : formatFileSize(pendingFile.size) }}
               </span>
             </div>
             <button
@@ -2979,7 +3080,7 @@ watch(
               aria-label="Discard voice note"
               title="Discard"
               :disabled="recordingBusy"
-              class="relative inline-flex h-9 w-9 md:h-8 md:w-8 shrink-0 items-center justify-center rounded-full text-destructive transition-colors duration-150 hover:bg-destructive-subtle before:content-[''] before:absolute before:-inset-1 md:before:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              class="relative inline-flex h-9 w-9 md:h-8 md:w-8 shrink-0 items-center justify-center rounded-full text-destructive transition-[color,background-color,opacity,transform] duration-150 motion-safe:active:scale-95 hover:bg-destructive-subtle before:content-[''] before:absolute before:-inset-1 md:before:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
               @click="discardVoiceRecording"
             >
               <HugeiconsIcon
@@ -3009,7 +3110,7 @@ watch(
               :aria-label="recordingState === 'paused' ? 'Resume recording' : 'Pause recording'"
               :title="recordingState === 'paused' ? 'Resume' : 'Pause'"
               :disabled="recordingBusy"
-              class="relative inline-flex h-9 w-9 md:h-8 md:w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors duration-150 hover:bg-row-hover hover:text-foreground before:content-[''] before:absolute before:-inset-1 md:before:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              class="relative inline-flex h-9 w-9 md:h-8 md:w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-[color,background-color,opacity,transform] duration-150 motion-safe:active:scale-95 hover:bg-row-hover hover:text-foreground before:content-[''] before:absolute before:-inset-1 md:before:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
               @click="toggleVoicePause"
             >
               <HugeiconsIcon
@@ -3025,7 +3126,7 @@ watch(
               aria-label="Send voice note"
               title="Send voice note"
               :disabled="recordingBusy || sending"
-              class="relative inline-flex h-9 w-9 md:h-8 md:w-8 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground transition-colors duration-150 hover:brightness-95 active:brightness-90 disabled:opacity-60 before:content-[''] before:absolute before:-inset-1 md:before:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              class="relative inline-flex h-9 w-9 md:h-8 md:w-8 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground transition-[color,background-color,opacity,transform] duration-150 motion-safe:active:scale-95 hover:brightness-95 active:brightness-90 disabled:opacity-60 before:content-[''] before:absolute before:-inset-1 md:before:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
               @click="finishVoiceRecording"
             >
               <HugeiconsIcon
@@ -3046,7 +3147,7 @@ watch(
               type="button"
               aria-label="Attach photo, video, or file"
               :disabled="sending"
-              class="relative inline-flex h-9 w-9 md:h-8 md:w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors duration-150 hover:bg-row-hover hover:text-foreground before:content-[''] before:absolute before:-inset-1 md:before:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              class="relative inline-flex h-9 w-9 md:h-8 md:w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-[color,background-color,opacity,transform] duration-150 motion-safe:active:scale-95 hover:bg-row-hover hover:text-foreground before:content-[''] before:absolute before:-inset-1 md:before:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
               @click="openFilePicker"
             >
               <HugeiconsIcon
@@ -3068,7 +3169,7 @@ watch(
                     ? 'Add a caption (optional)'
                     : 'Message'
               "
-              :disabled="sending"
+              :disabled="sending && pendingFile !== null"
               class="flex-1 min-w-0 min-h-[36px] md:min-h-[32px] max-h-[120px] resize-none bg-transparent py-[7px] md:py-[6px] text-[0.9375rem] md:text-[0.875rem] leading-[22px] md:leading-[20px] text-foreground placeholder:text-muted-foreground overflow-y-auto focus-visible:outline-none"
               :class="editTarget ? 'pl-2.5' : undefined"
               @input="resizeComposer(); handleComposerTyping()"
@@ -3082,7 +3183,7 @@ watch(
                   :aria-label="voiceUnsupportedReason || 'Record voice note'"
                   :aria-disabled="voiceUnsupportedReason ? 'true' : undefined"
                   :disabled="sending || recordingBusy || Boolean(capabilitiesLoading)"
-                  class="relative inline-flex h-9 w-9 md:h-8 md:w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-all duration-150 before:content-[''] before:absolute before:-inset-1 md:before:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
+                  class="relative inline-flex h-9 w-9 md:h-8 md:w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-[color,background-color,opacity,transform] duration-150 before:content-[''] before:absolute before:-inset-1 md:before:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
                   :class="
                     voiceUnsupportedReason
                       ? 'opacity-45 hover:bg-row-hover/60'
@@ -3113,7 +3214,7 @@ watch(
                     : 'Send message'
               "
               :disabled="!canSend"
-              class="relative inline-flex h-9 w-9 md:h-8 md:w-8 shrink-0 items-center justify-center rounded-full transition-all duration-150 motion-safe:active:scale-95 before:content-[''] before:absolute before:-inset-1 md:before:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              class="relative inline-flex h-9 w-9 md:h-8 md:w-8 shrink-0 items-center justify-center rounded-full transition-[color,background-color,opacity,transform] duration-150 motion-safe:active:scale-95 before:content-[''] before:absolute before:-inset-1 md:before:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
               :class="
                 canSend
                   ? 'bg-primary text-primary-foreground hover:brightness-95 active:brightness-90'

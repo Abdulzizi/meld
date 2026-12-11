@@ -201,6 +201,11 @@ pub struct SyncStateEvent {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SessionExpiredEvent {
+    pub soft_logout: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProvisionFlow {
     pub id: String,
     pub name: String,

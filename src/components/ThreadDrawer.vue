@@ -278,7 +278,7 @@ watch(
             :disabled="paginating"
             @click="emit('load-older')"
           >
-            {{ paginating ? "Loading older replies..." : "Load older replies" }}
+            {{ paginating ? "Loading older replies…" : "Load older replies" }}
           </Button>
         </div>
 
@@ -287,7 +287,7 @@ watch(
           role="status"
           class="py-8 text-center text-[0.8125rem] text-muted-foreground"
         >
-          Loading thread...
+          Loading thread…
         </div>
 
         <div
@@ -419,7 +419,7 @@ watch(
             type="submit"
             aria-label="Send thread reply"
             :disabled="!canSend"
-            class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-all duration-150 motion-safe:active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-[color,background-color,opacity,transform] duration-150 motion-safe:active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             :class="
               canSend
                 ? 'bg-primary text-primary-foreground hover:brightness-95 active:brightness-90'

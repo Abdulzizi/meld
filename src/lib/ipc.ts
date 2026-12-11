@@ -224,6 +224,10 @@ export function logout(): Promise<void> {
   return invoke<void>("logout");
 }
 
+export function setAppForeground(foreground: boolean): Promise<void> {
+  return invoke<void>("set_app_foreground", { foreground });
+}
+
 export function restoreSession(): Promise<Session | null> {
   return invoke<Session | null>("restore_session");
 }
@@ -536,6 +540,18 @@ export function onSyncState(
   handler: (state: SyncStateEvent) => void,
 ): Promise<UnlistenFn> {
   return listen<SyncStateEvent>("sync_state", (event) =>
+    handler(event.payload),
+  );
+}
+
+export interface SessionExpiredEvent {
+  soft_logout: boolean;
+}
+
+export function onSessionExpired(
+  handler: (event: SessionExpiredEvent) => void,
+): Promise<UnlistenFn> {
+  return listen<SessionExpiredEvent>("session_expired", (event) =>
     handler(event.payload),
   );
 }

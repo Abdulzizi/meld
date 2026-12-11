@@ -322,7 +322,7 @@ function handleSubmit(): void {
           class="mt-1 w-full h-11 md:h-10"
           :disabled="submitting"
         >
-          {{ submitting ? "Signing in..." : "Sign in" }}
+          {{ submitting ? "Signing in…" : "Sign in" }}
         </Button>
       </form>
       </section>

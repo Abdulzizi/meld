@@ -225,7 +225,7 @@ watch(
               :disabled="downloading || !item?.media?.source"
               :aria-label="downloading ? 'Saving photo' : 'Download photo'"
               :title="downloading ? 'Saving photo' : 'Download photo'"
-              class="inline-flex h-11 w-11 md:h-9 md:w-9 items-center justify-center rounded-full bg-white/14 text-white transition-colors duration-150 hover:bg-white/24 active:bg-white/30 disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+              class="inline-flex h-11 w-11 md:h-9 md:w-9 items-center justify-center rounded-full bg-white/14 text-white transition-[color,background-color,opacity,transform] duration-150 motion-safe:active:scale-95 hover:bg-white/24 active:bg-white/30 disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
               @click="handleDownload"
             >
               <HugeiconsIcon
@@ -238,7 +238,7 @@ watch(
             <DialogClose
               aria-label="Close photo preview"
               title="Close"
-              class="inline-flex h-11 w-11 md:h-9 md:w-9 items-center justify-center rounded-full bg-white/14 text-white transition-colors duration-150 hover:bg-white/24 active:bg-white/30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+              class="inline-flex h-11 w-11 md:h-9 md:w-9 items-center justify-center rounded-full bg-white/14 text-white transition-[color,background-color,opacity,transform] duration-150 motion-safe:active:scale-95 hover:bg-white/24 active:bg-white/30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
             >
               <HugeiconsIcon
                 :icon="Cancel01Icon"
@@ -258,7 +258,7 @@ watch(
             v-if="hasPrev"
             type="button"
             aria-label="Previous photo"
-            class="absolute left-3 sm:left-5 z-10 inline-flex h-11 w-11 items-center justify-center rounded-full bg-white/14 text-white transition-colors duration-150 hover:bg-white/24 active:bg-white/30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+            class="absolute left-3 sm:left-5 z-10 inline-flex h-11 w-11 items-center justify-center rounded-full bg-white/14 text-white transition-[color,background-color,opacity,transform] duration-150 motion-safe:active:scale-95 hover:bg-white/24 active:bg-white/30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
             @click.stop="stepGallery(-1)"
           >
             <HugeiconsIcon
@@ -273,7 +273,7 @@ watch(
             v-if="hasNext"
             type="button"
             aria-label="Next photo"
-            class="absolute right-3 sm:right-5 z-10 inline-flex h-11 w-11 items-center justify-center rounded-full bg-white/14 text-white transition-colors duration-150 hover:bg-white/24 active:bg-white/30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+            class="absolute right-3 sm:right-5 z-10 inline-flex h-11 w-11 items-center justify-center rounded-full bg-white/14 text-white transition-[color,background-color,opacity,transform] duration-150 motion-safe:active:scale-95 hover:bg-white/24 active:bg-white/30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
             @click.stop="stepGallery(1)"
           >
             <HugeiconsIcon
@@ -289,7 +289,7 @@ watch(
             role="status"
             class="text-[0.875rem] text-white/80"
           >
-            Loading photo...
+            Loading photo…
           </p>
 
           <div
@@ -302,7 +302,7 @@ watch(
             </p>
             <button
               type="button"
-              class="inline-flex h-9 items-center gap-1.5 rounded-full bg-white/18 px-3.5 text-[0.8125rem] font-medium text-white transition-colors hover:bg-white/28 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+              class="inline-flex h-9 items-center gap-1.5 rounded-full bg-white/18 px-3.5 text-[0.8125rem] font-medium text-white transition-[color,background-color,transform] duration-150 motion-safe:active:scale-95 hover:bg-white/28 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
               @click="loadFull"
             >
               <HugeiconsIcon
@@ -322,7 +322,7 @@ watch(
             :width="item?.media?.width"
             :height="item?.media?.height"
             decoding="async"
-            class="block max-h-full max-w-full w-auto h-auto rounded-[10px] object-contain shadow-[0_20px_60px_rgba(0,0,0,0.6)] select-none transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
+            class="block max-h-full max-w-full w-auto h-auto rounded-[10px] object-contain shadow-media select-none transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
             :class="zoomed ? 'scale-150 cursor-zoom-out' : 'scale-100 cursor-zoom-in'"
             @click.stop="zoomed = !zoomed"
           />

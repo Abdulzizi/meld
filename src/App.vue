@@ -1,14 +1,20 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from "vue";
+import { onMounted, onUnmounted, ref, watch } from "vue";
 import ChatPane from "@/components/ChatPane.vue";
 import LoginView from "@/components/LoginView.vue";
 import RoomList from "@/components/RoomList.vue";
 import SearchModal from "@/components/SearchModal.vue";
 import SettingsModal, { type SettingsTab } from "@/components/SettingsModal.vue";
 import ThreadDrawer from "@/components/ThreadDrawer.vue";
+import ToastHost from "@/components/ToastHost.vue";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { ViewFilter } from "@/lib/format";
 import type { SearchHit } from "@/lib/ipc";
+import {
+  notifyNewMessages,
+  resetNotifications,
+  startNotifications,
+} from "@/lib/notifications";
 import { useTheme } from "@/lib/theme";
 import { useSessionStore } from "@/stores/session";
 
@@ -77,6 +83,18 @@ const showSearchModal = ref(false);
 const searchInitialQuery = ref("");
 
 let cleanupBootstrap: (() => void) | null = null;
+let stopNotifications: (() => void) | null = null;
+let unmounted = false;
+
+watch(rooms, (next) => {
+  void notifyNewMessages(next, selectedRoomId.value).catch(() => {});
+});
+
+watch(session, (next) => {
+  if (!next) {
+    resetNotifications();
+  }
+});
 
 function openSettings(tab: SettingsTab = "general"): void {
   settingsTab.value = tab;
@@ -146,9 +164,21 @@ function onGlobalKeydown(event: KeyboardEvent): void {
 onMounted(() => {
   cleanupBootstrap = bootstrap();
   window.addEventListener("keydown", onGlobalKeydown);
+  void startNotifications((roomId) => void selectRoom(roomId))
+    .then((stop) => {
+      if (unmounted) {
+        stop();
+      } else {
+        stopNotifications = stop;
+      }
+    })
+    .catch(() => {});
 });
 
 onUnmounted(() => {
+  unmounted = true;
+  stopNotifications?.();
+  stopNotifications = null;
   window.removeEventListener("keydown", onGlobalKeydown);
   cleanupBootstrap?.();
   cleanupBootstrap = null;
@@ -184,7 +214,7 @@ async function handleSignIn(payload: {
           Meld
         </h1>
         <p class="mt-1.5 text-[0.875rem] text-muted-foreground">
-          Restoring session...
+          Restoring session…
         </p>
       </div>
     </main>
@@ -315,5 +345,6 @@ async function handleSignIn(payload: {
         @select-hit="handleSelectSearchHit"
       />
     </div>
+    <ToastHost />
   </TooltipProvider>
 </template>

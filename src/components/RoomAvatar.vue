@@ -45,33 +45,39 @@ const isVisible = ref(false);
 let observer: IntersectionObserver | null = null;
 let loadToken = 0;
 
+function setResolvedUrl(url: string | null): void {
+  if (url !== resolvedUrl.value) {
+    imgLoaded.value = false;
+    resolvedUrl.value = url;
+  }
+}
+
 function syncAvatar(): void {
   const raw = props.avatarUrl?.trim();
   imgFailed.value = false;
-  imgLoaded.value = false;
   loadToken += 1;
   const currentToken = loadToken;
 
   if (!raw) {
-    resolvedUrl.value = null;
+    setResolvedUrl(null);
     return;
   }
   if (isRenderableImageUrl(raw)) {
-    resolvedUrl.value = raw;
+    setResolvedUrl(raw);
     return;
   }
   if (!raw.startsWith("mxc://")) {
-    resolvedUrl.value = null;
+    setResolvedUrl(null);
     return;
   }
 
   const cached = getCachedMediaUrl(raw, AVATAR_THUMB_OPTS);
   if (cached) {
-    resolvedUrl.value = cached;
+    setResolvedUrl(cached);
     return;
   }
 
-  resolvedUrl.value = null;
+  setResolvedUrl(null);
   if (!isVisible.value) {
     return;
   }
@@ -79,7 +85,7 @@ function syncAvatar(): void {
   void loadMediaUrl(raw, "image/webp", AVATAR_THUMB_OPTS)
     .then((url) => {
       if (currentToken === loadToken) {
-        resolvedUrl.value = url;
+        setResolvedUrl(url);
       }
     })
     .catch(() => {

@@ -445,6 +445,45 @@ set both spellings of one key (for example `TUWUNEL_SERVER_NAME` and
 - Changing `SERVER_NAME` after the first boot does not migrate anything. It
   starts a new empty server.
 
+## Backups
+
+`server/backup.sh` writes a gzipped tarball of `server/data/` (Tuwunel
+database, bridge sessions, appservice registrations, Sygnal config) to
+`server/backups/meld-YYYYMMDD-HHMMSS.tar.gz` and deletes archives older than
+7 days. Copying a live RocksDB is unsafe, so the script stops `tuwunel`,
+`telegram` and `whatsapp` for a few seconds and always starts them again, even
+if the backup fails. It prints the archive path and size.
+
+```sh
+server/backup.sh
+BACKUP_DIR=/path/to/backups KEEP_DAYS=14 server/backup.sh
+```
+
+Run it nightly on a Linux VPS with `crontab -e` (04:00 daily, logged):
+
+```text
+0 4 * * * /path/to/meld/server/backup.sh >> /path/to/meld/server/backups/backup.log 2>&1
+```
+
+On macOS, `crontab -e` works the same way (cron needs Full Disk Access for
+`/usr/sbin/cron`), or use a launchd agent in `~/Library/LaunchAgents` with a
+`StartCalendarInterval` of 04:00 that runs `server/backup.sh`.
+
+To restore, from `server/`:
+
+```sh
+docker compose stop
+mv data data.old
+tar -xzf backups/meld-YYYYMMDD-HHMMSS.tar.gz
+docker compose up -d
+```
+
+Delete `data.old` once the stack is healthy.
+
+Archives contain bridge secrets, tokens and message history. They are created
+with mode `600`, but they still sit on the same machine as the data. Copy them
+off-machine to storage you control; a backup on the same disk is not a backup.
+
 ## A note on account bans
 
 Bridging personal messenger accounts into Matrix is against some providers'

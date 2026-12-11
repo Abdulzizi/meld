@@ -325,7 +325,7 @@ function confirmSignOut(): void {
                 class="inline-flex h-10 md:h-9 items-center justify-center gap-1.5 rounded-[8px] text-[0.8125rem] transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
                 :class="
                   theme === opt.id
-                    ? 'bg-background font-semibold text-foreground shadow-[0_1px_3px_rgba(0,0,0,0.08)]'
+                    ? 'bg-background font-semibold text-foreground shadow-raised'
                     : 'font-medium text-muted-foreground hover:text-foreground'
                 "
                 @click="emit('set-theme', opt.id)"
@@ -514,7 +514,7 @@ function confirmSignOut(): void {
                   :stroke-width="1.75"
                   aria-hidden="true"
                 />
-                <span>{{ syncingChats ? "Syncing..." : "Sync chats" }}</span>
+                <span>{{ syncingChats ? "Syncing…" : "Sync chats" }}</span>
               </Button>
             </div>
 
@@ -542,7 +542,7 @@ function confirmSignOut(): void {
                   :stroke-width="1.75"
                   aria-hidden="true"
                 />
-                <span>{{ joiningChannel ? "Joining..." : "Opt in" }}</span>
+                <span>{{ joiningChannel ? "Joining…" : "Opt in" }}</span>
               </Button>
             </form>
           </section>
@@ -592,10 +592,10 @@ function confirmSignOut(): void {
                     <p class="truncate text-[0.8125rem] font-medium text-foreground">
                       {{ room.name || room.room_id }}
                     </p>
-                    <p class="truncate text-[0.75rem] text-muted-foreground">
-                      {{ networkLabel(room.network) }}
-                      <span v-if="room.is_muted"> · Muted</span>
-                      <span v-if="room.is_archived"> · Hidden</span>
+                    <p class="flex gap-2 truncate text-[0.75rem] text-muted-foreground">
+                      <span>{{ networkLabel(room.network) }}</span>
+                      <span v-if="room.is_muted">Muted</span>
+                      <span v-if="room.is_archived">Hidden</span>
                     </p>
                   </div>
                 </div>
@@ -651,7 +651,7 @@ function confirmSignOut(): void {
                   Discord servers
                 </p>
                 <p class="text-[0.75rem] text-muted-foreground">
-                  Guild opt-in unlocks once the Discord bridge is enabled.
+                  Enable the Discord bridge to opt in to guilds.
                 </p>
               </div>
             </div>

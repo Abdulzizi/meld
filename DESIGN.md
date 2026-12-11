@@ -192,6 +192,9 @@ Three deliberate responsive bands (no stretched 2-state gap):
 - **Pointer & focus base layer:** Every enabled interactive element shows `cursor: pointer`; disabled controls show `cursor: not-allowed`. Zero `outline: none` without a `2px solid var(--ring)` `:focus-visible` indicator with `2px` offset.
 - **Native semantics:** Actions are `<button type="button">`, room rows are keyboard-focusable with Enter/Space activation, menus/dialogs trap focus and close on `Escape` (handled by `reka-ui`).
 - **Required states (`R-27`):** Every async surface (session restore, room list, timeline, pagination, send queue) implements explicit **loading** (named progress, e.g. "Loading messages..."), **empty** (explaining why + next action), and **error** (what failed + what to try next) states.
+- **Press feedback:** Buttons, icon buttons, filter pills, reaction chips scale to `0.97` (buttons) or `0.95` (small icon controls) on `:active`; room rows press at `0.985` on the inner button. All behind `motion-safe:`, transform and colour only.
+- **Toasts:** `showToast()` from `src/lib/toast.ts` only for results that are otherwise invisible (copy, pin, mute, archive). Never for results already visible in the UI. Max 3, auto-dismiss 2.2s, plain copy.
+- **Reactions:** A new chip pops in (`0.6 -> 1.08 -> 1`, 200ms); a changed count bumps (`1 -> 1.12 -> 1`). Pin and mute row indicators use `meld-pop`.
 - **Reduced motion:** Wrap all non-essential transitions in `@media (prefers-reduced-motion: no-preference)`.
 - **Copywriting (`R-02`, `R-16`):** Plain, human microcopy. Never use em dashes (U+2014), buzzwords, or fabricated placeholder names/numbers.
 

@@ -693,7 +693,7 @@ watch(
           role="status"
           class="flex h-full w-full items-center justify-center rounded-[14px] border border-border bg-sidebar/70 text-[0.75rem] text-muted-foreground"
         >
-          Loading sticker...
+          Loading sticker…
         </div>
 
         <button
@@ -800,7 +800,7 @@ watch(
           role="status"
           class="flex h-full w-full items-center justify-center text-[0.75rem] text-muted-foreground"
         >
-          Loading photo...
+          Loading photo…
         </div>
 
         <button
@@ -907,7 +907,7 @@ watch(
               role="status"
               class="rounded-full bg-black/75 px-2.5 py-0.5 text-[0.75rem] font-medium"
             >
-              Loading video...
+              Loading video…
             </span>
             <span
               v-else-if="fullError"
@@ -1048,7 +1048,7 @@ watch(
             >
               {{
                 fullLoading
-                  ? "Loading..."
+                  ? "Loading…"
                   : fullError
                     ? "Failed to load. Tap to retry"
                     : isVoiceMessage
@@ -1104,7 +1104,7 @@ watch(
           >
             {{
               downloading
-                ? "Downloading..."
+                ? "Downloading…"
                 : downloadError
                   ? "Download failed"
                   : fileMetaLine

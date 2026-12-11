@@ -128,15 +128,18 @@ pub async fn login(
     username: String,
     password: String,
 ) -> Result<Session, String> {
-    let mut guard = state.active.lock().await;
-    if let Some(prev) = guard.take() {
+    let prev = state.active.lock().await.take();
+    if let Some(prev) = prev {
         let client = prev.shutdown().await;
         drop(client);
     }
 
     let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&data_dir).map_err(|e| e.to_string())?;
-    clear_store_and_bridge_cache(&data_dir)?;
+    let clear_dir = data_dir.clone();
+    tokio::task::spawn_blocking(move || clear_store_and_bridge_cache(&clear_dir))
+        .await
+        .map_err(|e| e.to_string())??;
 
     let client = build_client(&homeserver_url, &store_path(&data_dir)).await?;
 
@@ -163,20 +166,47 @@ pub async fn login(
     )?;
 
     let active = start_active_session(app, &data_dir, client, session_dto.clone()).await?;
-    *guard = Some(active);
+    let replaced = state.active.lock().await.replace(active);
+    if let Some(replaced) = replaced {
+        replaced.shutdown().await;
+    }
 
     Ok(session_dto)
 }
 
 #[tauri::command]
 pub async fn logout(state: State<'_, AppState>) -> Result<(), String> {
-    let mut guard = state.active.lock().await;
-    if let Some(active) = guard.take() {
+    let taken = state.active.lock().await.take();
+    if let Some(active) = taken {
         let client = active.shutdown().await;
-        let _ = client.matrix_auth().logout().await;
+        let _ = tokio::time::timeout(Duration::from_secs(10), client.matrix_auth().logout()).await;
         drop(client);
     }
     clear_persisted_data(&state.data_dir)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn set_app_foreground(
+    state: State<'_, AppState>,
+    foreground: bool,
+) -> Result<(), String> {
+    let handles = state
+        .active
+        .lock()
+        .await
+        .as_ref()
+        .map(|a| (a.sync_service.clone(), a.foreground.clone()));
+    let Some((service, flag)) = handles else {
+        return Ok(());
+    };
+    if foreground {
+        flag.store(true, std::sync::atomic::Ordering::Relaxed);
+        service.start().await;
+    } else if cfg!(mobile) {
+        flag.store(false, std::sync::atomic::Ordering::Relaxed);
+        service.stop().await;
+    }
     Ok(())
 }
 
@@ -185,8 +215,7 @@ pub async fn restore_session(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Option<Session>, String> {
-    let mut guard = state.active.lock().await;
-    if let Some(active) = guard.as_ref() {
+    if let Some(active) = state.active.lock().await.as_ref() {
         return Ok(Some(active.session.clone()));
     }
 
@@ -206,6 +235,13 @@ pub async fn restore_session(
         .map_err(|e| e.to_string())?;
 
     let active = start_active_session(app, &data_dir, client, session_dto.clone()).await?;
+    let mut guard = state.active.lock().await;
+    if let Some(existing) = guard.as_ref() {
+        let stored = existing.session.clone();
+        drop(guard);
+        active.shutdown().await;
+        return Ok(Some(stored));
+    }
     *guard = Some(active);
 
     Ok(Some(session_dto))
@@ -226,6 +262,14 @@ pub async fn open_room(
 ) -> Result<Vec<TimelineItem>, String> {
     let (client, _, active_timeline) = active_handles(&state).await?;
     let (_, active_thread) = active_thread_handle(&state).await?;
+    let room_gen = state
+        .active
+        .lock()
+        .await
+        .as_ref()
+        .map(|a| a.room_gen.clone())
+        .ok_or_else(|| "no active session".to_owned())?;
+    let generation = room_gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
     let room = resolve_room(&client, &room_id)?;
 
     {
@@ -244,7 +288,13 @@ pub async fn open_room(
 
     let (next_tl, items) = open_room_timeline(app, room, limit.unwrap_or(40)).await?;
     let mut tl_guard = active_timeline.lock().await;
-    *tl_guard = Some(next_tl);
+    if room_gen.load(std::sync::atomic::Ordering::SeqCst) != generation {
+        next_tl.abort();
+        return Ok(items);
+    }
+    if let Some(prev) = tl_guard.replace(next_tl) {
+        prev.abort();
+    }
 
     Ok(items)
 }
@@ -258,6 +308,14 @@ pub async fn open_thread(
     limit: Option<u16>,
 ) -> Result<Vec<TimelineItem>, String> {
     let (client, active_thread) = active_thread_handle(&state).await?;
+    let thread_gen = state
+        .active
+        .lock()
+        .await
+        .as_ref()
+        .map(|a| a.thread_gen.clone())
+        .ok_or_else(|| "no active session".to_owned())?;
+    let generation = thread_gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
     let room = resolve_room(&client, &room_id)?;
     let parsed_root: OwnedEventId = root_event_id
         .parse()
@@ -273,7 +331,13 @@ pub async fn open_thread(
     let (next_thread, items) =
         open_thread_timeline(app, room, parsed_root, limit.unwrap_or(40)).await?;
     let mut guard = active_thread.lock().await;
-    *guard = Some(next_thread);
+    if thread_gen.load(std::sync::atomic::Ordering::SeqCst) != generation {
+        next_thread.abort();
+        return Ok(items);
+    }
+    if let Some(prev) = guard.replace(next_thread) {
+        prev.abort();
+    }
 
     Ok(items)
 }

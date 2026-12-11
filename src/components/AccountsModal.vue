@@ -696,7 +696,7 @@ onUnmounted(() => {
               role="status"
               class="rounded-[12px] border border-border px-3.5 py-3 text-[0.8125rem] text-muted-foreground"
             >
-              Checking {{ networkTitle(net) }} bridge...
+              Checking {{ networkTitle(net) }} bridge…
             </div>
 
             <div
@@ -801,7 +801,7 @@ onUnmounted(() => {
                     :disabled="loggingOutKey === logoutKey(net, login.id)"
                     @click="confirmLogout(net, login)"
                   >
-                    {{ loggingOutKey === logoutKey(net, login.id) ? "Removing..." : "Confirm" }}
+                    {{ loggingOutKey === logoutKey(net, login.id) ? "Removing…" : "Confirm" }}
                   </Button>
                   <Button
                     type="button"
@@ -939,7 +939,7 @@ onUnmounted(() => {
               class="motion-safe:animate-spin"
               aria-hidden="true"
             />
-            <span>Starting {{ pairingFlowId === "qr" ? "QR pairing" : "login" }}...</span>
+            <span>Starting {{ pairingFlowId === "qr" ? "QR pairing" : "login" }}…</span>
           </div>
 
           <div
@@ -1104,7 +1104,7 @@ onUnmounted(() => {
                   aria-hidden="true"
                 />
                 <p class="max-w-[360px] text-[0.8125rem] text-foreground">
-                  {{ pairingStep.instructions || "Waiting for confirmation on your phone..." }}
+                  {{ pairingStep.instructions || "Waiting for confirmation on your phone…" }}
                 </p>
               </div>
             </template>
@@ -1116,7 +1116,7 @@ onUnmounted(() => {
                   {{
                     pairingStep.display_and_wait?.wait_type === "qr"
                       ? "Waiting for scan. Refreshes automatically."
-                      : "Waiting for confirmation..."
+                      : "Waiting for confirmation…"
                   }}
                 </span>
               </span>
@@ -1206,7 +1206,7 @@ onUnmounted(() => {
                 Cancel
               </Button>
               <Button type="submit" :disabled="pairingSubmitting">
-                {{ pairingSubmitting ? "Submitting..." : "Continue" }}
+                {{ pairingSubmitting ? "Submitting…" : "Continue" }}
               </Button>
             </div>
           </form>

@@ -14,6 +14,7 @@
     "@hugeicons/vue": "^1.0.8",
     "@tanstack/vue-virtual": "3.13.58",
     "@tauri-apps/api": "2.13.0",
+    "@tauri-apps/plugin-notification": "2.8.1",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "reka-ui": "^2.12.0",

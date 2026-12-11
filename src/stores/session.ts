@@ -11,6 +11,7 @@ import {
   logout,
   markRead,
   onRoomsUpdated,
+  onSessionExpired,
   onSyncState,
   onThreadItems,
   onTimelineItems,
@@ -30,6 +31,7 @@ import {
   sendVoiceNote as ipcSendVoiceNote,
   setRoomArchived,
   setRoomMuted,
+  setAppForeground,
   setRoomPinned,
   setTyping as ipcSetTyping,
   type Folder,
@@ -49,6 +51,7 @@ import {
   readVideoMetadata,
 } from "../lib/media";
 import { markdownToMatrixHtml } from "../lib/richtext";
+import { showToast, warnQuiet } from "../lib/toast";
 
 const TIMELINE_CACHE_LIMIT = 15;
 const timelineCache = new Map<string, TimelineItem[]>();
@@ -112,13 +115,60 @@ const selectedRoom = computed(() => {
 });
 
 function formatError(err: unknown): string {
-  if (err instanceof Error) {
-    return err.message;
+  const raw =
+    err instanceof Error ? err.message : typeof err === "string" ? err : "";
+  if (!raw) {
+    return "Unexpected error";
   }
-  if (typeof err === "string") {
-    return err;
+  if (/M_FORBIDDEN/i.test(raw)) {
+    return "Not allowed in this chat.";
   }
-  return "Unexpected error";
+  if (/M_LIMIT_EXCEEDED/i.test(raw)) {
+    return "Too many requests. Try again in a moment.";
+  }
+  if (/network|connection|connect|timed? ?out|timeout|dns|unreachable/i.test(raw)) {
+    return "Can't reach the server. Check your connection.";
+  }
+  const line = (raw.split("\n").find((l) => l.trim()) ?? "")
+    .replace(/https?:\/\/\S+/g, "")
+    .replace(/^(\w+(::\w+)*|[A-Za-z ]*[Ee]rror):\s*/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!line) {
+    return "Unexpected error";
+  }
+  return line.length > 140 ? `${line.slice(0, 139)}…` : line;
+}
+
+const DRAFTS_KEY = "meld.drafts";
+const MAX_DRAFTS = 100;
+
+const drafts = (() => {
+  try {
+    const raw = window.localStorage.getItem(DRAFTS_KEY);
+    return new Map<string, string>(raw ? JSON.parse(raw) : []);
+  } catch {
+    return new Map<string, string>();
+  }
+})();
+
+export function getDraft(roomId: string): string {
+  return drafts.get(roomId) ?? "";
+}
+
+export function setDraft(roomId: string, value: string): void {
+  drafts.delete(roomId);
+  if (value.trim()) {
+    drafts.set(roomId, value);
+  }
+  while (drafts.size > MAX_DRAFTS) {
+    drafts.delete(drafts.keys().next().value as string);
+  }
+  try {
+    window.localStorage.setItem(DRAFTS_KEY, JSON.stringify([...drafts]));
+  } catch (err) {
+    console.warn("[meld] drafts persist", err);
+  }
 }
 
 function sortRooms(list: RoomSummary[]): RoomSummary[] {
@@ -160,6 +210,7 @@ function bootstrap(): () => void {
         unlistenTimeline,
         unlistenThread,
         unlistenTyping,
+        unlistenExpired,
       ] = await Promise.all([
         onRoomsUpdated((next) => {
           if (active) {
@@ -191,6 +242,12 @@ function bootstrap(): () => void {
             typingUsers.value = update.users;
           }
         }),
+        onSessionExpired(() => {
+          if (active) {
+            resetSessionState();
+            error.value = "Your session expired. Sign in again.";
+          }
+        }),
       ]);
 
       if (!active) {
@@ -199,6 +256,7 @@ function bootstrap(): () => void {
         unlistenTimeline();
         unlistenThread();
         unlistenTyping();
+        unlistenExpired();
         return;
       }
       unlisteners.push(
@@ -207,6 +265,7 @@ function bootstrap(): () => void {
         unlistenTimeline,
         unlistenThread,
         unlistenTyping,
+        unlistenExpired,
       );
 
       const restored = await restoreSession();
@@ -231,8 +290,21 @@ function bootstrap(): () => void {
     }
   })();
 
+  const syncForeground = (foreground: boolean) => {
+    if (session.value) {
+      void setAppForeground(foreground).catch(warnQuiet("app foreground"));
+    }
+  };
+  const onVisibility = () =>
+    syncForeground(document.visibilityState === "visible");
+  const onFocus = () => syncForeground(true);
+  document.addEventListener("visibilitychange", onVisibility);
+  window.addEventListener("focus", onFocus);
+
   return () => {
     active = false;
+    document.removeEventListener("visibilitychange", onVisibility);
+    window.removeEventListener("focus", onFocus);
     while (unlisteners.length > 0) {
       const unlisten = unlisteners.pop();
       unlisten?.();
@@ -269,29 +341,33 @@ async function signIn(
   }
 }
 
+function resetSessionState(): void {
+  clearMediaCache();
+  timelineCache.clear();
+  capabilitiesCache.clear();
+  session.value = null;
+  rooms.value = [];
+  folders.value = [];
+  selectedRoomId.value = null;
+  roomCapabilities.value = null;
+  capabilitiesLoading.value = false;
+  activeThreadRoot.value = null;
+  threadItems.value = [];
+  threadLoading.value = false;
+  threadPaginating.value = false;
+  threadReachedStart.value = false;
+  highlightEventId.value = null;
+  timelineItems.value = [];
+  typingUsers.value = [];
+  syncState.value = { state: "offline" };
+}
+
 async function signOut(): Promise<void> {
   submitting.value = true;
   error.value = null;
   try {
     await logout();
-    clearMediaCache();
-    timelineCache.clear();
-    capabilitiesCache.clear();
-    session.value = null;
-    rooms.value = [];
-    folders.value = [];
-    selectedRoomId.value = null;
-    roomCapabilities.value = null;
-    capabilitiesLoading.value = false;
-    activeThreadRoot.value = null;
-    threadItems.value = [];
-    threadLoading.value = false;
-    threadPaginating.value = false;
-    threadReachedStart.value = false;
-    highlightEventId.value = null;
-    timelineItems.value = [];
-    typingUsers.value = [];
-    syncState.value = { state: "offline" };
+    resetSessionState();
   } catch (err) {
     error.value = formatError(err);
   } finally {
@@ -333,7 +409,7 @@ async function selectRoom(
         roomCapabilities.value = caps;
       }
     })
-    .catch(() => {})
+    .catch(warnQuiet("room capabilities"))
     .finally(() => {
       if (selectedRoomId.value === roomId) {
         capabilitiesLoading.value = false;
@@ -345,7 +421,7 @@ async function selectRoom(
     touchTimelineCache(roomId, items);
     if (selectedRoomId.value === roomId) {
       timelineItems.value = items;
-      void markRead(roomId).catch(() => {});
+      void markRead(roomId).catch(warnQuiet("mark read"));
       if (targetEventId) {
         await focusRoomEvent(roomId, targetEventId);
       }
@@ -381,7 +457,8 @@ async function focusRoomEvent(roomId: string, eventId: string): Promise<void> {
       if (hitStart) {
         reachedStart.value = true;
       }
-    } catch {
+    } catch (err) {
+      warnQuiet("focus event")(err);
       return;
     }
   }
@@ -407,7 +484,7 @@ function clearSelectedRoom(): void {
   threadPaginating.value = false;
   threadReachedStart.value = false;
   highlightEventId.value = null;
-  void ipcCloseThread().catch(() => {});
+  void ipcCloseThread().catch(warnQuiet("close thread"));
   timelineItems.value = [];
   typingUsers.value = [];
   timelineLoading.value = false;
@@ -451,7 +528,7 @@ function closeThreadDrawer(): void {
   threadLoading.value = false;
   threadPaginating.value = false;
   threadReachedStart.value = false;
-  void ipcCloseThread().catch(() => {});
+  void ipcCloseThread().catch(warnQuiet("close thread"));
 }
 
 async function loadOlderThreadMessages(): Promise<void> {
@@ -519,10 +596,9 @@ async function loadOlderMessages(): Promise<void> {
 async function sendMessage(body: string, replyTo?: string): Promise<boolean> {
   const roomId = selectedRoomId.value;
   const trimmed = body.trim();
-  if (!roomId || !trimmed || sending.value) {
+  if (!roomId || !trimmed) {
     return false;
   }
-  sending.value = true;
   error.value = null;
   try {
     const formatted = markdownToMatrixHtml(body);
@@ -531,8 +607,6 @@ async function sendMessage(body: string, replyTo?: string): Promise<boolean> {
   } catch (err) {
     error.value = formatError(err);
     return false;
-  } finally {
-    sending.value = false;
   }
 }
 
@@ -552,10 +626,9 @@ async function toggleReaction(eventId: string, key: string): Promise<void> {
 async function editMessage(eventId: string, body: string): Promise<boolean> {
   const roomId = selectedRoomId.value;
   const trimmed = body.trim();
-  if (!roomId || !eventId || !trimmed || sending.value) {
+  if (!roomId || !eventId || !trimmed) {
     return false;
   }
-  sending.value = true;
   error.value = null;
   try {
     const formatted = markdownToMatrixHtml(body);
@@ -564,8 +637,6 @@ async function editMessage(eventId: string, body: string): Promise<boolean> {
   } catch (err) {
     error.value = formatError(err);
     return false;
-  } finally {
-    sending.value = false;
   }
 }
 
@@ -575,7 +646,11 @@ async function sendAttachment(
   replyTo?: string,
 ): Promise<boolean> {
   const roomId = selectedRoomId.value;
-  if (!roomId || sending.value) {
+  if (!roomId) {
+    return false;
+  }
+  if (sending.value) {
+    showToast("Wait for the current upload to finish.");
     return false;
   }
   if (file.size === 0) {
@@ -641,7 +716,11 @@ async function sendVoiceNote(
   replyTo?: string,
 ): Promise<boolean> {
   const roomId = selectedRoomId.value;
-  if (!roomId || !filePath || sending.value) {
+  if (!roomId || !filePath) {
+    return false;
+  }
+  if (sending.value) {
+    showToast("Wait for the current upload to finish.");
     return false;
   }
   sending.value = true;
@@ -697,11 +776,11 @@ async function cancelMessageSend(localEchoId: string): Promise<void> {
 }
 
 function sendTypingNotice(roomId: string, typing: boolean): void {
-  void ipcSetTyping(roomId, typing).catch(() => {});
+  void ipcSetTyping(roomId, typing).catch(warnQuiet("typing"));
 }
 
 function markRoomRead(roomId: string): void {
-  void markRead(roomId).catch(() => {});
+  void markRead(roomId).catch(warnQuiet("mark read"));
 }
 
 function patchRoom(roomId: string, patch: Partial<RoomSummary>): void {
@@ -720,6 +799,7 @@ async function togglePin(roomId: string): Promise<void> {
   patchRoom(roomId, { is_pinned: next });
   try {
     await setRoomPinned(roomId, next);
+    showToast(next ? "Pinned" : "Unpinned");
   } catch (err) {
     patchRoom(roomId, { is_pinned: !next });
     error.value = formatError(err);
@@ -735,6 +815,7 @@ async function toggleArchive(roomId: string): Promise<void> {
   patchRoom(roomId, { is_archived: next });
   try {
     await setRoomArchived(roomId, next);
+    showToast(next ? "Archived" : "Moved back to chats");
   } catch (err) {
     patchRoom(roomId, { is_archived: !next });
     error.value = formatError(err);
@@ -750,6 +831,7 @@ async function toggleMute(roomId: string): Promise<void> {
   patchRoom(roomId, { is_muted: next });
   try {
     await setRoomMuted(roomId, next);
+    showToast(next ? "Muted" : "Unmuted");
   } catch (err) {
     patchRoom(roomId, { is_muted: !next });
     error.value = formatError(err);

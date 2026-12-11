@@ -81,7 +81,7 @@ const searchInput = ref<HTMLInputElement | null>(null);
 const listScroller = ref<HTMLElement | null>(null);
 
 const pillBaseClass =
-  "relative inline-flex items-center gap-1.5 h-8 md:h-7 px-2.5 rounded-full text-[0.75rem] leading-none font-medium whitespace-nowrap shrink-0 transition-colors duration-150 before:content-[''] before:absolute before:-inset-y-1.5 before:inset-x-0 md:before:hidden";
+  "relative inline-flex items-center gap-1.5 h-8 md:h-7 px-2.5 rounded-full text-[0.75rem] leading-none font-medium whitespace-nowrap shrink-0 transition-[color,background-color,transform] duration-150 motion-safe:active:scale-95 before:content-[''] before:absolute before:-inset-y-1.5 before:inset-x-0 md:before:hidden";
 const pillInactiveClass =
   "bg-row-hover/80 border border-transparent text-muted-foreground hover:bg-row-hover hover:text-foreground";
 const pillActiveStandardClass =
@@ -500,7 +500,7 @@ function resetFilters(): void {
       class="flex flex-1 flex-col items-center justify-center gap-1.5 px-6 py-8 text-center"
     >
       <p class="text-[0.875rem] font-semibold text-foreground">
-        Syncing chats...
+        Syncing chats…
       </p>
       <p class="max-w-[240px] text-[0.8125rem] leading-[1.4] text-muted-foreground">
         Connecting to your homeserver.
@@ -578,7 +578,7 @@ function resetFilters(): void {
               :aria-current="
                 room.room_id === selectedRoomId ? 'true' : undefined
               "
-              class="flex min-w-0 flex-1 items-center gap-3 rounded-[10px] px-2 py-2.5 pr-12 text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring md:pr-2 [@media(hover:none)]:pr-12"
+              class="flex min-w-0 flex-1 items-center gap-3 rounded-[10px] px-2 py-2.5 pr-12 text-left transition-transform duration-150 motion-safe:active:scale-[0.985] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring md:pr-2 [@media(hover:none)]:pr-12"
               @click="emit('select-room', room.room_id)"
             >
               <RoomAvatar
@@ -605,23 +605,27 @@ function resetFilters(): void {
                   </span>
                   <span class="sr-only">{{ networkLabel(room.network) }}</span>
                   <span class="flex shrink-0 items-center gap-1">
-                    <HugeiconsIcon
-                      v-if="room.is_pinned"
-                      :icon="PinIcon"
-                      :size="13"
-                      :stroke-width="1.75"
-                      class="text-muted-foreground"
-                      aria-hidden="true"
-                    />
+                    <Transition name="meld-pop">
+                      <HugeiconsIcon
+                        v-if="room.is_pinned"
+                        :icon="PinIcon"
+                        :size="13"
+                        :stroke-width="1.75"
+                        class="text-muted-foreground"
+                        aria-hidden="true"
+                      />
+                    </Transition>
                     <span v-if="room.is_pinned" class="sr-only">Pinned</span>
-                    <HugeiconsIcon
-                      v-if="room.is_muted"
-                      :icon="NotificationOff01Icon"
-                      :size="13"
-                      :stroke-width="1.75"
-                      class="text-muted-foreground"
-                      aria-hidden="true"
-                    />
+                    <Transition name="meld-pop">
+                      <HugeiconsIcon
+                        v-if="room.is_muted"
+                        :icon="NotificationOff01Icon"
+                        :size="13"
+                        :stroke-width="1.75"
+                        class="text-muted-foreground"
+                        aria-hidden="true"
+                      />
+                    </Transition>
                     <span v-if="room.is_muted" class="sr-only">Muted</span>
                     <time
                       v-if="room.last_ts"

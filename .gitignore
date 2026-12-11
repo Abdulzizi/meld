@@ -17,6 +17,7 @@ target/
 src-tauri/target/
 src-tauri/gen/schemas/
 server/data/
+server/backups/
 *firebase-adminsdk*.json
 firebase-service-account*.json
 local.properties
@@ -29,3 +30,6 @@ src-tauri/gen/android/.idea/
 src-tauri/gen/android/captures/
 src-tauri/gen/android/**/build/
 src-tauri/gen/android/app/src/main/jniLibs/
+
+# graft's local graph cache — regenerable, not committed (run `graft build`).
+/graft/

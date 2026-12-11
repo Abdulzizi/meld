@@ -9,6 +9,7 @@ use tauri::Manager;
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_audio_recorder::init())
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             app.manage(core::AppState::new(data_dir));
@@ -18,6 +19,7 @@ pub fn run() {
             commands::ping,
             commands::login,
             commands::logout,
+            commands::set_app_foreground,
             commands::restore_session,
             commands::rooms_snapshot,
             commands::open_room,
@@ -56,6 +58,11 @@ pub fn run() {
             commands::provision_cancel,
             commands::provision_logout,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            if let tauri::RunEvent::Resumed = event {
+                core::resume_sync(app);
+            }
+        });
 }
