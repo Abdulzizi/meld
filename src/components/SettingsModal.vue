@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { getVersion } from "@tauri-apps/api/app";
 import { HugeiconsIcon, type IconSvgObject } from "@hugeicons/vue";
 import AlertCircleIcon from "@hugeicons/core-free-icons/AlertCircleIcon";
 import Archive01Icon from "@hugeicons/core-free-icons/Archive01Icon";
@@ -66,6 +67,7 @@ const emit = defineEmits<{
 }>();
 
 const activeTab = ref<SettingsTab>("general");
+const appVersion = ref("");
 const accountsRef = ref<InstanceType<typeof AccountsModal> | null>(null);
 const confirmingSignOut = ref(false);
 
@@ -157,6 +159,14 @@ watch(
     }
   },
 );
+
+onMounted(() => {
+  void getVersion()
+    .then((version) => {
+      appVersion.value = version;
+    })
+    .catch(() => {});
+});
 
 function toText(value: string | number | undefined): string {
   return value === undefined ? "" : String(value);
@@ -412,6 +422,36 @@ function confirmSignOut(): void {
                   />
                   <span>Sign out</span>
                 </Button>
+              </div>
+            </div>
+          </section>
+
+          <section class="space-y-2.5">
+            <h4 class="text-[0.8125rem] font-semibold text-foreground">
+              About
+            </h4>
+            <div class="rounded-[12px] border border-border bg-sidebar p-3.5 space-y-2.5 text-[0.8125rem]">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-muted-foreground">Version</span>
+                <div class="flex items-center gap-2">
+                  <span class="font-medium tabular-nums text-foreground">
+                    {{ appVersion || "0.1.0-alpha.1" }}
+                  </span>
+                  <span class="inline-flex items-center rounded-full border border-border bg-background px-2 py-0.5 text-[0.6875rem] font-semibold text-muted-foreground">
+                    Alpha
+                  </span>
+                </div>
+              </div>
+              <div class="flex items-center justify-between gap-2 border-t border-border pt-2.5">
+                <span class="text-muted-foreground">Bug reports</span>
+                <a
+                  href="https://github.com/Abdulzizi/meld/issues"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="font-medium text-accent-text hover:underline"
+                >
+                  GitHub Issues
+                </a>
               </div>
             </div>
           </section>

@@ -27,8 +27,10 @@ const OPUS_VOICE_BITRATE: i32 = 32_000;
 pub struct EncodedVoiceNote {
     pub bytes: Vec<u8>,
     pub mime_type: mime::Mime,
+    #[cfg_attr(not(test), allow(dead_code))]
     pub filename: String,
     pub duration_ms: u64,
+    #[cfg_attr(not(test), allow(dead_code))]
     pub waveform: Option<Vec<f32>>,
 }
 

@@ -4,9 +4,9 @@ Visual and interaction specification for Meld (macOS + Android, Tauri v2 + Vue 3
 
 ## 1. Identity & Direction
 
-- **Product personality:** Calm, fast, native-feeling personal messaging client that merges WhatsApp, Telegram, Discord, and Matrix into one inbox without looking like a browser tab or enterprise dashboard.
+- **Product personality:** Calm, fast, native-feeling personal messaging client that merges WhatsApp, Telegram, and Discord into one inbox without looking like a browser tab or enterprise dashboard.
 - **Visual reference:** Apple Messages (macOS Sequoia / iOS) adapted to a unified multi-network inbox.
-- **Signature identity motif:** Circular contact/group avatars paired with a small, crisp bottom-right network badge (`WA`, `TG`, `DC`, `MX`), repeated consistently across the room list, chat header, search hits, and thread drawer.
+- **Signature identity motif:** Circular contact/group avatars paired with a small, crisp bottom-right network badge (`WA`, `TG`, `DC`), repeated consistently across the room list, chat header, search hits, and thread drawer.
 - **Dials:** `Dial: ENERGY 1 / RHYTHM 2 / MOTION 1`
   - **ENERGY 1 (Calm):** Messages and people carry the visual weight; chrome recedes.
   - **RHYTHM 2 (Balanced):** Distinct visual registers between the muted utility sidebar, clean open conversation canvas, and elevated floating composer/menus.
@@ -83,13 +83,12 @@ Used **only** on the avatar corner badge and active network filter pill:
 | WhatsApp (`WA`) | `#116D32` on `#E2F7EA` | `5.75:1` | `#5CE08B` on `#152D1E` | `8.76:1` |
 | Telegram (`TG`) | `#0B618C` on `#E1F3FC` | `5.94:1` | `#68C6F7` on `#142936` | `7.86:1` |
 | Discord (`DC`) | `#3F47B8` on `#ECEEFF` | `6.50:1` | `#A3B2FF` on `#1D2140` | `7.72:1` |
-| Matrix (`MX`) | `#4A4A52` on `#ECECEF` | `7.44:1` | `#C4C4CC` on `#2A2A2E` | `8.25:1` |
 
 ## 4. Typography
 
 - **Font stack:** `-apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", Roboto, sans-serif`.
 - **Why:** Native system fonts match macOS SF Pro and Android Roboto with zero font-download flash, crisp subpixel rendering in WebViews, and immediate platform familiarity.
-- **No decorative monospace:** Reserve monospace strictly for literal Matrix IDs (`@user:server`) or setup codes when shown. No uppercase wide-tracked eyebrow labels.
+- **No decorative monospace:** Reserve monospace strictly for literal account identifiers or setup codes when shown. No uppercase wide-tracked eyebrow labels.
 - **Scale & hierarchy (rem-based for 200% zoom compliance):**
   - App brand / Modal title: `1.0625rem` (17px), `font-weight: 600`, `tracking: -0.02em`
   - Chat header title: `0.9375rem` (15px), `font-weight: 600`, `tracking: -0.01em`
@@ -161,9 +160,9 @@ Three deliberate responsive bands (no stretched 2-state gap):
 ### A. Sidebar (`RoomList` + `FilterPills`)
 - **Top bar:** Left: `Meld` wordmark + compact live sync status pill (solid dot + label: `Synced` / `Offline` / `Error`, never pulsing). Right: icon buttons with tooltips for `Manage categories` (`FolderAddIcon`) and `Account / Sign out` (`Logout01Icon`).
 - **Search field:** Rounded (`10px`) recessed input (`--row-hover` fill, subtle focus ring) with leading `Search01Icon` and clear `Cancel01Icon` button when non-empty.
-- **Filter bar:** Horizontally scrollable single row of filter pills (`All`, `Unread`, `WhatsApp`, `Telegram`, plus `Discord`/`Matrix` when present, `Archived`) followed by a subtle vertical hairline divider and user custom categories (`org.meld.folders`). Eliminates the stacked double-bar chrome on mobile.
+- **Filter bar:** Horizontally scrollable single row of filter pills (`All`, `Unread`, `WhatsApp`, `Telegram`, plus `Discord` when present, `Archived`) followed by a subtle vertical hairline divider and user custom categories (`folders`). Eliminates the stacked double-bar chrome on mobile.
 - **Room row:**
-  - Left: `40px` circular avatar (contact photo when available, otherwise deterministic muted-tone initials circle) with an `18px` bottom-right network badge chip (`WA`/`TG`/`DC`/`MX`) ringed by a `2px` `--sidebar` cutout.
+  - Left: `40px` circular avatar (contact photo when available, otherwise deterministic muted-tone initials circle) with an `18px` bottom-right network badge chip (`WA`/`TG`/`DC`) ringed by a `2px` `--sidebar` cutout.
   - Body: Top line = room name + pinned/muted micro icons + tabular timestamp. Bottom line = single-line preview + unread pill (primary blue when highlighted/unmuted, neutral muted gray when muted) + hover/touch `More` trigger.
   - Right-click opens `shadcn-vue` `ContextMenu` (Pin, Mute, Archive, category checkboxes, Manage categories).
 
@@ -181,7 +180,7 @@ Three deliberate responsive bands (no stretched 2-state gap):
 
 ### C. Modals, Drawers & Future Surfaces (`M3` to `M5`)
 - **`CategoryModal` (`Dialog`):** Keyboard-trapped, Escape-closable, clean create row + inline rename/delete list with clear empty state explaining how to assign chats.
-- **Login Screen (`LoginView`):** Centered `380px` solid card on `--sidebar` canvas, visible `<label for>` on every input, honest placeholders (`https://host.tailnet.ts.net:8443`, `username`), inline error banner with icon + recovery hint.
+- **Login / Onboarding Screen (`LoginView`):** Centered card on `--sidebar` canvas, visible `<label for>` on every input, honest placeholders (`+1 555 0100`, `12345`), inline error banner with icon + recovery hint.
 - **Upcoming milestones reuse the same tokens:**
   - `M3` Setup Wizard: `Dialog` / `Card` steps for WA QR and TG phone/OTP/2FA with inline ToS notice.
   - `M4` Thread Drawer (`Sheet`) and Universal Search (`Command` dialog via `Cmd+K`).

@@ -1,0 +1,77 @@
+name: Release macOS Alpha
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release-macos:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 11
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: engine/go.mod
+          cache-dependency-path: engine/go.sum
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: stable
+          targets: aarch64-apple-darwin
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Verify Telegram build secrets
+        env:
+          MELD_TG_API_ID: ${{ secrets.MELD_TG_API_ID }}
+          MELD_TG_API_HASH: ${{ secrets.MELD_TG_API_HASH }}
+        run: |
+          if [ -z "$MELD_TG_API_ID" ] || [ -z "$MELD_TG_API_HASH" ]; then
+            echo "Error: MELD_TG_API_ID and MELD_TG_API_HASH secrets must be set." >&2
+            exit 1
+          fi
+
+      - name: Build macOS DMG and publish GitHub prerelease
+        uses: tauri-apps/tauri-action@v1
+        env:
+          MELD_TG_API_ID: ${{ secrets.MELD_TG_API_ID }}
+          MELD_TG_API_HASH: ${{ secrets.MELD_TG_API_HASH }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: v__VERSION__
+          releaseName: Meld v__VERSION__ (alpha)
+          releaseDraft: false
+          prerelease: true
+          args: --target aarch64-apple-darwin
+          releaseBody: |
+            Early alpha release of Meld for macOS (Apple Silicon).
+
+            **Warning — Alpha & Account Risk**
+            - This build is fragile: expect bugs, missing features, and breaking changes. Local data and sessions may need to be reset between alpha releases.
+            - WhatsApp and Telegram may restrict or ban accounts that use unofficial third-party clients (especially WhatsApp). Use Meld strictly with your own personal account and at your own risk.
+
+            **Installing on macOS (Gatekeeper bypass)**
+            This release is ad-hoc signed without a paid Apple Developer ID certificate. After dragging `Meld.app` into `/Applications`, open it using one of:
+            - Right-click `Meld.app` -> **Open** -> **Open** (or **System Settings -> Privacy & Security -> Open Anyway**).
+            - Or run in Terminal: `xattr -cr /Applications/Meld.app`

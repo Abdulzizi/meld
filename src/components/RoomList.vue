@@ -128,7 +128,6 @@ const networkTabs = computed<{ network: Network; label: string; count: number }[
       whatsapp: 0,
       telegram: 0,
       discord: 0,
-      matrix: 0,
     };
     for (const room of activeRooms.value) {
       counts[room.network] += 1;

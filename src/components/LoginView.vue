@@ -138,15 +138,25 @@ function handleContinue(): void {
                 :stroke-width="1.85"
               />
             </span>
-            <h1
-              id="onboarding-heading"
-              class="text-[1.375rem] font-semibold leading-tight tracking-[-0.025em] text-foreground"
-            >
-              Meld
-            </h1>
+            <div class="flex items-center gap-2">
+              <h1
+                id="onboarding-heading"
+                class="text-[1.375rem] font-semibold leading-tight tracking-[-0.025em] text-foreground"
+              >
+                Meld
+              </h1>
+              <span
+                class="inline-flex items-center rounded-full border border-border bg-card px-2 py-0.5 text-[0.6875rem] font-semibold tracking-wide text-muted-foreground"
+              >
+                Alpha
+              </span>
+            </div>
           </div>
           <p class="mt-1 text-[0.875rem] leading-[1.45] text-muted-foreground">
             WhatsApp and Telegram connect directly from this device.
+          </p>
+          <p class="text-[0.75rem] leading-[1.45] text-muted-foreground">
+            Early alpha: expect bugs. WhatsApp and Telegram may restrict accounts that use unofficial apps.
           </p>
         </header>
 
@@ -284,10 +294,6 @@ function handleContinue(): void {
             {{ submitting ? "Opening…" : "Continue" }}
           </Button>
         </div>
-
-        <p class="px-1 text-[0.75rem] leading-[1.45] text-muted-foreground">
-          Unofficial clients can violate platform terms of service and get accounts restricted, especially on WhatsApp.
-        </p>
       </section>
     </div>
   </main>

@@ -1,6 +1,6 @@
 {
   "productName": "Meld",
-  "version": "0.1.0",
+  "version": "0.1.0-alpha.1",
   "identifier": "org.meld.android",
   "build": {
     "beforeDevCommand": "pnpm dev",
@@ -27,9 +27,11 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": ["app", "dmg"],
     "macOS": {
-      "entitlements": "Entitlements.plist"
+      "entitlements": "Entitlements.plist",
+      "bundleVersion": "1",
+      "signingIdentity": "-"
     },
     "icon": [
       "icons/32x32.png",

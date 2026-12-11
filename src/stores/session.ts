@@ -10,7 +10,6 @@ import {
   logout,
   markRead,
   onRoomsUpdated,
-  onSessionExpired,
   onSyncState,
   onThreadItems,
   onTimelineItems,
@@ -49,7 +48,8 @@ import {
   readImageDimensions,
   readVideoMetadata,
 } from "../lib/media";
-import { markdownToMatrixHtml } from "../lib/richtext";
+import { isRemoteTimelineItem } from "../lib/format";
+import { markdownToHtml } from "../lib/richtext";
 import { showToast, warnQuiet } from "../lib/toast";
 
 const TIMELINE_CACHE_LIMIT = 15;
@@ -209,7 +209,6 @@ function bootstrap(): () => void {
         unlistenTimeline,
         unlistenThread,
         unlistenTyping,
-        unlistenExpired,
       ] = await Promise.all([
         onRoomsUpdated((next) => {
           if (active) {
@@ -241,12 +240,6 @@ function bootstrap(): () => void {
             typingUsers.value = update.users;
           }
         }),
-        onSessionExpired(() => {
-          if (active) {
-            resetSessionState();
-            error.value = "Your session expired. Sign in again.";
-          }
-        }),
       ]);
 
       if (!active) {
@@ -255,7 +248,6 @@ function bootstrap(): () => void {
         unlistenTimeline();
         unlistenThread();
         unlistenTyping();
-        unlistenExpired();
         return;
       }
       unlisteners.push(
@@ -264,7 +256,6 @@ function bootstrap(): () => void {
         unlistenTimeline,
         unlistenThread,
         unlistenTyping,
-        unlistenExpired,
       );
 
       const restored = await restoreSession();
@@ -484,7 +475,7 @@ function clearSelectedRoom(): void {
 
 async function openThreadDrawer(rootItem: TimelineItem): Promise<void> {
   const roomId = selectedRoomId.value;
-  if (!roomId || !rootItem.event_id.startsWith("$")) {
+  if (!roomId || !isRemoteTimelineItem(rootItem)) {
     return;
   }
   activeThreadRoot.value = rootItem;
@@ -554,7 +545,7 @@ async function sendThreadMessage(body: string): Promise<boolean> {
   threadSending.value = true;
   error.value = null;
   try {
-    const formatted = markdownToMatrixHtml(body);
+    const formatted = markdownToHtml(body);
     await ipcSendThreadText(roomId, rootId, body, formatted);
     return true;
   } catch (err) {
@@ -591,7 +582,7 @@ async function sendMessage(body: string, replyTo?: string): Promise<boolean> {
   }
   error.value = null;
   try {
-    const formatted = markdownToMatrixHtml(body);
+    const formatted = markdownToHtml(body);
     await sendText(roomId, body, formatted, replyTo);
     return true;
   } catch (err) {
@@ -621,7 +612,7 @@ async function editMessage(eventId: string, body: string): Promise<boolean> {
   }
   error.value = null;
   try {
-    const formatted = markdownToMatrixHtml(body);
+    const formatted = markdownToHtml(body);
     await ipcEditMessage(roomId, eventId, body, formatted);
     return true;
   } catch (err) {
@@ -676,7 +667,7 @@ async function sendAttachment(
     const buffer = await file.arrayBuffer();
     const trimmedCaption = caption?.trim() ? caption : undefined;
     const formattedCaption = trimmedCaption
-      ? markdownToMatrixHtml(trimmedCaption)
+      ? markdownToHtml(trimmedCaption)
       : undefined;
 
     await ipcSendMedia({

@@ -1,11 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
-export type Network = "matrix" | "whatsapp" | "telegram" | "discord";
+export type Network = "whatsapp" | "telegram" | "discord";
 
 export interface Session {
-  user_id: string;
-  device_id: string;
+  active: boolean;
 }
 
 export interface RoomSummary {
@@ -149,66 +148,6 @@ export interface ThreadUpdateEvent {
 export interface SyncStateEvent {
   state: "running" | "offline" | "error";
   detail?: string;
-}
-
-export interface ProvisionFlow {
-  id: string;
-  name: string;
-  description: string;
-}
-
-export interface ProvisionLogin {
-  id: string;
-  name: string;
-  state: string;
-  state_ts?: number;
-  state_message?: string;
-  phone?: string;
-  username?: string;
-  display_name?: string;
-  avatar_url?: string;
-}
-
-export interface ProvisionWhoami {
-  network: Network;
-  display_name: string;
-  bridge_bot?: string;
-  flows: ProvisionFlow[];
-  logins: ProvisionLogin[];
-}
-
-export interface ProvisionInputField {
-  id: string;
-  field_type: string;
-  name: string;
-  description?: string;
-  pattern?: string;
-  default_value?: string;
-  options?: string[];
-}
-
-export interface ProvisionDisplayWait {
-  wait_type: string;
-  data: string;
-  image_url?: string;
-}
-
-export interface ProvisionStep {
-  network: Network;
-  process_id: string;
-  step_id: string;
-  step_type: string;
-  instructions?: string;
-  display_and_wait?: ProvisionDisplayWait;
-  fields?: ProvisionInputField[];
-  completed_login_id?: string;
-}
-
-export interface ProvisionStepEvent {
-  network: Network;
-  process_id: string;
-  step?: ProvisionStep;
-  error?: string;
 }
 
 export function logout(): Promise<void> {
@@ -446,63 +385,6 @@ export function saveFolders(folders: Folder[]): Promise<void> {
   return invoke<void>("save_folders", { folders });
 }
 
-export function provisionWhoami(network: Network): Promise<ProvisionWhoami> {
-  return invoke<ProvisionWhoami>("provision_whoami", { network });
-}
-
-export function provisionFlows(network: Network): Promise<ProvisionFlow[]> {
-  return invoke<ProvisionFlow[]>("provision_flows", { network });
-}
-
-export function provisionLogins(network: Network): Promise<ProvisionLogin[]> {
-  return invoke<ProvisionLogin[]>("provision_logins", { network });
-}
-
-export function provisionStart(
-  network: Network,
-  flow: string,
-): Promise<ProvisionStep> {
-  return invoke<ProvisionStep>("provision_start", { network, flow });
-}
-
-export function provisionStep(
-  network: Network,
-  processId: string,
-  stepId: string,
-  stepType: string,
-  input?: Record<string, string>,
-): Promise<ProvisionStep> {
-  return invoke<ProvisionStep>("provision_step", {
-    network,
-    processId,
-    stepId,
-    stepType,
-    input: input ?? null,
-  });
-}
-
-export function provisionCancel(
-  network: Network,
-  processId: string,
-): Promise<void> {
-  return invoke<void>("provision_cancel", { network, processId });
-}
-
-export function provisionLogout(
-  network: Network,
-  loginId: string,
-): Promise<void> {
-  return invoke<void>("provision_logout", { network, loginId });
-}
-
-export function onProvisionStep(
-  handler: (event: ProvisionStepEvent) => void,
-): Promise<UnlistenFn> {
-  return listen<ProvisionStepEvent>("provision_step", (event) =>
-    handler(event.payload),
-  );
-}
-
 export function onRoomsUpdated(
   handler: (rooms: RoomSummary[]) => void,
 ): Promise<UnlistenFn> {
@@ -531,18 +413,6 @@ export function onSyncState(
   handler: (state: SyncStateEvent) => void,
 ): Promise<UnlistenFn> {
   return listen<SyncStateEvent>("sync_state", (event) =>
-    handler(event.payload),
-  );
-}
-
-export interface SessionExpiredEvent {
-  soft_logout: boolean;
-}
-
-export function onSessionExpired(
-  handler: (event: SessionExpiredEvent) => void,
-): Promise<UnlistenFn> {
-  return listen<SessionExpiredEvent>("session_expired", (event) =>
     handler(event.payload),
   );
 }

@@ -1,228 +1,172 @@
 # Meld — Architecture
 
-Companion to [RESEARCH.md](./RESEARCH.md) (pinned versions, verification dates) and [ROADMAP.md](./ROADMAP.md) (execution order). Locked: Tauri v2 + Vue 3/TS + matrix-rust-sdk 0.20 · Tuwunel v2.1.0 · mautrix bridges · Mac + Tailscale host · MIT.
+Companion to [ENGINE.md](./ENGINE.md) (C ABI and engine contract), [RESEARCH.md](./RESEARCH.md) (pinned versions, verification dates), and [ROADMAP.md](./ROADMAP.md) (execution order). Stack: Tauri v2 + Vue 3/TS + Rust (`src-tauri`) + embedded Go engine (`engine/`) · macOS (Apple Silicon) · MIT.
 
-## Repository layout (target)
+## Repository layout
 
 ```text
 meld/
 ├── AGENTS.md                  agent guide (constraints, safety, commands)
 ├── BLUEPRINT.md               product scope + locked decisions
+├── DESIGN.md                  visual & interaction specification
 ├── LICENSE                    MIT
 ├── README.md
+├── .github/
+│   └── workflows/
+│       └── release.yml        macOS alpha .dmg build & GitHub prerelease workflow
 ├── docs/
-│   ├── RESEARCH.md            pinned versions + verified facts
 │   ├── ARCHITECTURE.md        this file
+│   ├── ENGINE.md              C ABI, queries, commands, events, sync/storage rules
+│   ├── RESEARCH.md            pinned library/toolchain versions + verified facts
 │   └── ROADMAP.md             batches, packages, gates
 ├── package.json               Vue 3 + Vite + Tauri CLI (pnpm)
 ├── vite.config.ts
 ├── index.html
+├── engine/                    embedded Go messaging engine
+│   ├── go.mod                 Go 1.27.3, whatsmeow, gotd/td, modernc.org/sqlite
+│   ├── go.sum
+│   ├── main.go                cgo C ABI exports (meld_engine_*)
+│   ├── cmd/meldcli/           standalone CLI harness for local engine testing
+│   └── internal/core/         WhatsApp + Telegram managers, SQLite store, event batcher
 ├── src/                       Vue 3 + TypeScript UI
 │   ├── main.ts
 │   ├── App.vue                2-pane shell
-│   ├── components/            RoomList, Timeline, Composer, ThreadDrawer, FilterPills, SearchView, SetupWizard, OptInModal
-│   ├── lib/ipc.ts             typed invoke/listen wrappers (single source of DTO types)
-│   └── stores/                room list + timeline state (plain composables; no state library until needed)
-├── src-tauri/
-│   ├── Cargo.toml             tauri 2.13, matrix-sdk 0.20 (+ui, +sqlite, bundled-sqlite), serde, tokio
-│   ├── tauri.conf.json
-│   ├── capabilities/
-│   ├── src/
-│   │   ├── main.rs
-│   │   ├── core/              client builder, SyncService, SQLite store, send_queue wiring
-│   │   ├── commands/          IPC command handlers (session, rooms, timeline, send, search, folders, provision)
-│   │   ├── dto.rs             serde DTOs mirroring src/lib/ipc.ts
-│   │   └── provision/         v3 HTTP client (wa/tg) + discord adapter client (same shape)
-│   ├── Info.plist             NSMicrophoneUsageDescription
-│   └── gen/android/           generated; Kotlin FCM service + manifest edits live here (M6)
-└── server/
-    ├── docker-compose.yml
-    ├── .env.example           only sanitized template committed; real .env gitignored
-    ├── README.md              forker setup guide
-    ├── caddy/Caddyfile
-    ├── tuwunel/tuwunel.toml.example
-    ├── bridges/
-    │   ├── whatsapp/config.yaml.example
-    │   ├── telegram/config.yaml.example
-    │   └── discord/config.yaml.example
-    ├── sygnal/sygnal.yaml.example
-    └── provision-adapter/     Rust axum crate (Discord v3 facade)
-        ├── Cargo.toml
-        ├── Dockerfile
-        └── src/main.rs
+│   ├── assets/main.css        Tailwind v4 theme tokens
+│   ├── components/            RoomList, ChatPane, LoginView, LinkWhatsApp, LinkTelegram,
+│   │                          SettingsModal, AccountsModal, SearchModal, ThreadDrawer,
+│   │                          MediaMessage, MediaLightbox, ToastHost, ui/*
+│   ├── lib/                   ipc.ts (typed invoke/listen), engineAccounts.ts, format.ts, toast.ts
+│   └── stores/                room list + timeline state composables
+└── src-tauri/
+    ├── Cargo.toml             tauri 2.13.0, serde, tokio, ogg, rusty-opus, symphonia
+    ├── build.rs               compiles engine/ via `go build -buildmode=c-archive`
+    ├── tauri.conf.json        app metadata, macOS ad-hoc signing + dmg target
+    ├── Entitlements.plist     audio-input entitlement
+    ├── Info.plist             NSMicrophoneUsageDescription
+    ├── capabilities/          default Tauri capability permissions
+    └── src/
+        ├── main.rs
+        ├── lib.rs             Tauri builder, setup, command registration, lifecycle
+        ├── engine.rs          unsafe C FFI wrapper + callback bridge to Rust
+        ├── dto.rs             serde DTOs mirroring src/lib/ipc.ts
+        ├── commands/
+        │   ├── engine.rs      engine_command, engine_accounts
+        │   └── local.rs       IPC command handlers backed by the Go engine
+        └── local/
+            ├── mod.rs         LocalState, event worker, folders.json persistence, voice upload prep
+            └── mapper.rs      EngineChat/EngineMessage -> RoomSummary/TimelineItem mapping
 ```
 
-Runtime data (SQLite DBs, RocksDB, generated `registration*.yaml`, real configs, media, `google-services.json`, service-account JSON) lives under gitignored `server/data/` and `src-tauri/gen/android/app/google-services.json`. Two independent Rust crates (app + adapter); no workspace until a real need exists.
-
-## Network topology
+## Runtime data flow
 
 ```text
-macOS app / Android app (Tauri)
-   │  HTTPS, one origin: https://<host>.<tailnet>.ts.net:8443
+Vue UI (src/)
+   │  Tauri IPC (invoke commands + listen events; unchanged command/event names)
    ▼
-tailscale serve (8443, auto-HTTPS, tailnet-only, single mount / → 127.0.0.1:8080)
-   ▼
-Caddy (host port 8080 → compose)
-   ├─ /_matrix/*            → tuwunel:6167        (CS API incl. unstable MSC4186 sync, /search, media)
-   ├─ /_tuwunel/*           → tuwunel:6167        (server_version/health, SSO callback)
-   ├─ /.well-known/matrix/* → tuwunel:6167        (client discovery, served by Tuwunel)
-   ├─ /_provision/wa/*      → whatsapp:29318      (handle_path strips /_provision/wa)
-   ├─ /_provision/tg/*      → telegram:29317      (handle_path strips /_provision/tg)
-   └─ /_provision/dc/*      → provision-adapter:29340 → discord:29334 (internal)
-docker-internal only:
-   tuwunel → sygnal:5000 (/_matrix/push/v1/notify) → FCM HTTP v1 → phone
-   bridges → tuwunel:6167 (appservice traffic + /account/whoami token validation)
+Rust Core (src-tauri/)
+   ├─ commands/local.rs & commands/engine.rs
+   ├─ local/mod.rs + local/mapper.rs (state cache, DTO mapping, folders.json, voice OGG/Opus transcode)
+   └─ engine.rs (C FFI: meld_engine_start, meld_engine_command, meld_engine_query, meld_engine_free, meld_engine_stop)
+        │  JSON payloads over C ABI (static library libmeldengine.a built by build.rs)
+        ▼
+Go Engine (engine/)
+   ├─ internal/core/engine.go    command router, download single-flight, event batcher, typing tracker
+   ├─ internal/core/store.go     modernc.org/sqlite (WAL, FTS5 search, chats, messages, reactions, TG state)
+   ├─ internal/core/whatsapp.go  go.mau.fi/whatsmeow client + whatsapp.db device store
+   └─ internal/core/telegram.go  github.com/gotd/td MTProto client + telegram.session
+        │
+        ├──► WhatsApp Web multidevice servers
+        └──► Telegram MTProto DC servers
 ```
 
-Meld-assigned ports (set explicitly in configs/`.env`, not upstream defaults): tuwunel 6167, whatsapp 29318, telegram 29317, discord 29334, adapter 29340, sygnal 5000, caddy 8080.
+## Build & linking pipeline
 
-Rules:
-- Client calls provisioning as `https://<origin>/_provision/wa/_matrix/provision/v3/whoami` — after Caddy strips the prefix, the bridge receives its expected full `/_matrix/provision/...` path. Same pattern for tg/dc.
-- `tailscale serve` strips its mount prefix too; with a single `/` mount there is nothing to strip. Serve only proxies localhost → Caddy must publish 8080 on the host.
-- Authorization headers pass through serve and Caddy untouched; Caddy `reverse_proxy` handles WebSocket upgrades (Discord QR, optional v3 tunnel).
-- No federation exposure needed for personal use; everything stays tailnet-only. No funnel.
-- Setup: `tailscale serve --bg --https=8443 http://127.0.0.1:8080` (tailnet HTTPS must be enabled in the admin console). Port 8443 keeps any pre-existing 443 serve config untouched; any free HTTPS port works — clients use the explicit origin URL with port.
+1. `src-tauri/build.rs` watches `../engine` (`cargo:rerun-if-changed=../engine`) and runs:
+   `go build -buildmode=c-archive -o $OUT_DIR/libmeldengine.a .` with `CGO_ENABLED=1` and `GOOS`/`GOARCH` matched to the Cargo target.
+2. On macOS, `build.rs` links `libmeldengine.a` statically alongside `CoreFoundation`, `Security`, and `resolv`.
+3. `src-tauri/src/engine.rs` reads `option_env!("MELD_TG_API_ID")` and `option_env!("MELD_TG_API_HASH")` at compile time and passes them into `meld_engine_start` on app launch.
+4. `src-tauri/src/lib.rs` initializes `LocalState`, spawns the async event worker (`local::spawn_event_worker`), starts the Go engine, and calls `engine::stop()` on `tauri::RunEvent::Exit`.
 
-## Homeserver deployment notes (Tuwunel v2.1.0, verified)
+## On-disk data locations
 
-- Config entirely via `TUWUNEL_*` env vars in Compose (legacy flat spellings; hierarchical keys use `__`, e.g. `TUWUNEL_WELL_KNOWN__CLIENT`). `server/tuwunel/tuwunel.toml.example` is optional advanced tuning via `TUWUNEL_CONFIG`; never set both spellings of one key.
-- `TUWUNEL_ADDRESS=0.0.0.0` + `TUWUNEL_PORT=6167` required in containers (defaults are loopback:8008). No host port publishing; only Caddy publishes `127.0.0.1:8080`.
-- `stop_grace_period: 30m` — RocksDB migrations on upgrade must not be SIGKILLed. Image is FROM scratch (no shell, runs as root); built-in healthcheck `tuwunel --health-check`.
-- `TUWUNEL_IP_SOURCE=rightmost_x_forwarded_for` behind Caddy (restart, not reload, to change).
-- Registration: `enable=true` requires a token (startup refuses otherwise); UIA stage `m.login.registration_token`; **first registered user is auto-admin**. Password login works with Element X — OIDC not required.
-- `server_name` is **immutable after first boot**: pick a stable, host-independent name (`meld.<tailnet>.ts.net`); clients connect via the machine's actual MagicDNS URL + port. Federation off for personal use.
-- MSC4186 unstable endpoint on by default (no knob); long-poll `timeout_max` 90 s — Caddy `reverse_proxy` has no default read timeout, so long-polls survive. No websockets needed for sync.
+All persistent state lives inside Tauri's `app_data_dir()` (on macOS: `~/Library/Application Support/org.meld.android/`):
 
-## Provisioning auth flow (all three networks)
+| Path (relative to `app_data_dir`) | Owner | Contents |
+| :--- | :--- | :--- |
+| `engine/meld.db` | Go engine (`modernc.org/sqlite`) | Chats, messages, reactions, read markers, Telegram peers/access hashes, Telegram update state, SQLite FTS5 index (WAL mode) |
+| `engine/whatsapp.db` | Go engine (`whatsmeow` sqlstore) | WhatsApp linked-device keys, Signal sessions, contact/store state |
+| `engine/telegram.session` | Go engine (`gotd/td`) | Serialized Telegram MTProto auth key and session state |
+| `engine/media/` | Go engine (`downloadFlight`) | On-demand downloaded attachments and thumbnails (keyed by content hash) |
+| `engine/avatars/` | Go engine (`downloadFlight`) | Cached chat avatars downloaded on first request |
+| `folders.json` | Rust (`local/mod.rs`) | User-created sidebar categories (`Folder[]`) |
 
-1. Rust core holds the Matrix access token (never exposed to the WebView).
-2. Rust sends `Authorization: Bearer <token>` + `?user_id=@user:server` to `/_provision/{wa,tg}/_matrix/provision/v3/...`.
-3. WA/TG bridges validate the token against tuwunel `/account/whoami` (5-min cache) and check bridge login permission.
-4. Discord: the **adapter** performs the same whoami validation itself, then talks to the legacy bridge with `shared_secret` (server-side only).
-5. `shared_secret` (≥ 16 chars, generated into `server/.env`) is required on every bridge or its provisioning API disables itself. It never enters the client binary, the repo, or any committed file.
+## Network & chat semantics
 
-## Discord provision-adapter contract
+- **Stable IDs:**
+  - WhatsApp chats: `wa:<jid>` (`@s.whatsapp.net`, `@g.us`, `@lid`, preferring phone-number JIDs when known).
+  - Telegram chats: `tg:user:<id>`, `tg:chat:<id>`, `tg:channel:<id>`. Access hashes stay inside `meld.db`, never in IPC IDs.
+- **Channel noise control:**
+  - WhatsApp status broadcasts and newsletters are skipped.
+  - Telegram broadcast channels are skipped by default; `telegram_channel_opt_in` and `telegram_sync_chats` let users opt into specific channels from Settings → Channels.
+- **Voice notes:** Recorded natively via `tauri-plugin-audio-recorder` (WAV on macOS), transcoded in Rust (`ogg`, `rusty-opus`, `symphonia`) to OGG/Opus before handing to the engine's `send_media` with `voice: true`.
+- **On-demand media:** Media and avatars are fetched lazily when `fetch_media` is called, deduplicated per key in Go, and cached under `engine/media/` and `engine/avatars/`.
 
-Small axum service. Facade = the same v3 shapes the wizard uses for WA/TG, so the Vue wizard has one code path. Swap boundary: when megadiscord ships a self-hostable release, replace the adapter container with a direct `/_provision/dc/` → megadiscord route; wizard unchanged.
+## Rust ↔ Vue IPC
 
-| Facade (v3 shape, under `/_provision/dc/_matrix/provision`) | Legacy translation |
-| :--- | :--- |
-| `GET /v3/whoami` | synthesized from `GET /v1/ping` + configured bridge bot ID (legacy has no whoami) |
-| `GET /v3/logins` | synthesized from `/v1/ping` connection state |
-| `GET /v3/login/flows` | static: `qr` (recommended), `token` (warn: self-bot ban risk) |
-| `POST /v3/login/start/qr` | opens WS to bridge `/v1/login/qr` with `Sec-WebSocket-Protocol: com.gitlab.beeper.discord-<secret>`; returns loginProcessID + QR step (`fi.mau.discord.login.qr`) |
-| `GET /v3/login/client_websocket/{process}/{stream}` | relays the bridge QR WebSocket frames (scan/success/expiry) to the client |
-| `POST /v3/login/start/token` → step submit | `POST /v1/login/token` |
-| `POST /v3/login/cancel/{process}` | closes the WS |
-| `POST /v3/logout/{loginID}` | `POST /v1/logout` |
-| `GET /guilds`, `POST /guilds/{id}`, `DELETE /guilds/{id}` (adapter extension, same auth) | passthrough `/v1/guilds` for the opt-in modal |
+The Vue UI keeps its normalized IPC surface in `src/lib/ipc.ts`, mirrored by `src-tauri/src/dto.rs`.
 
-Adapter auth: same `Bearer <Matrix token>` + `user_id` semantics; validates via tuwunel whoami; single allowed user from `.env`. Adapter holds `DISCORD_PROVISIONING_SECRET`. No secrets in responses.
-
-## Room badge detection (`m.bridge`)
-
-- Read room state event `m.bridge` (state key `""`). `content.protocol.id` ∈ `whatsapp` | `telegram` | `discord` → render the subtle network badge. Absent → native Matrix.
-- Never parse room names/aliases for network detection.
-- DM vs group: `is_direct` flag from account data + room member count (≤ 2 non-bridge members ⇒ DM heuristic), not name patterns.
-- Opt-in state for Discord guilds / TG channels comes from the bridge (bridged rooms exist only after opt-in), so the main feed stays clean by construction; muted rooms additionally get a per-room push rule.
-
-## Custom folders (Matrix account data)
-
-Single global account-data event, synced to both devices automatically:
-
-```json
-{
-  "type": "org.meld.folders",
-  "content": {
-    "version": 1,
-    "folders": [
-      { "id": "f_9f2c", "name": "Work", "position": 0, "rooms": ["!abc:server", "!def:server"] }
-    ]
-  }
-}
-```
-
-- `m.tag` stays reserved for standard `m.favourite` / `m.lowpriority`.
-- Filter pills: `All`, `Unread`, `WA`, `TG`, `Discord` computed locally from room state; folder pills from `org.meld.folders`. Writes: full-event replace via `PUT /_matrix/client/v3/user/{userId}/account_data/org.meld.folders` (last-write-wins, single user).
-
-## Rust ↔ Vue IPC (minimal DTOs)
-
-Commands (invoke):
+Commands (`invoke`):
 
 ```text
-login(homeserver_url, username, password) -> Session
-logout()
 restore_session() -> Session | null
+logout()
+set_app_foreground(foreground)
 rooms_snapshot() -> RoomSummary[]
-timeline(room_id, limit) -> TimelineItem[]
-paginate_back(room_id) -> TimelineItem[]
-send_text(room_id, body, reply_to?) -> local_echo_id
-send_media(room_id, path, mime) -> local_echo_id
-send_reaction(room_id, event_id, key)
-edit_message(room_id, event_id, body)
+open_room(room_id, limit?) -> TimelineItem[]
+get_room_capabilities(room_id) -> RoomCapabilities
+paginate_back(room_id) -> boolean
+open_thread(room_id, root_event_id, limit?) -> TimelineItem[]
+close_thread()
+paginate_thread_back(room_id, root_event_id) -> boolean
+send_thread_text(room_id, root_event_id, body, formatted_body?)
+send_text(room_id, body, formatted_body?, reply_to?)
+send_media(bytes, headers)
+send_reaction(room_id, event_id, key) -> boolean
+edit_message(room_id, event_id, body, formatted_body?)
 delete_message(room_id, event_id)
-mark_read(room_id, event_id)
+prepare_voice_recording() -> string
+discard_voice_note(file_path)
+send_voice_note(room_id, file_path, duration_ms, reply_to?)
+mark_read(room_id)
 set_typing(room_id, typing)
-search(query, network?) -> SearchHit[]
+retry_send(room_id, local_echo_id) -> boolean
+cancel_send(room_id, local_echo_id) -> boolean
+set_room_pinned(room_id, pinned)
+set_room_archived(room_id, archived)
+set_room_muted(room_id, muted)
+search_messages(query, network?, next_batch?) -> SearchResponse
+telegram_channel_opt_in(target) -> string
+telegram_sync_chats() -> string
 get_folders() -> Folder[]
 save_folders(folders)
-provision_whoami(network) -> ProvisionIdentity
-provision_flows(network) -> LoginFlow[]
-provision_start(network, flow) -> LoginProcess
-provision_step(network, process_id, step_id, step_type, input) -> LoginStep
-provision_cancel(network, process_id)
-provision_logout(network, login_id)
-provision_logins(network) -> NetworkLogin[]
-discord_guilds() -> Guild[]
-discord_guild_set(guild_id, bridged)
-pusher_register(fcm_token)      (Android, M6)
+engine_accounts() -> EngineAccount[]
+engine_command(command)
 ```
 
 Events (Rust → Vue, `listen`):
 
 ```text
-rooms_updated        RoomSummary[] (full list, diffed in Vue)
-timeline_items       { room_id, items: TimelineItem[], append: bool }
-sync_state           { state: "running" | "offline" | "error", detail? }
-send_queue_update    { room_id, local_echo_id, state: "queued" | "sending" | "sent" | "failed", event_id? }
-typing_update        { room_id, user_ids: string[] }
-receipt_update       { room_id, user_id, event_id }
-provision_step       { network, process_id, step: LoginStep }   (QR data / OTP prompts, incl. adapter WS relay)
+rooms_updated     RoomSummary[]
+timeline_items    { room_id, items: TimelineItem[] }
+thread_items      { room_id, root_event_id, items: TimelineItem[] }
+sync_state        { state: "running" | "offline" | "error", detail? }
+typing_update     { room_id, users: TypingUser[] }
+engine_event      { type: "wa_qr" | "wa_state" | "tg_state" | "message" | "error", ... }
 ```
-
-Core DTO shapes (serde in `dto.rs`, mirrored in `src/lib/ipc.ts`):
-
-```ts
-type Network = "matrix" | "whatsapp" | "telegram" | "discord"
-interface RoomSummary { room_id: string; name: string; avatar_url?: string; network: Network; is_dm: boolean; unread_count: number; highlight_count: number; last_preview?: string; last_ts?: number }
-interface TimelineItem { event_id: string; sender: string; sender_name?: string; ts: number; kind: "text" | "image" | "video" | "file" | "audio" | "notice" | "redacted" | "unsupported"; body?: string; media?: { mxc: string; mime: string; size?: number }; reply_to?: { event_id: string; sender: string; preview: string }; reactions: { key: string; count: number; mine: boolean }[]; edited: boolean; local_echo_id?: string; send_state?: "queued" | "sending" | "sent" | "failed" }
-interface SearchHit { room_id: string; event_id: string; network: Network; sender: string; ts: number; preview: string; rank?: number }
-interface Folder { id: string; name: string; position: number; rooms: string[] }
-interface LoginStep { id: string; type: "qr" | "phone" | "code" | "password" | "complete" | "error"; qr_data?: string; prompt?: string }
-```
-
-Principles: batched events (no per-frame IPC), full-list snapshots over deltas until measured otherwise, all Matrix/provisioning HTTP stays in Rust (token never reaches the WebView), media downloaded lazily on demand.
-
-## Android push sequence (FCM + Sygnal, M6)
-
-1. Firebase console (forker's own free project): Android app `org.meld.android`, download `google-services.json` → `src-tauri/gen/android/app/` (gitignored), create service account JSON → `server/data/sygnal/` (gitignored).
-2. Kotlin `FirebaseMessagingService` in `gen/android` obtains the FCM token → Rust `pusher_register`.
-3. Rust registers the pusher: `POST /_matrix/client/v3/pushers/set` with `kind: "http"`, `app_id: "org.meld.android"`, `pushkey: <fcm token>`, `data: { url: "http://sygnal:5000/_matrix/push/v1/notify", format: "event_id_only" }` (docker-internal URL; push gateway is never public).
-4. Sygnal config maps app `org.meld.android` → `type: gcm`, `api_version: v1`, `project_id`, `service_account_file`.
-5. tuwunel → Sygnal → FCM HTTP v1 (high-priority data message) → `onMessageReceived` (works swiped-closed; Doze high-priority exemption).
-6. Kotlin builds the notification (title: room name from local store via JNI if resolvable, else "Meld"; body: "New message" — `event_id_only` keeps content off Google's servers), `PendingIntent` → `meld://room/<room_id>`.
-7. Deep-link plugin (`plugins.deep-link.mobile` scheme `meld`) → Vue opens the room; timeline loads normally.
-8. Re-check FCM `AndroidConfigV2` support in Sygnal at M6 (RESEARCH watch item).
-
-## Backfill & history (bridge-side, 30–90 days)
-
-- WhatsApp: `bridge.history_sync.full_sync_config.days_limit: 90` (+ `size_mb_limit`, `request_full_sync`), `bridge.backfill.max_initial_messages` / `max_catchup_messages` capped.
-- Telegram/Discord: `bridge.backfill.{enabled, max_initial_messages, max_catchup_messages, queue.batch_size, queue.max_batches}` capped; Discord guilds bridged only via opt-in.
-- Exact key names verified against each pinned image's example config at package time (ROADMAP 1.2–1.4); homeserver needs no backfill knob for this window.
 
 ## Security boundaries
 
-- Secrets only in `server/.env` + `server/data/` (gitignored): bridge `shared_secret`s, `registration*.yaml`, Tuwunel DB, Firebase service-account JSON, `google-services.json`.
-- Client binary contains: homeserver URL + user access token (in Rust core / OS-appropriate storage), never any bridge secret.
-- Transport: WireGuard (Tailscale) + TLS (serve auto-HTTPS); no Megolm in Phase 1 (server-side `/search` stays fast); private host disk.
-- Public repo: templates only (`.env.example`, `*.yaml.example`, `Caddyfile`, `tuwunel.toml.example`), secret/path grep before every commit (AGENTS.md).
+- **No central backend:** All protocol traffic goes directly from the user's device to WhatsApp and Telegram.
+- **Telegram app credentials:** `MELD_TG_API_ID` and `MELD_TG_API_HASH` are supplied via build-time environment variables (or GitHub Actions secrets in CI) and never committed to source control.
+- **Local storage:** Session keys (`whatsapp.db`, `telegram.session`), message history (`meld.db`), and cached media live in the user's local OS app data directory (`0700` created by the engine).
+- **Public repo hygiene:** Secret/path grep runs before every commit (`AGENTS.md`).

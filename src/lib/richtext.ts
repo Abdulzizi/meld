@@ -321,7 +321,7 @@ function formatTextBlock(block: string, onChanged: () => void): string {
   return parts.join("");
 }
 
-export function markdownToMatrixHtml(raw: string): string | undefined {
+export function markdownToHtml(raw: string): string | undefined {
   const normalized = raw.replaceAll("\r\n", "\n");
   let changed = false;
   const markChanged = (): void => {

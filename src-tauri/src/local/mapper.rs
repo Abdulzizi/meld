@@ -142,43 +142,31 @@ pub fn network_from_chat(network: &str, chat_id: &str) -> Network {
     } else if network.eq_ignore_ascii_case("discord") || chat_id.starts_with("dc:") {
         Network::Discord
     } else {
-        Network::Matrix
+        Network::Whatsapp
     }
-}
-
-pub fn remote_event_id(id: &str) -> String {
-    if id.starts_with('$') {
-        id.to_owned()
-    } else {
-        format!("${id}")
-    }
-}
-
-pub fn strip_event_prefix(id: &str) -> &str {
-    id.strip_prefix('$').unwrap_or(id)
 }
 
 pub fn encode_avatar_source(chat_id: &str) -> String {
     let enc = utf8_percent_encode(chat_id, NON_ALPHANUMERIC);
-    format!("mxc://meld/avatar/{enc}")
+    format!("meld-media://avatar/{enc}")
 }
 
 pub fn encode_media_source(chat_id: &str, msg_id: &str) -> String {
     let enc_chat = utf8_percent_encode(chat_id, NON_ALPHANUMERIC);
     let enc_msg = utf8_percent_encode(msg_id, NON_ALPHANUMERIC);
-    format!("mxc://meld/media/{enc_chat}/{enc_msg}")
+    format!("meld-media://media/{enc_chat}/{enc_msg}")
 }
 
 pub fn encode_thumb_source(chat_id: &str, msg_id: &str) -> String {
     let enc_chat = utf8_percent_encode(chat_id, NON_ALPHANUMERIC);
     let enc_msg = utf8_percent_encode(msg_id, NON_ALPHANUMERIC);
-    format!("mxc://meld/thumb/{enc_chat}/{enc_msg}")
+    format!("meld-media://thumb/{enc_chat}/{enc_msg}")
 }
 
-pub fn decode_mxc_source(source: &str) -> Result<MediaSourceTarget, String> {
+pub fn decode_media_source(source: &str) -> Result<MediaSourceTarget, String> {
     let trimmed = source.trim();
     let rest = trimmed
-        .strip_prefix("mxc://meld/")
+        .strip_prefix("meld-media://")
         .ok_or_else(|| "invalid media source".to_owned())?;
     if let Some(enc_chat) = rest.strip_prefix("avatar/") {
         let chat_id = percent_decode_str(enc_chat).decode_utf8_lossy().into_owned();
@@ -314,7 +302,7 @@ pub fn map_message(msg: EngineMessage) -> TimelineItem {
         let local_key = non_empty_str(&msg.client_id).unwrap_or(msg.id.as_str());
         format!("local:{local_key}")
     } else {
-        remote_event_id(&msg.id)
+        msg.id.clone()
     };
 
     let send_state = match msg.status.as_str() {
@@ -372,7 +360,7 @@ pub fn map_message(msg: EngineMessage) -> TimelineItem {
         None
     } else {
         msg.reply_to.map(|r| ReplyTo {
-            event_id: remote_event_id(&r.id),
+            event_id: r.id,
             sender: r.sender_name.clone(),
             sender_name: non_empty(r.sender_name),
             preview: if r.preview.trim().is_empty() {
@@ -456,7 +444,7 @@ pub fn map_search_hit(hit: EngineSearchHit, has_avatar: Option<bool>) -> SearchH
         room_id: hit.chat_id,
         room_name,
         room_avatar_url,
-        event_id: remote_event_id(&hit.message.id),
+        event_id: hit.message.id,
         network,
         sender: hit.message.sender_id,
         sender_name: non_empty(hit.message.sender_name),
@@ -513,9 +501,9 @@ mod tests {
         assert_eq!(wa.last_preview.as_deref(), Some("Hey there"));
         assert_eq!(wa.last_ts, Some(1_700_000_000_000));
         let avatar = wa.avatar_url.expect("avatar_url");
-        assert!(avatar.starts_with("mxc://meld/avatar/"));
+        assert!(avatar.starts_with("meld-media://avatar/"));
         assert_eq!(
-            decode_mxc_source(&avatar).expect("decode avatar"),
+            decode_media_source(&avatar).expect("decode avatar"),
             MediaSourceTarget::Avatar {
                 chat_id: "wa:15551234567@s.whatsapp.net".to_owned()
             }
@@ -569,7 +557,7 @@ mod tests {
             ..Default::default()
         });
 
-        assert_eq!(img.event_id, "$msg-1");
+        assert_eq!(img.event_id, "msg-1");
         assert_eq!(img.kind, "image");
         assert_eq!(img.body.as_deref(), Some("look at this"));
         let media = img.media.expect("image media");
@@ -579,14 +567,14 @@ mod tests {
         assert_eq!(media.width, Some(320));
         assert_eq!(media.height, Some(240));
         assert_eq!(
-            decode_mxc_source(&media.source).expect("decode media"),
+            decode_media_source(&media.source).expect("decode media"),
             MediaSourceTarget::Media {
                 chat_id: "tg:user:99".to_owned(),
                 msg_id: "msg-1".to_owned(),
             }
         );
         assert_eq!(
-            decode_mxc_source(media.thumbnail_source.as_deref().expect("thumb"))
+            decode_media_source(media.thumbnail_source.as_deref().expect("thumb"))
                 .expect("decode thumb"),
             MediaSourceTarget::Thumb {
                 chat_id: "tg:user:99".to_owned(),
@@ -733,14 +721,13 @@ mod tests {
             ],
             ..Default::default()
         });
-        assert_eq!(read_reply.event_id, "$999");
-        assert_eq!(strip_event_prefix(&read_reply.event_id), "999");
+        assert_eq!(read_reply.event_id, "999");
         assert_eq!(read_reply.send_state.as_deref(), Some("sent"));
         assert_eq!(read_reply.read_by.len(), 1);
         assert!(read_reply.edited);
         assert_eq!(read_reply.local_echo_id.as_deref(), Some("c-3"));
         let reply = read_reply.reply_to.expect("reply_to");
-        assert_eq!(reply.event_id, "$998");
+        assert_eq!(reply.event_id, "998");
         assert_eq!(reply.sender_name.as_deref(), Some("Bob"));
         assert_eq!(reply.preview, "original");
         assert_eq!(read_reply.reactions.len(), 1);

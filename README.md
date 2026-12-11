@@ -1,68 +1,77 @@
 # Meld
 
-Free, 0 USD-budget, open-source personal unified messaging client for macOS and Android (WhatsApp, Telegram, Discord in one merged feed), built with Tauri v2, Vue 3, Rust (`matrix-rust-sdk`), and Matrix / `mautrix` bridges.
+> [!WARNING]
+> **Early Alpha — Fragile Release**
+> - Expect bugs, rough edges, and breaking changes between builds.
+> - Local database and session formats may change during alpha, requiring you to reset local app data and re-link your accounts.
+> - **Account restriction / ban risk:** WhatsApp and Telegram may restrict or ban accounts that use unofficial third-party clients (especially WhatsApp). Use Meld strictly with your own personal account and at your own risk.
 
-Built as a personal tool in public on GitHub — fork it and run your own private instance.
+Free, 0 USD-budget, open-source personal unified messaging app for macOS combining **WhatsApp** and **Telegram** in one merged feed. Everything runs directly on your Mac with no server, no relay, and no cloud account — built with Tauri v2, Vue 3, Rust, and an embedded Go engine (`whatsmeow`, `gotd/td`, and SQLite).
 
 ## Status
 
-Milestone 1 done for WhatsApp and Telegram (Tuwunel + Caddy + Tailscale + WA/TG bridges + Sygnal; Discord on hold). Milestone 2 macOS core and 2-pane UI done; Android build added in package 2.3 (see [docs/ROADMAP.md](./docs/ROADMAP.md)).
+- **macOS (Apple Silicon):** Early alpha (`0.1.0-alpha.1`). Direct WhatsApp (QR) and Telegram (phone + code + 2FA) linking, merged chat list, history, text/replies/reactions/edits/deletes, media, voice notes, FTS5 search, categories, and session restore work end-to-end.
+- **Android:** Not available yet. Running the embedded Go engine reliably on Android requires a dedicated foreground service for background receive, which is deferred until after the macOS alpha.
 
-## Stack
+## Installing on macOS (GitHub Releases)
 
-- **Client:** Tauri v2 (macOS + Android), Vue 3 + TypeScript
-- **Matrix Core:** Rust `matrix-rust-sdk` with MSC4186 Simplified Sliding Sync and SQLite cache
-- **Backend:** Self-hosted Matrix (**Tuwunel v2.1.0**, Synapse fallback) + `mautrix` bridges (`mautrix-whatsapp`, `mautrix-telegram`, `mautrix-discord` + server-side provisioning adapter)
-- **Push & Transport:** Sygnal + FCM for Android push, Tailscale Serve / Caddy for auto-HTTPS
+1. Download the `.dmg` from [GitHub Releases](https://github.com/Abdulzizi/meld/releases).
+2. Open the `.dmg` and drag **Meld.app** to **Applications**.
+3. **Bypass macOS Gatekeeper (required for ad-hoc signed releases):**
+   Meld is distributed without a paid Apple Developer ID certificate, so macOS will warn that the app cannot be verified on first launch.
+   - Option A (Finder): Right-click `/Applications/Meld.app`, choose **Open**, and confirm **Open** (if macOS blocks it under Sequoia/Tahoe, open **System Settings → Privacy & Security** and click **Open Anyway**).
+   - Option B (Terminal):
+     ```sh
+     xattr -cr /Applications/Meld.app
+     ```
 
-## 0 USD Setup Model
+## Linking accounts
 
-- **Host:** Portable `docker-compose.yml` running on your Mac (with Tailscale free tier MagicDNS + `tailscale serve` auto-HTTPS), or moved onto a spare Linux machine, Raspberry Pi, or free-tier cloud VM for 24/7 sync.
-- **Android Push:** Firebase Spark free tier (0 USD) + Sygnal — each user/forker plugs in their own free Firebase config.
-- **Releases:** Free GitHub Actions + GitHub Releases for macOS `.dmg` and sideloaded Android `.apk`.
+1. Launch Meld. On first start you will see **Link WhatsApp** and **Link Telegram**.
+2. **WhatsApp:** Click to generate a QR code, then scan it from WhatsApp on your phone (**Settings → Linked Devices → Link a Device**).
+3. **Telegram:** Enter your phone number (with country code), submit the verification code sent to your Telegram app/SMS, and enter your 2FA password if enabled.
+4. You can add, check, or unlink accounts anytime from **Settings → Accounts**.
 
-## Building locally
+Local data (SQLite history, WhatsApp device store, Telegram session, cached media/avatars) is stored on your Mac at `~/Library/Application Support/org.meld.android/`.
 
-### macOS
+## Building from source (macOS)
 
-Requires Rust, Node, pnpm, and Xcode Command Line Tools.
+Requires **Go 1.27+**, **Rust**, **Node.js**, **pnpm**, and **Xcode Command Line Tools**.
+
+Telegram requires your own API credentials (`api_id` and `api_hash`) from [https://my.telegram.org](https://my.telegram.org). Export them before building so Rust embeds them at compile time:
 
 ```sh
+export MELD_TG_API_ID="12345678"
+export MELD_TG_API_HASH="your_api_hash_here"
+
 pnpm install
 pnpm tauri dev
 ```
 
-### Android
-
-Requires the `aarch64-linux-android` Rust target (`rustup target add aarch64-linux-android`), JDK 21 (`JAVA_HOME`), Android SDK (`ANDROID_HOME`), and Android NDK (`NDK_HOME`).
-
-Debug APK:
+To build a release `.app` and `.dmg`:
 
 ```sh
-pnpm tauri android build --apk --target aarch64 --debug
+pnpm tauri build
 ```
 
-Release APK:
+To run Go engine tests and Rust/UI checks:
 
 ```sh
-pnpm tauri android build --apk --target aarch64
+cd engine && go test ./...
+cargo check --manifest-path src-tauri/Cargo.toml
+pnpm exec vue-tsc --noEmit
 ```
-
-Install the generated APK from `src-tauri/gen/android/app/build/outputs/apk/` via `adb install` or sideloading. With Tailscale active on your phone and `tailscale serve` running on the host, sign in using your `https://<host>.<tailnet>.ts.net` homeserver URL.
 
 ## Documentation
 
-- [BLUEPRINT.md](./BLUEPRINT.md) — product scope, locked decisions, milestones, Phase 2 ideas.
-- [docs/RESEARCH.md](./docs/RESEARCH.md) — pinned image/crate/package versions, provisioning API maps, verification dates (2026-12-07).
-- [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) — directory layout, proxy topology, Discord adapter contract, IPC DTOs, push sequence.
-- [docs/ROADMAP.md](./docs/ROADMAP.md) — batched work packages, exit checks, stop gates; single source of execution status.
+- [BLUEPRINT.md](./BLUEPRINT.md) — product scope, locked decisions, Phase 2 backlog, risks.
+- [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) — repository layout, IPC contract, on-disk data paths, security boundaries.
+- [docs/ENGINE.md](./docs/ENGINE.md) — C ABI, queries, commands, events, and sync/storage rules for `engine/`.
+- [docs/RESEARCH.md](./docs/RESEARCH.md) — pinned Go/Rust/npm versions and platform notes.
+- [docs/ROADMAP.md](./docs/ROADMAP.md) — batched work packages, exit checks, and release status.
+- [DESIGN.md](./DESIGN.md) — visual and interaction specification.
 - [AGENTS.md](./AGENTS.md) — guide for coding agents (constraints, secret safety, commands).
 
 ## License
 
 [MIT](./LICENSE)
-
-## Disclaimer
-
-- Third-party bridge logins (such as unofficial WhatsApp and Discord protocols) may violate those platforms' Terms of Service and carry account-ban risk. Run bridges strictly for your own personal account and at your own risk.
-- macOS release builds are unsigned (no paid Apple Developer certificate), so macOS Gatekeeper may require right-click → Open or `xattr -cr` unless built locally from source.

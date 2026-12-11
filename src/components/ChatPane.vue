@@ -57,6 +57,7 @@ import {
   dateKey,
   formatDateDivider,
   formatTime,
+  isRemoteTimelineItem,
   networkLabel,
   parseNoticePresentation,
   senderLabel,
@@ -265,7 +266,7 @@ const readStatusMap = computed(() => {
       seenReaderIds.size > 0 &&
       item.is_own &&
       item.kind !== "redacted" &&
-      item.event_id.startsWith("$")
+      isRemoteEvent(item)
     ) {
       readEventIds.add(item.event_id);
       if (latestReadOwnId === null) {
@@ -280,14 +281,19 @@ const readStatusMap = computed(() => {
 watch(
   () => {
     const last = props.items[props.items.length - 1];
-    return [props.room?.room_id ?? null, last?.event_id ?? null, last?.is_own ?? true] as const;
+    return [
+      props.room?.room_id ?? null,
+      last?.event_id ?? null,
+      last?.is_own ?? true,
+      last ? isRemoteEvent(last) : false,
+    ] as const;
   },
-  ([roomId, eventId, isOwn]) => {
+  ([roomId, eventId, isOwn, isRemote]) => {
     if (
       !roomId ||
       !eventId ||
       isOwn ||
-      !eventId.startsWith("$") ||
+      !isRemote ||
       !pinnedToBottom ||
       eventId === lastMarkedEventId
     ) {
@@ -570,7 +576,7 @@ onUnmounted(() => {
 });
 
 function isRemoteEvent(item: TimelineItem): boolean {
-  return item.event_id.startsWith("$");
+  return isRemoteTimelineItem(item);
 }
 
 function canActOn(item: TimelineItem): boolean {
@@ -2453,10 +2459,7 @@ watch(
                                 v-if="
                                   entry.item.is_own &&
                                   entry.item.kind !== 'redacted' &&
-                                  entry.item.event_id.startsWith('$') &&
-                                  entry.item.send_state !== 'queued' &&
-                                  entry.item.send_state !== 'sending' &&
-                                  entry.item.send_state !== 'failed'
+                                  isRemoteEvent(entry.item)
                                 "
                                 :key="readStatusMap.readEventIds.has(entry.item.event_id) ? 'read' : 'sent'"
                                 class="meld-fade-in"

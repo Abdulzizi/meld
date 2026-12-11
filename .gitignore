@@ -16,8 +16,6 @@ dist/
 target/
 src-tauri/target/
 src-tauri/gen/schemas/
-server/data/
-server/backups/
 *firebase-adminsdk*.json
 firebase-service-account*.json
 local.properties

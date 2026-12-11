@@ -66,7 +66,7 @@ function syncAvatar(): void {
     setResolvedUrl(raw);
     return;
   }
-  if (!raw.startsWith("mxc://")) {
+  if (!raw.startsWith("meld-media://")) {
     setResolvedUrl(null);
     return;
   }

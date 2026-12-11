@@ -1,7 +1,6 @@
 import type { IconSvgObject } from "@hugeicons/vue";
 import Alert02Icon from "@hugeicons/core-free-icons/Alert02Icon";
 import AlertCircleIcon from "@hugeicons/core-free-icons/AlertCircleIcon";
-import BubbleChatIcon from "@hugeicons/core-free-icons/BubbleChatIcon";
 import Call02Icon from "@hugeicons/core-free-icons/Call02Icon";
 import CheckmarkCircle02Icon from "@hugeicons/core-free-icons/CheckmarkCircle02Icon";
 import DiscordIcon from "@hugeicons/core-free-icons/DiscordIcon";
@@ -83,8 +82,6 @@ export function networkBadge(network: Network): string {
       return "TG";
     case "discord":
       return "DC";
-    case "matrix":
-      return "MX";
   }
 }
 
@@ -96,8 +93,6 @@ export function networkLabel(network: Network): string {
       return "Telegram";
     case "discord":
       return "Discord";
-    case "matrix":
-      return "Matrix";
   }
 }
 
@@ -109,9 +104,18 @@ export function networkIcon(network: Network): IconSvgObject {
       return TelegramIcon;
     case "discord":
       return DiscordIcon;
-    case "matrix":
-      return BubbleChatIcon;
   }
+}
+
+export function isRemoteTimelineItem(item: TimelineItem): boolean {
+  if (
+    item.send_state === "queued" ||
+    item.send_state === "sending" ||
+    item.send_state === "failed"
+  ) {
+    return false;
+  }
+  return item.event_id.trim().length > 0 && !item.event_id.startsWith("local:");
 }
 
 export function isRenderableImageUrl(url?: string): boolean {
