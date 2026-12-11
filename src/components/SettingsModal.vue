@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import appIcon from "../../src-tauri/icons/icon.svg";
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { getVersion } from "@tauri-apps/api/app";
 import { HugeiconsIcon, type IconSvgObject } from "@hugeicons/vue";
@@ -431,6 +432,10 @@ function confirmSignOut(): void {
               About
             </h4>
             <div class="rounded-[12px] border border-border bg-sidebar p-3.5 space-y-2.5 text-[0.8125rem]">
+              <div class="flex items-center gap-2.5 border-b border-border pb-2.5">
+                <img :src="appIcon" alt="" class="h-9 w-9" aria-hidden="true" />
+                <span class="text-[0.875rem] font-semibold text-foreground">Meld</span>
+              </div>
               <div class="flex items-center justify-between gap-2">
                 <span class="text-muted-foreground">Version</span>
                 <div class="flex items-center gap-2">

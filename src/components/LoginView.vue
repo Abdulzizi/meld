@@ -2,7 +2,7 @@
 import { computed, watch } from "vue";
 import { HugeiconsIcon } from "@hugeicons/vue";
 import AlertCircleIcon from "@hugeicons/core-free-icons/AlertCircleIcon";
-import BubbleChatIcon from "@hugeicons/core-free-icons/BubbleChatIcon";
+import appIcon from "../../src-tauri/icons/icon.svg";
 import ComputerIcon from "@hugeicons/core-free-icons/ComputerIcon";
 import Moon02Icon from "@hugeicons/core-free-icons/Moon02Icon";
 import Sun02Icon from "@hugeicons/core-free-icons/Sun02Icon";
@@ -128,16 +128,7 @@ function handleContinue(): void {
       >
         <header class="flex flex-col items-start gap-1.5 px-1">
           <div class="flex items-center gap-3">
-            <span
-              class="inline-flex h-10 w-10 items-center justify-center rounded-[12px] bg-primary text-primary-foreground"
-              aria-hidden="true"
-            >
-              <HugeiconsIcon
-                :icon="BubbleChatIcon"
-                :size="20"
-                :stroke-width="1.85"
-              />
-            </span>
+            <img :src="appIcon" alt="" class="h-11 w-11" aria-hidden="true" />
             <div class="flex items-center gap-2">
               <h1
                 id="onboarding-heading"
