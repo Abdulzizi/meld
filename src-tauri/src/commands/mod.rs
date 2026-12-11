@@ -177,7 +177,7 @@ pub async fn login(
     Ok(session_dto)
 }
 
-#[tauri::command]
+#[allow(dead_code)]
 pub async fn logout(state: State<'_, AppState>) -> Result<(), String> {
     let taken = state.active.lock().await.take();
     if let Some(active) = taken {

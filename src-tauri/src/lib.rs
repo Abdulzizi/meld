@@ -25,7 +25,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::ping,
             commands::login,
-            commands::logout,
+            commands::local::logout,
             commands::local::set_app_foreground,
             commands::local::restore_session,
             commands::local::rooms_snapshot,
@@ -65,6 +65,7 @@ pub fn run() {
             commands::provision_cancel,
             commands::provision_logout,
             commands::engine_command,
+            commands::engine_accounts,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

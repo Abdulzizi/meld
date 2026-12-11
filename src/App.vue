@@ -44,7 +44,7 @@ const {
   threadSending,
   highlightEventId,
   bootstrap,
-  signIn,
+  completeOnboarding,
   signOut,
   selectRoom,
   clearSelectedRoom,
@@ -193,14 +193,6 @@ async function handleDeleteFolder(folderId: string): Promise<void> {
   }
   await deleteFolder(folderId);
 }
-
-async function handleSignIn(payload: {
-  homeserverUrl: string;
-  username: string;
-  password: string;
-}): Promise<void> {
-  await signIn(payload.homeserverUrl, payload.username, payload.password);
-}
 </script>
 
 <template>
@@ -224,7 +216,7 @@ async function handleSignIn(payload: {
       :submitting="submitting"
       :error="error"
       :theme="theme"
-      @submit="handleSignIn"
+      @complete="completeOnboarding"
       @cycle-theme="cycleTheme"
     />
 
@@ -324,7 +316,6 @@ async function handleSignIn(payload: {
       <SettingsModal
         v-model:open="showSettingsModal"
         :initial-tab="settingsTab"
-        :session="session"
         :sync-state="syncState"
         :rooms="rooms"
         :folders="folders"

@@ -1109,7 +1109,7 @@ function stageFile(file: File): void {
     return;
   }
   if (file.size > MAX_UPLOAD_BYTES) {
-    attachmentError.value = "File exceeds the 24 MB homeserver limit.";
+    attachmentError.value = "File exceeds the 24 MB limit.";
     return;
   }
   if (editTarget.value !== null) {
@@ -2950,7 +2950,7 @@ watch(
               {{
                 syncState.state === "offline"
                   ? "Offline. Messages will send when you reconnect."
-                  : syncState.detail || "Reconnecting to homeserver. Messages stay queued."
+                  : syncState.detail || "Reconnecting. Messages stay queued."
               }}
             </span>
             </div>

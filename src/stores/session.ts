@@ -7,7 +7,6 @@ import {
   editMessage as ipcEditMessage,
   getFolders,
   getRoomCapabilities,
-  login,
   logout,
   markRead,
   onRoomsUpdated,
@@ -127,7 +126,7 @@ function formatError(err: unknown): string {
     return "Too many requests. Try again in a moment.";
   }
   if (/network|connection|connect|timed? ?out|timeout|dns|unreachable/i.test(raw)) {
-    return "Can't reach the server. Check your connection.";
+    return "Connection failed. Check your internet connection.";
   }
   const line = (raw.split("\n").find((l) => l.trim()) ?? "")
     .replace(/https?:\/\/\S+/g, "")
@@ -312,23 +311,14 @@ function bootstrap(): () => void {
   };
 }
 
-async function signIn(
-  homeserverUrl: string,
-  username: string,
-  password: string,
-): Promise<boolean> {
-  const url = homeserverUrl.trim();
-  const user = username.trim();
-
-  if (!url || !user || !password) {
-    error.value = "Homeserver URL, username, and password are required.";
-    return false;
-  }
-
+async function completeOnboarding(): Promise<boolean> {
   submitting.value = true;
   error.value = null;
   try {
-    const nextSession = await login(url, user, password);
+    const nextSession = await restoreSession();
+    if (!nextSession) {
+      return false;
+    }
     session.value = nextSession;
     const [snapshot] = await Promise.all([roomsSnapshot(), loadFoldersSafe()]);
     setRooms(snapshot);
@@ -658,7 +648,7 @@ async function sendAttachment(
     return false;
   }
   if (file.size > MAX_UPLOAD_BYTES) {
-    error.value = "File exceeds the 24 MB homeserver limit.";
+    error.value = "File exceeds the 24 MB limit.";
     return false;
   }
 
@@ -929,7 +919,7 @@ export function useSessionStore() {
     threadSending,
     highlightEventId,
     bootstrap,
-    signIn,
+    completeOnboarding,
     signOut,
     selectRoom,
     clearSelectedRoom,

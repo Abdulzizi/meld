@@ -143,12 +143,6 @@ const networkTabs = computed<{ network: Network; label: string; count: number }[
     ) {
       items.push({ network: "discord", label: "Discord", count: counts.discord });
     }
-    if (
-      counts.matrix > 0 ||
-      isFilterActive({ kind: "network", network: "matrix" })
-    ) {
-      items.push({ network: "matrix", label: "Matrix", count: counts.matrix });
-    }
     return items;
   },
 );
@@ -503,7 +497,7 @@ function resetFilters(): void {
         Syncing chats…
       </p>
       <p class="max-w-[240px] text-[0.8125rem] leading-[1.4] text-muted-foreground">
-        Connecting to your homeserver.
+        Connecting to your accounts.
       </p>
     </section>
 

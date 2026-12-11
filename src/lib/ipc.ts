@@ -4,7 +4,6 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 export type Network = "matrix" | "whatsapp" | "telegram" | "discord";
 
 export interface Session {
-  homeserver_url: string;
   user_id: string;
   device_id: string;
 }
@@ -210,14 +209,6 @@ export interface ProvisionStepEvent {
   process_id: string;
   step?: ProvisionStep;
   error?: string;
-}
-
-export function login(
-  homeserverUrl: string,
-  username: string,
-  password: string,
-): Promise<Session> {
-  return invoke<Session>("login", { homeserverUrl, username, password });
 }
 
 export function logout(): Promise<void> {
@@ -601,6 +592,17 @@ export type EngineEvent =
   | { type: "tg_state"; state: EngineConnectionState; user?: string }
   | EngineMessageEvent
   | { type: "error"; network: string; message: string };
+
+export interface EngineAccount {
+  network: EngineNetwork;
+  state: EngineConnectionState;
+  id: string;
+  name: string;
+}
+
+export function engineAccounts(): Promise<EngineAccount[]> {
+  return invoke<EngineAccount[]>("engine_accounts");
+}
 
 export function engineCommand(command: EngineCommand): Promise<void> {
   return invoke<void>("engine_command", { command });

@@ -1,12 +1,12 @@
 use percent_encoding::{percent_decode_str, utf8_percent_encode, NON_ALPHANUMERIC};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::dto::{
     MediaAttachment, Network, ReactionGroup, ReadReceipt, ReplyTo, RoomSummary, SearchHit,
     TimelineItem, TypingUpdateEvent, TypingUser,
 };
 
-#[derive(Debug, Clone, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct EngineAccount {
     pub network: String,

@@ -83,6 +83,46 @@ pub async fn restore_session(
 }
 
 #[tauri::command]
+pub async fn logout(app: AppHandle, state: State<'_, LocalState>) -> Result<(), String> {
+    engine::command_async(json!({ "cmd": "wa_logout" })).await?;
+    engine::command_async(json!({ "cmd": "tg_logout" })).await?;
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(6);
+    loop {
+        let Ok(data) = engine::query_async(json!({ "q": "accounts" })).await else {
+            break;
+        };
+        let accounts: Vec<EngineAccount> = serde_json::from_value(data).unwrap_or_default();
+        let all_logged_out = accounts
+            .iter()
+            .all(|a| matches!(a.state.as_str(), "" | "logged_out"));
+        if all_logged_out || tokio::time::Instant::now() >= deadline {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(75)).await;
+    }
+
+    {
+        let mut guard = state.open_room.lock().await;
+        *guard = None;
+    }
+    state.room_gen.fetch_add(1, Ordering::SeqCst);
+    {
+        let mut cache = state.avatar_cache.write().await;
+        cache.clear();
+    }
+    {
+        let mut conn = state.conn_state.lock().await;
+        conn.wa_state = "logged_out".to_owned();
+        conn.tg_state = "logged_out".to_owned();
+        conn.last_error = None;
+    }
+    let sync_ev = state.sync_state_event().await;
+    let _ = app.emit("sync_state", sync_ev);
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn rooms_snapshot(state: State<'_, LocalState>) -> Result<Vec<RoomSummary>, String> {
     query_chats(&state).await
 }

@@ -23,7 +23,6 @@ import TelegramIcon from "@hugeicons/core-free-icons/TelegramIcon";
 import Tick02Icon from "@hugeicons/core-free-icons/Tick02Icon";
 import UserAccountIcon from "@hugeicons/core-free-icons/UserAccountIcon";
 import AccountsModal from "@/components/AccountsModal.vue";
-import EngineSpike from "@/components/EngineSpike.vue";
 import RoomAvatar from "@/components/RoomAvatar.vue";
 import { Button } from "@/components/ui/button";
 import {
@@ -39,7 +38,6 @@ import {
   telegramSyncChats,
   type Folder,
   type RoomSummary,
-  type Session,
   type SyncStateEvent,
 } from "@/lib/ipc";
 import type { ThemePreference } from "@/lib/theme";
@@ -49,7 +47,6 @@ export type SettingsTab = "general" | "accounts" | "channels" | "categories";
 const props = defineProps<{
   open: boolean;
   initialTab?: SettingsTab;
-  session: Session;
   syncState: SyncStateEvent;
   rooms: RoomSummary[];
   folders: Folder[];
@@ -71,7 +68,6 @@ const emit = defineEmits<{
 const activeTab = ref<SettingsTab>("general");
 const accountsRef = ref<InstanceType<typeof AccountsModal> | null>(null);
 const confirmingSignOut = ref(false);
-const engineSpikeOpen = ref(false);
 
 const channelTarget = ref("");
 const channelFilter = ref("");
@@ -259,7 +255,7 @@ function confirmSignOut(): void {
     >
       <DialogTitle class="sr-only">Settings</DialogTitle>
       <DialogDescription class="sr-only">
-        Configure appearance, bridged accounts, channels, categories, and session.
+        Configure appearance, accounts, channels, categories, and session.
       </DialogDescription>
 
       <aside
@@ -305,7 +301,7 @@ function confirmSignOut(): void {
               General
             </h3>
             <p class="mt-1 text-[0.8125rem] text-muted-foreground">
-              Appearance, shortcuts, and your active Matrix session.
+              Appearance, shortcuts, and your active session.
             </p>
           </div>
 
@@ -368,18 +364,6 @@ function confirmSignOut(): void {
             <div class="rounded-[12px] border border-border bg-sidebar p-3.5 space-y-3">
               <div class="space-y-1 text-[0.8125rem]">
                 <div class="flex items-center justify-between gap-2">
-                  <span class="text-muted-foreground">Account</span>
-                  <span class="truncate font-mono text-[0.75rem] text-foreground">
-                    {{ session.user_id }}
-                  </span>
-                </div>
-                <div class="flex items-center justify-between gap-2">
-                  <span class="text-muted-foreground">Homeserver</span>
-                  <span class="truncate font-mono text-[0.75rem] text-foreground">
-                    {{ session.homeserver_url }}
-                  </span>
-                </div>
-                <div class="flex items-center justify-between gap-2">
                   <span class="text-muted-foreground">Sync</span>
                   <span class="inline-flex items-center gap-1.5 text-[0.75rem] font-medium text-foreground">
                     <span class="h-2 w-2 rounded-full" :class="syncDotClass" aria-hidden="true" />
@@ -391,7 +375,7 @@ function confirmSignOut(): void {
               <div class="flex items-center justify-end gap-2 border-t border-border pt-3">
                 <template v-if="confirmingSignOut">
                   <span class="mr-auto text-[0.75rem] text-muted-foreground">
-                    Sign out on this device?
+                    Sign out and unlink all accounts on this device?
                   </span>
                   <Button
                     type="button"
@@ -431,31 +415,6 @@ function confirmSignOut(): void {
               </div>
             </div>
           </section>
-
-          <section class="space-y-2.5">
-            <h4 class="text-[0.8125rem] font-semibold text-foreground">
-              Experimental
-            </h4>
-            <div class="flex items-center justify-between gap-3 rounded-[12px] border border-border bg-sidebar p-3.5">
-              <div class="min-w-0">
-                <p class="text-[0.8125rem] font-medium text-foreground">
-                  On-device bridges
-                </p>
-                <p class="text-[0.75rem] text-muted-foreground">
-                  Connect WhatsApp and Telegram directly without a Matrix server.
-                </p>
-              </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                class="shrink-0"
-                @click="engineSpikeOpen = true"
-              >
-                On-device connections (experimental)
-              </Button>
-            </div>
-          </section>
         </div>
 
         <div
@@ -465,7 +424,6 @@ function confirmSignOut(): void {
           <AccountsModal
             ref="accountsRef"
             :open="open && activeTab === 'accounts'"
-            :session="session"
             embedded
           />
         </div>
@@ -697,7 +655,7 @@ function confirmSignOut(): void {
               Categories
             </h3>
             <p class="mt-1 text-[0.8125rem] text-muted-foreground">
-              Group chats across networks into custom sidebar filters synced to your Matrix account.
+              Group chats across networks into custom sidebar filters.
             </p>
           </div>
 
@@ -846,5 +804,4 @@ function confirmSignOut(): void {
       </div>
     </DialogContent>
   </Dialog>
-  <EngineSpike v-model:open="engineSpikeOpen" />
 </template>

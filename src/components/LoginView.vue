@@ -1,20 +1,26 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, watch } from "vue";
 import { HugeiconsIcon } from "@hugeicons/vue";
 import AlertCircleIcon from "@hugeicons/core-free-icons/AlertCircleIcon";
 import BubbleChatIcon from "@hugeicons/core-free-icons/BubbleChatIcon";
 import ComputerIcon from "@hugeicons/core-free-icons/ComputerIcon";
 import Moon02Icon from "@hugeicons/core-free-icons/Moon02Icon";
 import Sun02Icon from "@hugeicons/core-free-icons/Sun02Icon";
-import ViewIcon from "@hugeicons/core-free-icons/ViewIcon";
-import ViewOffIcon from "@hugeicons/core-free-icons/ViewOffIcon";
+import TelegramIcon from "@hugeicons/core-free-icons/TelegramIcon";
+import WhatsappIcon from "@hugeicons/core-free-icons/WhatsappIcon";
+import LinkTelegram from "@/components/LinkTelegram.vue";
+import LinkWhatsApp from "@/components/LinkWhatsApp.vue";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import {
+  engineStateMeta,
+  isMidLinkState,
+  useEngineAccounts,
+} from "@/lib/engineAccounts";
 import type { ThemePreference } from "@/lib/theme";
 
 const props = defineProps<{
@@ -24,130 +30,66 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-  (
-    e: "submit",
-    payload: { homeserverUrl: string; username: string; password: string },
-  ): void;
+  (e: "complete"): void;
   (e: "cycle-theme"): void;
 }>();
 
-type FieldName = "homeserverUrl" | "username" | "password";
-
-const homeserverUrl = ref("");
-const username = ref("");
-const password = ref("");
-const showPassword = ref(false);
-const validationError = ref<string | null>(null);
-const invalidField = ref<FieldName | null>(null);
-
-const displayError = computed(() => {
-  if (validationError.value) {
-    return validationError.value;
-  }
-  return props.error && props.error.trim().length > 0 ? props.error : null;
-});
-
-const showServerHint = computed(
-  () =>
-    !validationError.value &&
-    Boolean(props.error && props.error.trim().length > 0),
-);
+const { whatsapp, telegram, loadError, runNetworkCommand } = useEngineAccounts();
 
 const themeIcon = computed(() => {
-  if (props.theme === "light") {
-    return Sun02Icon;
-  }
-  if (props.theme === "dark") {
-    return Moon02Icon;
-  }
+  if (props.theme === "light") return Sun02Icon;
+  if (props.theme === "dark") return Moon02Icon;
   return ComputerIcon;
 });
 
 const themeLabel = computed(() => {
-  if (props.theme === "light") {
-    return "Theme: Light. Switch to Dark";
-  }
-  if (props.theme === "dark") {
-    return "Theme: Dark. Switch to System";
-  }
+  if (props.theme === "light") return "Theme: Light. Switch to Dark";
+  if (props.theme === "dark") return "Theme: Dark. Switch to System";
   return "Theme: System. Switch to Light";
 });
 
-function toText(value: string | number | undefined): string {
-  return value === undefined ? "" : String(value);
-}
+const waMeta = computed(() => engineStateMeta(whatsapp.state));
+const tgMeta = computed(() => engineStateMeta(telegram.state));
 
-function clearValidation(): void {
-  validationError.value = null;
-  invalidField.value = null;
-}
+const hasConnected = computed(
+  () => whatsapp.state === "connected" || telegram.state === "connected",
+);
 
-function handleHomeserverUpdate(value: string | number | undefined): void {
-  homeserverUrl.value = toText(value);
-  clearValidation();
-}
+const otherMidLink = computed(
+  () =>
+    (whatsapp.state === "connected" && isMidLinkState(telegram.state)) ||
+    (telegram.state === "connected" && isMidLinkState(whatsapp.state)),
+);
 
-function handleUsernameUpdate(value: string | number | undefined): void {
-  username.value = toText(value);
-  clearValidation();
-}
-
-function handlePasswordUpdate(value: string | number | undefined): void {
-  password.value = toText(value);
-  clearValidation();
-}
-
-function isValidHttpUrl(raw: string): boolean {
-  if (!/^https?:\/\//i.test(raw)) {
-    return false;
+const topError = computed(() => {
+  if (props.error && props.error.trim().length > 0) {
+    return props.error;
   }
-  try {
-    const parsed = new URL(raw);
-    return parsed.hostname.length > 0;
-  } catch {
-    return false;
-  }
-}
+  return loadError.value;
+});
 
-function handleSubmit(): void {
-  if (props.submitting) {
+let autoTriggered = false;
+
+watch(
+  [() => whatsapp.state, () => telegram.state],
+  ([nextWa, nextTg], [prevWa, prevTg]) => {
+    const waJustConnected = nextWa === "connected" && prevWa !== "connected";
+    const tgJustConnected = nextTg === "connected" && prevTg !== "connected";
+    if (!waJustConnected && !tgJustConnected) {
+      return;
+    }
+    if (!otherMidLink.value && !autoTriggered) {
+      autoTriggered = true;
+      emit("complete");
+    }
+  },
+);
+
+function handleContinue(): void {
+  if (!hasConnected.value || props.submitting) {
     return;
   }
-
-  clearValidation();
-  const trimmedUrl = homeserverUrl.value.trim();
-  const trimmedUser = username.value.trim();
-
-  if (!trimmedUrl) {
-    validationError.value = "Enter your homeserver URL.";
-    invalidField.value = "homeserverUrl";
-    return;
-  }
-
-  if (!isValidHttpUrl(trimmedUrl)) {
-    validationError.value =
-      "Enter a valid homeserver URL starting with https:// or http://.";
-    invalidField.value = "homeserverUrl";
-    return;
-  }
-
-  if (!trimmedUser) {
-    validationError.value = "Enter your username.";
-    invalidField.value = "username";
-    return;
-  }
-
-  if (!password.value) {
-    validationError.value = "Enter your password.";
-    invalidField.value = "password";
-    return;
-  }
-
-  emit("submit", {
-    homeserverUrl: trimmedUrl,
-    username: trimmedUser,
-    password: password.value,
-  });
+  emit("complete");
 }
 </script>
 
@@ -181,150 +123,171 @@ function handleSubmit(): void {
 
     <div class="flex-1 grid place-items-center px-4 pb-10">
       <section
-        aria-labelledby="login-heading"
-        class="w-full max-w-[384px] rounded-[18px] border border-border bg-card p-6 sm:p-8 text-card-foreground shadow-float"
+        aria-labelledby="onboarding-heading"
+        class="w-full max-w-[740px] flex flex-col gap-5"
       >
-        <header class="mb-6 flex flex-col items-start">
-          <span
-            class="mb-4 inline-flex h-11 w-11 items-center justify-center rounded-[12px] bg-primary text-primary-foreground"
-            aria-hidden="true"
-          >
-            <HugeiconsIcon
-              :icon="BubbleChatIcon"
-              :size="22"
-              :stroke-width="1.85"
-            />
-          </span>
-          <h1
-            id="login-heading"
-            class="text-[1.3125rem] font-semibold leading-tight tracking-[-0.025em] text-foreground"
-          >
-            Sign in to Meld
-          </h1>
-          <p class="mt-1 text-[0.8125rem] leading-[1.45] text-muted-foreground">
-            Connect to your personal Matrix homeserver.
+        <header class="flex flex-col items-start gap-1.5 px-1">
+          <div class="flex items-center gap-3">
+            <span
+              class="inline-flex h-10 w-10 items-center justify-center rounded-[12px] bg-primary text-primary-foreground"
+              aria-hidden="true"
+            >
+              <HugeiconsIcon
+                :icon="BubbleChatIcon"
+                :size="20"
+                :stroke-width="1.85"
+              />
+            </span>
+            <h1
+              id="onboarding-heading"
+              class="text-[1.375rem] font-semibold leading-tight tracking-[-0.025em] text-foreground"
+            >
+              Meld
+            </h1>
+          </div>
+          <p class="mt-1 text-[0.875rem] leading-[1.45] text-muted-foreground">
+            WhatsApp and Telegram connect directly from this device.
           </p>
         </header>
 
-        <form
-          class="flex flex-col gap-4"
-          novalidate
-          @submit.prevent="handleSubmit"
-        >
-        <div class="flex flex-col gap-1.5">
-          <label
-            for="homeserver-url"
-            class="text-[0.8125rem] font-medium text-foreground"
-          >
-            Homeserver URL
-          </label>
-          <Input
-            id="homeserver-url"
-            :model-value="homeserverUrl"
-            type="url"
-            placeholder="https://host.tailnet.ts.net:8443"
-            autocomplete="url"
-            autocapitalize="none"
-            :spellcheck="false"
-            :disabled="submitting"
-            :aria-invalid="invalidField === 'homeserverUrl' ? true : undefined"
-            :aria-describedby="displayError ? 'login-error' : undefined"
-            required
-            @update:model-value="handleHomeserverUpdate"
-          />
-        </div>
-
-        <div class="flex flex-col gap-1.5">
-          <label
-            for="login-username"
-            class="text-[0.8125rem] font-medium text-foreground"
-          >
-            Username
-          </label>
-          <Input
-            id="login-username"
-            :model-value="username"
-            type="text"
-            placeholder="username"
-            autocomplete="username"
-            autocapitalize="none"
-            :spellcheck="false"
-            :disabled="submitting"
-            :aria-invalid="invalidField === 'username' ? true : undefined"
-            :aria-describedby="displayError ? 'login-error' : undefined"
-            required
-            @update:model-value="handleUsernameUpdate"
-          />
-        </div>
-
-        <div class="flex flex-col gap-1.5">
-          <label
-            for="login-password"
-            class="text-[0.8125rem] font-medium text-foreground"
-          >
-            Password
-          </label>
-          <div class="relative flex items-center">
-            <Input
-              id="login-password"
-              :model-value="password"
-              :type="showPassword ? 'text' : 'password'"
-              placeholder="Enter password"
-              autocomplete="current-password"
-              class="pr-11 md:pr-10"
-              :disabled="submitting"
-              :aria-invalid="invalidField === 'password' ? true : undefined"
-              :aria-describedby="displayError ? 'login-error' : undefined"
-              required
-              @update:model-value="handlePasswordUpdate"
-            />
-            <button
-              type="button"
-              :aria-label="showPassword ? 'Hide password' : 'Show password'"
-              :aria-pressed="showPassword"
-              :disabled="submitting"
-              class="absolute right-0.5 inline-flex h-10 w-10 md:h-8 md:w-8 items-center justify-center rounded-[8px] text-muted-foreground transition-colors duration-150 hover:bg-row-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-              @click="showPassword = !showPassword"
-            >
-              <HugeiconsIcon
-                :icon="showPassword ? ViewOffIcon : ViewIcon"
-                :size="16"
-                :stroke-width="1.75"
-                aria-hidden="true"
-              />
-            </button>
-          </div>
-        </div>
-
         <div
-          v-if="displayError"
-          id="login-error"
+          v-if="topError"
           role="alert"
-          class="rounded-[10px] bg-destructive-subtle px-3.5 py-2.5 text-[0.8125rem] leading-[1.4] text-destructive flex items-start gap-2.5"
+          class="flex items-start gap-2.5 rounded-[12px] bg-destructive-subtle px-3.5 py-2.5 text-[0.8125rem] leading-[1.4] text-destructive"
         >
           <HugeiconsIcon
             :icon="AlertCircleIcon"
             :size="16"
             :stroke-width="1.75"
-            class="shrink-0 mt-0.5"
+            class="mt-0.5 shrink-0"
             aria-hidden="true"
           />
-          <div class="min-w-0 flex-1 flex flex-col gap-1">
-            <p class="font-medium [overflow-wrap:anywhere]">{{ displayError }}</p>
-            <p v-if="showServerHint" class="text-[0.75rem] leading-[1.4] [overflow-wrap:anywhere]">
-              Check the server URL, network connection, and credentials, then try again.
-            </p>
-          </div>
+          <span class="min-w-0 [overflow-wrap:anywhere]">{{ topError }}</span>
         </div>
 
-        <Button
-          type="submit"
-          class="mt-1 w-full h-11 md:h-10"
-          :disabled="submitting"
+        <div class="grid gap-4 md:grid-cols-2">
+          <section
+            aria-labelledby="wa-link-heading"
+            class="flex flex-col gap-4 rounded-[18px] border border-border bg-card p-5 text-card-foreground shadow-float"
+          >
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <span
+                  class="network-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full"
+                  data-network="whatsapp"
+                  aria-hidden="true"
+                >
+                  <HugeiconsIcon
+                    :icon="WhatsappIcon"
+                    :size="14"
+                    :stroke-width="1.85"
+                  />
+                </span>
+                <h2
+                  id="wa-link-heading"
+                  class="text-[0.9375rem] font-semibold tracking-[-0.01em] text-foreground"
+                >
+                  Link WhatsApp
+                </h2>
+              </div>
+              <span
+                class="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-row-hover px-2 py-0.5 text-[0.6875rem] font-medium text-muted-foreground"
+              >
+                <span
+                  class="h-1.5 w-1.5 rounded-full"
+                  :class="waMeta.dotClass"
+                  aria-hidden="true"
+                />
+                <span>{{ waMeta.label }}</span>
+              </span>
+            </div>
+
+            <LinkWhatsApp
+              :state="whatsapp.state"
+              :qr-code="whatsapp.qrCode"
+              :account-id="whatsapp.id"
+              :account-name="whatsapp.name"
+              :error="whatsapp.error"
+              :busy="whatsapp.busy"
+              @start="runNetworkCommand('whatsapp', { cmd: 'wa_login' })"
+              @cancel="runNetworkCommand('whatsapp', { cmd: 'wa_logout' })"
+            />
+          </section>
+
+          <section
+            aria-labelledby="tg-link-heading"
+            class="flex flex-col gap-4 rounded-[18px] border border-border bg-card p-5 text-card-foreground shadow-float"
+          >
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <span
+                  class="network-chip inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full"
+                  data-network="telegram"
+                  aria-hidden="true"
+                >
+                  <HugeiconsIcon
+                    :icon="TelegramIcon"
+                    :size="14"
+                    :stroke-width="1.85"
+                  />
+                </span>
+                <h2
+                  id="tg-link-heading"
+                  class="text-[0.9375rem] font-semibold tracking-[-0.01em] text-foreground"
+                >
+                  Link Telegram
+                </h2>
+              </div>
+              <span
+                class="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-row-hover px-2 py-0.5 text-[0.6875rem] font-medium text-muted-foreground"
+              >
+                <span
+                  class="h-1.5 w-1.5 rounded-full"
+                  :class="tgMeta.dotClass"
+                  aria-hidden="true"
+                />
+                <span>{{ tgMeta.label }}</span>
+              </span>
+            </div>
+
+            <LinkTelegram
+              :state="telegram.state"
+              :account-id="telegram.id"
+              :account-name="telegram.name"
+              :error="telegram.error"
+              :busy="telegram.busy"
+              @submit-phone="runNetworkCommand('telegram', { cmd: 'tg_login', phone: $event })"
+              @submit-code="runNetworkCommand('telegram', { cmd: 'tg_code', code: $event })"
+              @submit-password="runNetworkCommand('telegram', { cmd: 'tg_password', password: $event })"
+              @cancel="runNetworkCommand('telegram', { cmd: 'tg_logout' })"
+            />
+          </section>
+        </div>
+
+        <div
+          v-if="hasConnected"
+          class="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-border bg-card px-4 py-3"
         >
-          {{ submitting ? "Signing in…" : "Sign in" }}
-        </Button>
-      </form>
+          <p class="text-[0.8125rem] text-muted-foreground">
+            {{
+              otherMidLink
+                ? "You can finish linking the other network or continue into Meld now."
+                : "Account connected. Ready to open your chats."
+            }}
+          </p>
+          <Button
+            type="button"
+            class="h-10 shrink-0 px-5"
+            :disabled="submitting"
+            @click="handleContinue"
+          >
+            {{ submitting ? "Opening…" : "Continue" }}
+          </Button>
+        </div>
+
+        <p class="px-1 text-[0.75rem] leading-[1.45] text-muted-foreground">
+          Unofficial clients can violate platform terms of service and get accounts restricted, especially on WhatsApp.
+        </p>
       </section>
     </div>
   </main>

@@ -53,7 +53,6 @@ const networkFilters: ReadonlyArray<{ id: Network | "all"; label: string }> = [
   { id: "all", label: "All" },
   { id: "whatsapp", label: "WhatsApp" },
   { id: "telegram", label: "Telegram" },
-  { id: "matrix", label: "Matrix" },
 ];
 
 const pillBaseClass =
@@ -248,7 +247,7 @@ onUnmounted(() => {
           Search messages
         </DialogTitle>
         <DialogDescription class="text-[0.8125rem] text-muted-foreground">
-          Find messages across all bridged chats on your homeserver.
+          Find messages across your WhatsApp and Telegram chats.
         </DialogDescription>
       </DialogHeader>
 
@@ -355,7 +354,7 @@ onUnmounted(() => {
             Type a word or phrase to search
           </p>
           <p class="text-[0.75rem] text-muted-foreground">
-            Results include WhatsApp, Telegram, and Matrix messages.
+            Results include WhatsApp and Telegram messages.
           </p>
         </div>
 
