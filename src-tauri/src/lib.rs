@@ -1,6 +1,7 @@
 mod commands;
 mod core;
 mod dto;
+mod engine;
 mod provision;
 
 use tauri::Manager;
@@ -13,6 +14,9 @@ pub fn run() {
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             app.manage(core::AppState::new(data_dir));
+            if let Err(err) = engine::start(app.handle()) {
+                eprintln!("engine start failed: {err}");
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -57,12 +61,17 @@ pub fn run() {
             commands::provision_step,
             commands::provision_cancel,
             commands::provision_logout,
+            commands::engine_command,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(|app, event| {
-            if let tauri::RunEvent::Resumed = event {
+        .run(|app, event| match event {
+            tauri::RunEvent::Resumed => {
                 core::resume_sync(app);
             }
+            tauri::RunEvent::Exit => {
+                engine::stop();
+            }
+            _ => {}
         });
 }

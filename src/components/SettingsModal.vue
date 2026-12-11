@@ -23,6 +23,7 @@ import TelegramIcon from "@hugeicons/core-free-icons/TelegramIcon";
 import Tick02Icon from "@hugeicons/core-free-icons/Tick02Icon";
 import UserAccountIcon from "@hugeicons/core-free-icons/UserAccountIcon";
 import AccountsModal from "@/components/AccountsModal.vue";
+import EngineSpike from "@/components/EngineSpike.vue";
 import RoomAvatar from "@/components/RoomAvatar.vue";
 import { Button } from "@/components/ui/button";
 import {
@@ -70,6 +71,7 @@ const emit = defineEmits<{
 const activeTab = ref<SettingsTab>("general");
 const accountsRef = ref<InstanceType<typeof AccountsModal> | null>(null);
 const confirmingSignOut = ref(false);
+const engineSpikeOpen = ref(false);
 
 const channelTarget = ref("");
 const channelFilter = ref("");
@@ -427,6 +429,31 @@ function confirmSignOut(): void {
                   <span>Sign out</span>
                 </Button>
               </div>
+            </div>
+          </section>
+
+          <section class="space-y-2.5">
+            <h4 class="text-[0.8125rem] font-semibold text-foreground">
+              Experimental
+            </h4>
+            <div class="flex items-center justify-between gap-3 rounded-[12px] border border-border bg-sidebar p-3.5">
+              <div class="min-w-0">
+                <p class="text-[0.8125rem] font-medium text-foreground">
+                  On-device bridges
+                </p>
+                <p class="text-[0.75rem] text-muted-foreground">
+                  Connect WhatsApp and Telegram directly without a Matrix server.
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                class="shrink-0"
+                @click="engineSpikeOpen = true"
+              >
+                On-device connections (experimental)
+              </Button>
             </div>
           </section>
         </div>
@@ -819,4 +846,5 @@ function confirmSignOut(): void {
       </div>
     </DialogContent>
   </Dialog>
+  <EngineSpike v-model:open="engineSpikeOpen" />
 </template>

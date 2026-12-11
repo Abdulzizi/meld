@@ -563,3 +563,53 @@ export function onTypingUpdate(
     handler(event.payload),
   );
 }
+
+export type EngineNetwork = "whatsapp" | "telegram";
+
+export type EngineConnectionState =
+  | "logged_out"
+  | "pairing"
+  | "wait_code"
+  | "wait_password"
+  | "connecting"
+  | "connected";
+
+export type EngineCommand =
+  | { cmd: "wa_login" }
+  | { cmd: "wa_logout" }
+  | { cmd: "tg_login"; phone: string }
+  | { cmd: "tg_code"; code: string }
+  | { cmd: "tg_password"; password: string }
+  | { cmd: "tg_logout" }
+  | { cmd: "send"; network: EngineNetwork; chat_id: string; text: string }
+  | { cmd: "status" };
+
+export interface EngineMessageEvent {
+  type: "message";
+  network: EngineNetwork;
+  chat_id: string;
+  chat_name: string;
+  sender: string;
+  text: string;
+  timestamp: number;
+  from_me: boolean;
+}
+
+export type EngineEvent =
+  | { type: "wa_qr"; code: string }
+  | { type: "wa_state"; state: EngineConnectionState; jid?: string }
+  | { type: "tg_state"; state: EngineConnectionState; user?: string }
+  | EngineMessageEvent
+  | { type: "error"; network: string; message: string };
+
+export function engineCommand(command: EngineCommand): Promise<void> {
+  return invoke<void>("engine_command", { command });
+}
+
+export function onEngineEvent(
+  handler: (event: EngineEvent) => void,
+): Promise<UnlistenFn> {
+  return listen<EngineEvent>("engine_event", (event) =>
+    handler(event.payload),
+  );
+}
