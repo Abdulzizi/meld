@@ -1,0 +1,108 @@
+# Meld on-device engine contract
+
+The app talks to WhatsApp and Telegram directly through a Go engine (`engine/`) built as a C static library and linked into the Tauri Rust core. There is no server. Scope for now: macOS only.
+
+Layers:
+
+```
+Vue UI  ──(existing IPC commands + events, unchanged names/DTOs)──►  Rust (src-tauri)
+Rust    ──(C ABI below, JSON strings)──►  Go engine (whatsmeow + gotd/td + modernc sqlite)
+```
+
+The Vue UI keeps its existing IPC contract (`src/lib/ipc.ts`, `src-tauri/src/dto.rs`). Rust re-implements the existing commands on top of the engine instead of matrix-rust-sdk.
+
+## C ABI
+
+```c
+typedef void (*meld_event_cb)(const char* json);
+int   meld_engine_start(const char* config_json, meld_event_cb cb);
+int   meld_engine_command(const char* command_json);
+char* meld_engine_query(const char* query_json);
+void  meld_engine_free(char* p);
+void  meld_engine_stop(void);
+```
+
+- `meld_engine_start`: `{"data_dir": "...", "tg_api_id": 0, "tg_api_hash": ""}`. Returns 0 on success.
+- `meld_engine_command`: fire-and-forget, returns 0 if accepted. Results arrive as events.
+- `meld_engine_query`: synchronous, reads the local store (some queries may hit the network, noted below). Always returns a heap string `{"ok":true,"data":...}` or `{"ok":false,"error":"..."}`. The caller must release it with `meld_engine_free`. Safe to call from any thread, concurrently.
+- Events: JSON objects passed to the callback from any thread. The string is only valid during the call.
+
+## Identifiers
+
+- `chat_id`: network-prefixed and stable across restarts.
+  - WhatsApp: `wa:<jid>` (for example `wa:123@s.whatsapp.net`, `wa:123@g.us`, `wa:123@lid`). LID and phone-number JIDs of the same person map to one chat. Prefer the phone-number JID when known.
+  - Telegram: `tg:user:<id>`, `tg:chat:<id>`, `tg:channel:<id>`. Access hashes live in the engine store, never in ids.
+- `id` (message): the network message id as a string (WA message id, TG message id). It is unique within a chat only.
+- `client_id`: random id chosen by the caller for a send, echoed back on the pending/sent/failed message.
+- Timestamps: Unix milliseconds.
+
+## Data shapes
+
+Chat:
+
+```json
+{"id":"wa:...","network":"whatsapp","name":"...","is_group":false,
+ "has_avatar":true,"is_pinned":false,"is_archived":false,"is_muted":false,
+ "unread_count":0,"mention_count":0,"last_preview":"...","last_ts":0,"last_message_id":"..."}
+```
+
+Message:
+
+```json
+{"id":"...","chat_id":"...","sender_id":"...","sender_name":"...","from_me":false,"ts":0,
+ "kind":"text|image|video|audio|voice|file|sticker|location|deleted|unsupported",
+ "text":"...",
+ "media":{"mime":"...","filename":"...","size":0,"width":0,"height":0,"duration_ms":0,"has_thumbnail":false},
+ "reply_to":{"id":"...","sender_name":"...","preview":"..."},
+ "reactions":[{"key":"👍","count":1,"mine":false}],
+ "edited":false,
+ "status":"pending|sent|delivered|read|failed","error":"...","client_id":"..."}
+```
+
+Optional fields are omitted when empty. `text` is the caption for media.
+
+## Queries
+
+| Query | Result |
+| :--- | :--- |
+| `{"q":"accounts"}` | `[{"network","state","id","name"}]` for whatsapp and telegram (states as in the `wa_state`/`tg_state` events) |
+| `{"q":"chats"}` | `[Chat]`, sorted pinned first, then `last_ts` desc |
+| `{"q":"chat","chat_id"}` | `Chat` |
+| `{"q":"messages","chat_id","before_id"?,"limit"}` | `[Message]` oldest to newest, the `limit` messages before `before_id` (or the latest when absent), local store only |
+| `{"q":"message","chat_id","id"}` | `Message` |
+| `{"q":"search","text","limit"}` | `[{"chat_id","chat_name","network","message":Message}]`, SQLite FTS5 over message text, newest first |
+| `{"q":"media","chat_id","id","thumbnail"?}` | `{"path","mime"}`: downloads on first call (network, may block), then cached under `data_dir/media/` |
+| `{"q":"avatar","chat_id"}` | `{"path","mime"}` or `{"path":""}` when there is none: downloads on first call, cached under `data_dir/avatars/` |
+
+## Commands
+
+| Command | Effect |
+| :--- | :--- |
+| `wa_login`, `wa_logout`, `tg_login{phone}`, `tg_code{code}`, `tg_password{password}`, `tg_logout`, `status` | unchanged from the spike |
+| `send{chat_id,text,reply_to?,client_id}` | stores a pending message (with `client_id`) at once, then sends it. The status moves to sent or failed |
+| `send_media{chat_id,path,mime,caption?,voice?,duration_ms?,client_id}` | same, for a file on disk. `voice:true` sends a voice note (ogg/opus) |
+| `react{chat_id,id,key}` | an empty `key` removes own reaction |
+| `edit{chat_id,id,text}` | own messages only |
+| `delete{chat_id,id}` | delete for everyone where allowed |
+| `mark_read{chat_id,id}` | sends read receipts, sets unread to 0 |
+| `typing{chat_id,active}` | chat presence/typing |
+| `set_chat{chat_id,pinned?,archived?,muted?}` | local flags in the engine store |
+| `load_history{chat_id,before_id?}` | fetches older messages from the network (TG `messages.getHistory`; WA on-demand history sync request), stores them, then emits `messages_changed` |
+| `retry{chat_id,client_id}` / `cancel{chat_id,client_id}` | resend or drop a failed pending message |
+
+## Events
+
+| Event | Payload |
+| :--- | :--- |
+| `wa_qr`, `wa_state`, `tg_state`, `error` | unchanged from the spike |
+| `chats_changed` | `{"chat_ids":[...]}`: chat rows changed (new message, unread, name, flags). Rust re-queries them and emits `rooms_updated` |
+| `messages_changed` | `{"chat_id","ids":[...]}`: messages inserted or updated (new, edit, delete, reaction, status, history). Rust re-queries them for the open chat and emits `timeline_items` |
+| `message` | a new incoming live message (full `Message` plus `chat_name`), used for notifications only |
+| `typing` | `{"chat_id","users":[{"id","name"}]}` |
+
+## Sync and storage rules
+
+- One SQLite database (`data_dir/meld.db`, modernc driver, WAL) holds chats, messages, reactions, Telegram peers (access hashes), Telegram update state, and FTS5. whatsmeow keeps its own device store in `data_dir/whatsapp.db`.
+- WhatsApp: ingest `HistorySync` on linking, capped to 90 days. Ingest live messages, receipts, reactions, edits, revokes, and push names. Skip status broadcasts and newsletters.
+- Telegram: on connect, fetch dialogs (up to 300) and store the last 30 messages of each. Persist update state so messages received while the app was closed are recovered on the next start. Skip broadcast channels; keep groups and supergroups.
+- Unread: Telegram uses the server dialog count, kept current through read updates. WhatsApp counts incoming messages after the chat's last read marker.

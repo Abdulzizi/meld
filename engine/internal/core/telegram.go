@@ -1,7 +1,9 @@
 package core
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -14,8 +16,11 @@ import (
 	"github.com/gotd/td/session"
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/telegram/auth"
+	"github.com/gotd/td/telegram/downloader"
 	"github.com/gotd/td/telegram/updates"
+	"github.com/gotd/td/telegram/uploader"
 	"github.com/gotd/td/tg"
+	"github.com/gotd/td/tgerr"
 )
 
 type tgAuthenticator struct {
@@ -57,50 +62,61 @@ func (a *tgAuthenticator) SignUp(_ context.Context) (auth.UserInfo, error) {
 	return auth.UserInfo{}, errors.New("telegram sign up is not supported")
 }
 
-type tgPeerInfo struct {
-	accessHash int64
-	name       string
+type tgMediaMeta struct {
+	Kind       string `json:"kind"`
+	ID         int64  `json:"id"`
+	AccessHash int64  `json:"access_hash"`
+	FileRef    []byte `json:"file_ref"`
+	DCID       int    `json:"dc_id"`
+	ThumbSize  string `json:"thumb_size,omitempty"`
+	PhotoSize  string `json:"photo_size,omitempty"`
+	Mime       string `json:"mime,omitempty"`
 }
 
 type tgManager struct {
 	ctx         context.Context
 	cancel      context.CancelFunc
+	dataDir     string
+	store       *Store
+	batcher     *eventBatcher
+	typing      *typingTracker
 	emit        func(any)
 	apiID       int
 	apiHash     string
 	sessionPath string
 
-	mu        sync.Mutex
-	state     string
-	user      string
-	selfID    int64
-	selfName  string
-	client    *telegram.Client
-	runCancel context.CancelFunc
-	runDone   chan struct{}
-	codeCh    chan string
-	passCh    chan string
-	stopped   bool
-	users     map[int64]tgPeerInfo
-	chats     map[int64]string
-	channels  map[int64]tgPeerInfo
-	wg        sync.WaitGroup
+	mu                sync.Mutex
+	state             string
+	user              string
+	selfID            int64
+	selfName          string
+	client            *telegram.Client
+	runCancel         context.CancelFunc
+	runDone           chan struct{}
+	codeCh            chan string
+	passCh            chan string
+	stopped           bool
+	broadcastChannels map[int64]bool
+	wg                sync.WaitGroup
 }
 
-func newTGManager(parentCtx context.Context, dataDir string, apiID int, apiHash string, emit func(any)) *tgManager {
+func newTGManager(parentCtx context.Context, dataDir string, apiID int, apiHash string, store *Store, batcher *eventBatcher, typing *typingTracker, emit func(any)) *tgManager {
 	ctx, cancel := context.WithCancel(parentCtx)
 	t := &tgManager{
-		ctx:         ctx,
-		cancel:      cancel,
-		emit:        emit,
-		apiID:       apiID,
-		apiHash:     apiHash,
-		sessionPath: filepath.Join(dataDir, "telegram.session"),
-		state:       "logged_out",
-		users:       make(map[int64]tgPeerInfo),
-		chats:       make(map[int64]string),
-		channels:    make(map[int64]tgPeerInfo),
+		ctx:               ctx,
+		cancel:            cancel,
+		dataDir:           dataDir,
+		store:             store,
+		batcher:           batcher,
+		typing:            typing,
+		emit:              emit,
+		apiID:             apiID,
+		apiHash:           apiHash,
+		sessionPath:       filepath.Join(dataDir, "telegram.session"),
+		state:             "logged_out",
+		broadcastChannels: make(map[int64]bool),
 	}
+	_ = store.SetAccount(NetworkTelegram, "logged_out", "", "")
 
 	if apiID > 0 && apiHash != "" {
 		if info, err := os.Stat(t.sessionPath); err == nil && info.Size() > 0 {
@@ -115,7 +131,15 @@ func (t *tgManager) setState(state, user string) {
 	t.mu.Lock()
 	t.state = state
 	t.user = user
+	selfID := t.selfID
 	t.mu.Unlock()
+	if t.store != nil {
+		idStr := ""
+		if state == "connected" && selfID != 0 {
+			idStr = strconv.FormatInt(selfID, 10)
+		}
+		_ = t.store.SetAccount(NetworkTelegram, state, idStr, user)
+	}
 	t.emit(EventTGState{Type: "tg_state", State: state, User: user})
 }
 
@@ -127,9 +151,31 @@ func (t *tgManager) emitState() {
 	t.emit(EventTGState{Type: "tg_state", State: state, User: user})
 }
 
+func (t *tgManager) accountInfo() AccountInfo {
+	t.mu.Lock()
+	state := t.state
+	user := t.user
+	selfID := t.selfID
+	t.mu.Unlock()
+	idStr := ""
+	if state == "connected" && selfID != 0 {
+		idStr = strconv.FormatInt(selfID, 10)
+	}
+	if state == "logged_out" {
+		user = ""
+		idStr = ""
+	}
+	return AccountInfo{
+		Network: NetworkTelegram,
+		State:   state,
+		ID:      idStr,
+		Name:    user,
+	}
+}
+
 func (t *tgManager) login(phone string) {
 	if t.apiID <= 0 || strings.TrimSpace(t.apiHash) == "" {
-		t.emit(EventError{Type: "error", Network: "telegram", Message: "telegram api_id and api_hash are required"})
+		t.emit(EventError{Type: "error", Network: NetworkTelegram, Message: "telegram api_id and api_hash are required"})
 		return
 	}
 	t.wg.Add(1)
@@ -172,14 +218,37 @@ func (t *tgManager) startClient(phone string, autoOnly bool) {
 
 	dispatcher := tg.NewUpdateDispatcher()
 	gaps := updates.New(updates.Config{
-		Handler: dispatcher,
+		Handler:          dispatcher,
+		Storage:          t.store,
+		AccessHasher:     t.store,
+		UserAccessHasher: t.store,
 	})
-	dispatcher.OnNewMessage(func(ctx context.Context, e tg.Entities, update *tg.UpdateNewMessage) error {
-		t.handleMessage(e, update.Message)
+	dispatcher.OnAnyNewMessage(func(ctx context.Context, e tg.Entities, msg tg.MessageClass) error {
+		t.handleMessage(e, msg, true, 0)
 		return nil
 	})
-	dispatcher.OnNewChannelMessage(func(ctx context.Context, e tg.Entities, update *tg.UpdateNewChannelMessage) error {
-		t.handleMessage(e, update.Message)
+	dispatcher.OnAnyEditMessage(func(ctx context.Context, e tg.Entities, msg tg.MessageClass) error {
+		t.handleEditedMessage(e, msg)
+		return nil
+	})
+	dispatcher.OnAnyDeleteMessages(func(ctx context.Context, e tg.Entities, channelID int64, ids []int) error {
+		t.handleDeletedMessages(channelID, ids)
+		return nil
+	})
+	dispatcher.OnMessageReactions(func(ctx context.Context, e tg.Entities, update *tg.UpdateMessageReactions) error {
+		t.handleUpdateReactions(e, update)
+		return nil
+	})
+	dispatcher.OnAnyReadInbox(func(ctx context.Context, e tg.Entities, read tg.AnyRead) error {
+		t.handleReadInbox(e, read)
+		return nil
+	})
+	dispatcher.OnAnyReadOutbox(func(ctx context.Context, e tg.Entities, read tg.AnyRead) error {
+		t.handleReadOutbox(e, read)
+		return nil
+	})
+	dispatcher.OnAnyTyping(func(ctx context.Context, e tg.Entities, typing tg.AnyTyping) error {
+		t.handleTyping(e, typing)
 		return nil
 	})
 
@@ -193,11 +262,9 @@ func (t *tgManager) startClient(phone string, autoOnly bool) {
 	t.runDone = done
 	t.codeCh = codeCh
 	t.passCh = passCh
-	t.state = "connecting"
-	t.user = ""
 	t.mu.Unlock()
 
-	t.emit(EventTGState{Type: "tg_state", State: "connecting", User: ""})
+	t.setState("connecting", "")
 
 	t.wg.Add(1)
 	go func() {
@@ -236,13 +303,22 @@ func (t *tgManager) startClient(phone string, autoOnly bool) {
 			t.mu.Lock()
 			t.selfID = self.ID
 			t.selfName = selfName
-			t.users[self.ID] = tgPeerInfo{accessHash: self.AccessHash, name: selfName}
 			t.mu.Unlock()
+
+			photoID, dcID := extractUserPhoto(self.Photo)
+			_ = t.store.UpsertTGPeer(TGPeerUser, self.ID, self.AccessHash, selfName, photoID, dcID, false)
 
 			t.setState("connected", selfName)
 
 			return gaps.Run(ctx, client.API(), self.ID, updates.AuthOptions{
-				Forget: true,
+				Forget: false,
+				OnStart: func(startCtx context.Context) {
+					t.wg.Add(1)
+					go func() {
+						defer t.wg.Done()
+						t.syncDialogs(runCtx, client.API(), self.ID)
+					}()
+				},
 			})
 		})
 
@@ -261,7 +337,7 @@ func (t *tgManager) startClient(phone string, autoOnly bool) {
 		if !stopped && isCurrent && runCtx.Err() == nil {
 			if err != nil {
 				t.setState("logged_out", "")
-				t.emit(EventError{Type: "error", Network: "telegram", Message: err.Error()})
+				t.emit(EventError{Type: "error", Network: NetworkTelegram, Message: err.Error()})
 			} else if autoOnly {
 				t.setState("logged_out", "")
 			}
@@ -275,7 +351,7 @@ func (t *tgManager) submitCode(code string) {
 	ch := t.codeCh
 	t.mu.Unlock()
 	if state != "wait_code" || ch == nil {
-		t.emit(EventError{Type: "error", Network: "telegram", Message: "telegram is not waiting for code"})
+		t.emit(EventError{Type: "error", Network: NetworkTelegram, Message: "telegram is not waiting for code"})
 		return
 	}
 	select {
@@ -290,7 +366,7 @@ func (t *tgManager) submitPassword(password string) {
 	ch := t.passCh
 	t.mu.Unlock()
 	if state != "wait_password" || ch == nil {
-		t.emit(EventError{Type: "error", Network: "telegram", Message: "telegram is not waiting for password"})
+		t.emit(EventError{Type: "error", Network: NetworkTelegram, Message: "telegram is not waiting for password"})
 		return
 	}
 	select {
@@ -317,173 +393,1330 @@ func (t *tgManager) logout() {
 		}
 		t.cancelRunAndWait()
 		_ = os.Remove(t.sessionPath)
+		_ = t.store.ClearTGUpdateState()
 		t.mu.Lock()
 		t.selfID = 0
 		t.selfName = ""
-		if !t.stopped {
-			t.state = "logged_out"
-			t.user = ""
-		}
 		t.mu.Unlock()
 		if t.ctx.Err() == nil {
-			t.emit(EventTGState{Type: "tg_state", State: "logged_out", User: ""})
+			t.setState("logged_out", "")
 		}
 	}()
 }
 
-func (t *tgManager) send(chatID, text string) {
-	t.wg.Add(1)
-	go func() {
-		defer t.wg.Done()
-		peer, err := parseTGChatID(chatID)
-		if err != nil {
-			t.emit(EventError{Type: "error", Network: "telegram", Message: err.Error()})
-			return
+func (t *tgManager) connectedClient() (*telegram.Client, int64, error) {
+	t.mu.Lock()
+	cli := t.client
+	state := t.state
+	selfID := t.selfID
+	t.mu.Unlock()
+	if cli == nil || state != "connected" {
+		return nil, 0, errors.New("telegram is not connected")
+	}
+	return cli, selfID, nil
+}
+
+func (t *tgManager) resolveInputPeer(chatID string) (tg.InputPeerClass, ParsedChatID, error) {
+	parsed, err := ParseChatID(chatID)
+	if err != nil {
+		return nil, ParsedChatID{}, err
+	}
+	if parsed.Network != NetworkTelegram {
+		return nil, ParsedChatID{}, fmt.Errorf("not a telegram chat_id: %s", chatID)
+	}
+	accessHash, _, _, _, _, err := t.store.GetTGPeer(parsed.TGKind, parsed.TGPeerID)
+	if err != nil {
+		return nil, ParsedChatID{}, err
+	}
+	switch parsed.TGKind {
+	case TGPeerUser:
+		return &tg.InputPeerUser{UserID: parsed.TGPeerID, AccessHash: accessHash}, parsed, nil
+	case TGPeerChat:
+		return &tg.InputPeerChat{ChatID: parsed.TGPeerID}, parsed, nil
+	case TGPeerChannel:
+		return &tg.InputPeerChannel{ChannelID: parsed.TGPeerID, AccessHash: accessHash}, parsed, nil
+	default:
+		return nil, ParsedChatID{}, fmt.Errorf("unknown telegram peer kind: %s", parsed.TGKind)
+	}
+}
+
+func (t *tgManager) SendText(chatID, text, replyTo, _ string) (string, int64, int64, error) {
+	cli, _, err := t.connectedClient()
+	if err != nil {
+		return "", 0, 0, err
+	}
+	peer, _, err := t.resolveInputPeer(chatID)
+	if err != nil {
+		return "", 0, 0, err
+	}
+	rnd, err := cli.RandInt64()
+	if err != nil {
+		rnd = time.Now().UnixNano()
+	}
+	req := &tg.MessagesSendMessageRequest{
+		Peer:     peer,
+		Message:  text,
+		RandomID: rnd,
+	}
+	if replyTo != "" {
+		if replyID, perr := strconv.Atoi(replyTo); perr == nil && replyID > 0 {
+			req.ReplyTo = &tg.InputReplyToMessage{ReplyToMsgID: replyID}
 		}
-		t.mu.Lock()
-		cli := t.client
-		state := t.state
-		t.mu.Unlock()
-		if cli == nil || state != "connected" {
-			t.emit(EventError{Type: "error", Network: "telegram", Message: "telegram is not connected"})
-			return
+	}
+	res, err := cli.API().MessagesSendMessage(t.ctx, req)
+	if err != nil {
+		return "", 0, 0, err
+	}
+	msgID, tsMS := extractSentUpdateInfo(res, rnd)
+	if msgID == 0 {
+		msgID = int(rnd & 0x7fffffff)
+	}
+	if tsMS == 0 {
+		tsMS = time.Now().UnixMilli()
+	}
+	return strconv.Itoa(msgID), tsMS, int64(msgID), nil
+}
+
+func (t *tgManager) SendMedia(chatID, path, mime, caption string, voice bool, durationMS int64, replyTo, _ string) (string, int64, int64, string, error) {
+	cli, _, err := t.connectedClient()
+	if err != nil {
+		return "", 0, 0, "", err
+	}
+	peer, _, err := t.resolveInputPeer(chatID)
+	if err != nil {
+		return "", 0, 0, "", err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", 0, 0, "", err
+	}
+	up := uploader.NewUploader(cli.API())
+	inputFile, err := up.FromBytes(t.ctx, filepath.Base(path), data)
+	if err != nil {
+		return "", 0, 0, "", err
+	}
+
+	var inputMedia tg.InputMediaClass
+	effectiveMime := mime
+	durSec := int(durationMS / 1000)
+	switch {
+	case voice:
+		if effectiveMime == "" {
+			effectiveMime = "audio/ogg"
 		}
-		rnd, err := cli.RandInt64()
-		if err != nil {
-			rnd = time.Now().UnixNano()
+		inputMedia = &tg.InputMediaUploadedDocument{
+			File:     inputFile,
+			MimeType: effectiveMime,
+			Attributes: []tg.DocumentAttributeClass{
+				&tg.DocumentAttributeAudio{
+					Voice:    true,
+					Duration: durSec,
+				},
+			},
 		}
-		_, err = cli.API().MessagesSendMessage(t.ctx, &tg.MessagesSendMessageRequest{
-			Peer:     peer,
-			Message:  text,
-			RandomID: rnd,
+	case strings.HasPrefix(mime, "image/"):
+		inputMedia = &tg.InputMediaUploadedPhoto{
+			File: inputFile,
+		}
+	case strings.HasPrefix(mime, "video/"):
+		inputMedia = &tg.InputMediaUploadedDocument{
+			File:     inputFile,
+			MimeType: effectiveMime,
+			Attributes: []tg.DocumentAttributeClass{
+				&tg.DocumentAttributeVideo{
+					Duration:          float64(durationMS) / 1000.0,
+					SupportsStreaming: true,
+				},
+				&tg.DocumentAttributeFilename{FileName: filepath.Base(path)},
+			},
+		}
+	case strings.HasPrefix(mime, "audio/"):
+		inputMedia = &tg.InputMediaUploadedDocument{
+			File:     inputFile,
+			MimeType: effectiveMime,
+			Attributes: []tg.DocumentAttributeClass{
+				&tg.DocumentAttributeAudio{
+					Duration: durSec,
+				},
+				&tg.DocumentAttributeFilename{FileName: filepath.Base(path)},
+			},
+		}
+	default:
+		inputMedia = &tg.InputMediaUploadedDocument{
+			File:     inputFile,
+			MimeType: effectiveMime,
+			Attributes: []tg.DocumentAttributeClass{
+				&tg.DocumentAttributeFilename{FileName: filepath.Base(path)},
+			},
+		}
+	}
+
+	rnd, err := cli.RandInt64()
+	if err != nil {
+		rnd = time.Now().UnixNano()
+	}
+	req := &tg.MessagesSendMediaRequest{
+		Peer:     peer,
+		Media:    inputMedia,
+		Message:  caption,
+		RandomID: rnd,
+	}
+	if replyTo != "" {
+		if replyID, perr := strconv.Atoi(replyTo); perr == nil && replyID > 0 {
+			req.ReplyTo = &tg.InputReplyToMessage{ReplyToMsgID: replyID}
+		}
+	}
+	res, err := cli.API().MessagesSendMedia(t.ctx, req)
+	if err != nil {
+		return "", 0, 0, "", err
+	}
+	msgID, tsMS := extractSentUpdateInfo(res, rnd)
+	if msgID == 0 {
+		msgID = int(rnd & 0x7fffffff)
+	}
+	if tsMS == 0 {
+		tsMS = time.Now().UnixMilli()
+	}
+	realID := strconv.Itoa(msgID)
+	cachedPath, _ := writeMediaCache(t.dataDir, chatID, realID, false, effectiveMime, data)
+	return realID, tsMS, int64(msgID), cachedPath, nil
+}
+
+func extractSentUpdateInfo(res tg.UpdatesClass, rnd int64) (int, int64) {
+	switch u := res.(type) {
+	case *tg.UpdateShortSentMessage:
+		return u.ID, int64(u.Date) * 1000
+	case *tg.Updates:
+		return findMsgIDInUpdates(u.Updates, rnd)
+	case *tg.UpdatesCombined:
+		return findMsgIDInUpdates(u.Updates, rnd)
+	}
+	return 0, 0
+}
+
+func findMsgIDInUpdates(list []tg.UpdateClass, rnd int64) (int, int64) {
+	var msgID int
+	var tsMS int64
+	for _, upd := range list {
+		switch v := upd.(type) {
+		case *tg.UpdateMessageID:
+			if v.RandomID == rnd {
+				msgID = v.ID
+			}
+		case *tg.UpdateNewMessage:
+			if m, ok := v.Message.(*tg.Message); ok {
+				if msgID == 0 || m.ID == msgID {
+					msgID = m.ID
+					tsMS = int64(m.Date) * 1000
+				}
+			}
+		case *tg.UpdateNewChannelMessage:
+			if m, ok := v.Message.(*tg.Message); ok {
+				if msgID == 0 || m.ID == msgID {
+					msgID = m.ID
+					tsMS = int64(m.Date) * 1000
+				}
+			}
+		}
+	}
+	return msgID, tsMS
+}
+
+func (t *tgManager) React(chatID, msgIDStr, key string) error {
+	cli, _, err := t.connectedClient()
+	if err != nil {
+		return err
+	}
+	peer, _, err := t.resolveInputPeer(chatID)
+	if err != nil {
+		return err
+	}
+	msgID, err := strconv.Atoi(msgIDStr)
+	if err != nil {
+		return fmt.Errorf("invalid telegram message id %q", msgIDStr)
+	}
+	_ = t.store.OptimisticTGReaction(chatID, msgIDStr, key)
+	t.batcher.markMessage(chatID, msgIDStr)
+
+	var rx []tg.ReactionClass
+	if key != "" {
+		rx = []tg.ReactionClass{&tg.ReactionEmoji{Emoticon: key}}
+	}
+	_, err = cli.API().MessagesSendReaction(t.ctx, &tg.MessagesSendReactionRequest{
+		Peer:     peer,
+		MsgID:    msgID,
+		Reaction: rx,
+	})
+	return err
+}
+
+func (t *tgManager) Edit(chatID, msgIDStr, text string) error {
+	cli, _, err := t.connectedClient()
+	if err != nil {
+		return err
+	}
+	peer, _, err := t.resolveInputPeer(chatID)
+	if err != nil {
+		return err
+	}
+	msgID, err := strconv.Atoi(msgIDStr)
+	if err != nil {
+		return fmt.Errorf("invalid telegram message id %q", msgIDStr)
+	}
+	if msg, ok, _ := t.store.GetMessage(chatID, msgIDStr); ok && !msg.FromMe {
+		return errors.New("can only edit own messages")
+	}
+	_, err = cli.API().MessagesEditMessage(t.ctx, &tg.MessagesEditMessageRequest{
+		Peer:    peer,
+		ID:      msgID,
+		Message: text,
+	})
+	if err != nil {
+		return err
+	}
+	if changed, _ := t.store.EditMessage(chatID, msgIDStr, text); changed {
+		t.batcher.markMessage(chatID, msgIDStr)
+		t.batcher.markChat(chatID)
+	}
+	return nil
+}
+
+func (t *tgManager) Delete(chatID, msgIDStr string) error {
+	cli, _, err := t.connectedClient()
+	if err != nil {
+		return err
+	}
+	peer, parsed, err := t.resolveInputPeer(chatID)
+	if err != nil {
+		return err
+	}
+	msgID, err := strconv.Atoi(msgIDStr)
+	if err != nil {
+		return fmt.Errorf("invalid telegram message id %q", msgIDStr)
+	}
+	if parsed.TGKind == TGPeerChannel {
+		chPeer := peer.(*tg.InputPeerChannel)
+		_, err = cli.API().ChannelsDeleteMessages(t.ctx, &tg.ChannelsDeleteMessagesRequest{
+			Channel: &tg.InputChannel{ChannelID: chPeer.ChannelID, AccessHash: chPeer.AccessHash},
+			ID:      []int{msgID},
 		})
-		if err != nil && t.ctx.Err() == nil {
-			t.emit(EventError{Type: "error", Network: "telegram", Message: err.Error()})
+	} else {
+		_, err = cli.API().MessagesDeleteMessages(t.ctx, &tg.MessagesDeleteMessagesRequest{
+			Revoke: true,
+			ID:     []int{msgID},
+		})
+	}
+	if err != nil {
+		return err
+	}
+	if changed, _ := t.store.DeleteMessage(chatID, msgIDStr); changed {
+		t.batcher.markMessage(chatID, msgIDStr)
+		t.batcher.markChat(chatID)
+	}
+	return nil
+}
+
+func (t *tgManager) MarkRead(chatID, upToID string) error {
+	peer, parsed, err := t.resolveInputPeer(chatID)
+	if err != nil {
+		return err
+	}
+	var maxID int
+	if upToID != "" {
+		maxID, _ = strconv.Atoi(upToID)
+	}
+	if maxID == 0 {
+		if chat, ok, _ := t.store.GetChat(chatID); ok && chat.LastMessageID != "" {
+			maxID, _ = strconv.Atoi(chat.LastMessageID)
 		}
-	}()
+	}
+	if maxID > 0 {
+		_ = t.store.MarkTGReadInbox(chatID, maxID)
+		t.batcher.markChat(chatID)
+	} else {
+		_, _, _ = t.store.MarkChatRead(chatID, upToID)
+		t.batcher.markChat(chatID)
+	}
+
+	cli, _, err := t.connectedClient()
+	if err != nil {
+		return nil
+	}
+	if parsed.TGKind == TGPeerChannel {
+		chPeer := peer.(*tg.InputPeerChannel)
+		_, err = cli.API().ChannelsReadHistory(t.ctx, &tg.ChannelsReadHistoryRequest{
+			Channel: &tg.InputChannel{ChannelID: chPeer.ChannelID, AccessHash: chPeer.AccessHash},
+			MaxID:   maxID,
+		})
+		return err
+	}
+	_, err = cli.API().MessagesReadHistory(t.ctx, &tg.MessagesReadHistoryRequest{
+		Peer:  peer,
+		MaxID: maxID,
+	})
+	return err
+}
+
+func (t *tgManager) Typing(chatID string, active bool) error {
+	cli, _, err := t.connectedClient()
+	if err != nil {
+		return err
+	}
+	peer, _, err := t.resolveInputPeer(chatID)
+	if err != nil {
+		return err
+	}
+	var action tg.SendMessageActionClass = &tg.SendMessageCancelAction{}
+	if active {
+		action = &tg.SendMessageTypingAction{}
+	}
+	_, err = cli.API().MessagesSetTyping(t.ctx, &tg.MessagesSetTypingRequest{
+		Peer:   peer,
+		Action: action,
+	})
+	return err
+}
+
+func (t *tgManager) LoadHistory(chatID, beforeID string) error {
+	cli, _, err := t.connectedClient()
+	if err != nil {
+		return err
+	}
+	peer, _, err := t.resolveInputPeer(chatID)
+	if err != nil {
+		return err
+	}
+	var offsetID int
+	if beforeID != "" {
+		offsetID, _ = strconv.Atoi(beforeID)
+	} else {
+		oldestID, _, _, _, found, err := t.store.GetOldestMessageInfo(chatID, "")
+		if err == nil && found {
+			offsetID, _ = strconv.Atoi(oldestID)
+		}
+	}
+	res, err := cli.API().MessagesGetHistory(t.ctx, &tg.MessagesGetHistoryRequest{
+		Peer:     peer,
+		OffsetID: offsetID,
+		Limit:    50,
+	})
+	if err != nil {
+		return err
+	}
+	t.ingestMessagesResult(res, chatID)
+	return nil
+}
+
+func (t *tgManager) ingestMessagesResult(res tg.MessagesMessagesClass, chatID string) {
+	var msgs []tg.MessageClass
+	var users []tg.UserClass
+	var chats []tg.ChatClass
+	switch v := res.(type) {
+	case *tg.MessagesMessages:
+		msgs, users, chats = v.Messages, v.Users, v.Chats
+	case *tg.MessagesMessagesSlice:
+		msgs, users, chats = v.Messages, v.Users, v.Chats
+	case *tg.MessagesChannelMessages:
+		msgs, users, chats = v.Messages, v.Users, v.Chats
+	default:
+		return
+	}
+	entities := t.cacheSliceEntities(users, chats)
+	for _, mc := range msgs {
+		t.handleMessage(entities, mc, false, 0)
+	}
+	if chatID != "" {
+		t.batcher.markChat(chatID)
+	}
+}
+
+func (t *tgManager) syncDialogs(ctx context.Context, api *tg.Client, selfID int64) {
+	const maxDialogs = 300
+	var offsetDate int
+	var offsetID int
+	var offsetPeer tg.InputPeerClass = &tg.InputPeerEmpty{}
+	fetched := 0
+
+	for fetched < maxDialogs && ctx.Err() == nil {
+		res, err := api.MessagesGetDialogs(ctx, &tg.MessagesGetDialogsRequest{
+			OffsetDate: offsetDate,
+			OffsetID:   offsetID,
+			OffsetPeer: offsetPeer,
+			Limit:      100,
+		})
+		if err != nil {
+			return
+		}
+		var dialogs []tg.DialogClass
+		var msgs []tg.MessageClass
+		var users []tg.UserClass
+		var chats []tg.ChatClass
+		switch v := res.(type) {
+		case *tg.MessagesDialogs:
+			dialogs, msgs, users, chats = v.Dialogs, v.Messages, v.Users, v.Chats
+		case *tg.MessagesDialogsSlice:
+			dialogs, msgs, users, chats = v.Dialogs, v.Messages, v.Users, v.Chats
+		default:
+			return
+		}
+		if len(dialogs) == 0 {
+			break
+		}
+
+		entities := t.cacheSliceEntities(users, chats)
+		msgByID := make(map[string]tg.MessageClass)
+		for _, mc := range msgs {
+			if m, ok := mc.(*tg.Message); ok {
+				if cid, _ := t.resolvePeerChatID(m.PeerID); cid != "" {
+					msgByID[cid+":"+strconv.Itoa(m.ID)] = mc
+				}
+			}
+		}
+
+		var lastMsgDate int
+		var lastTopID int
+		var lastPeer tg.InputPeerClass
+
+		for _, dc := range dialogs {
+			if fetched >= maxDialogs || ctx.Err() != nil {
+				break
+			}
+			d, ok := dc.(*tg.Dialog)
+			if !ok {
+				continue
+			}
+			fetched++
+			lastTopID = d.TopMessage
+
+			chatID, isGroup := t.resolvePeerChatID(d.Peer)
+			if chatID == "" {
+				continue
+			}
+
+			if pc, ok := d.Peer.(*tg.PeerChannel); ok {
+				t.mu.Lock()
+				isBroadcast := t.broadcastChannels[pc.ChannelID]
+				t.mu.Unlock()
+				if isBroadcast {
+					continue
+				}
+				if d.Pts > 0 {
+					if _, found, _ := t.store.GetChannelPts(ctx, selfID, pc.ChannelID); !found {
+						_ = t.store.SetChannelPts(ctx, selfID, pc.ChannelID, d.Pts)
+					}
+				}
+			}
+
+			inputPeer, _, perr := t.resolveInputPeer(chatID)
+			if perr == nil {
+				lastPeer = inputPeer
+			}
+
+			if mc, ok := msgByID[chatID+":"+strconv.Itoa(d.TopMessage)]; ok {
+				if m, ok := mc.(*tg.Message); ok {
+					lastMsgDate = m.Date
+				}
+				t.handleMessage(entities, mc, false, 0)
+			}
+
+			parsed, _ := ParseChatID(chatID)
+			_, chatName, photoID, _, _, _ := t.store.GetTGPeer(parsed.TGKind, parsed.TGPeerID)
+			hasAvatar := photoID != 0
+			isPinned := d.Pinned
+			isArchived := d.FolderID == 1
+			isMuted := d.NotifySettings.MuteUntil > int(time.Now().Unix())
+			unread := d.UnreadCount
+			mentions := d.UnreadMentionsCount
+			readInbox := d.ReadInboxMaxID
+
+			_ = t.store.UpsertChatFromSync(ChatSyncUpdate{
+				ID:             chatID,
+				Network:        NetworkTelegram,
+				Name:           chatName,
+				IsGroup:        isGroup,
+				HasAvatar:      &hasAvatar,
+				IsPinned:       &isPinned,
+				IsArchived:     &isArchived,
+				IsMuted:        &isMuted,
+				UnreadCount:    &unread,
+				MentionCount:   &mentions,
+				ReadInboxMaxID: &readInbox,
+			})
+			if d.ReadOutboxMaxID > 0 {
+				_, _ = t.store.MarkTGReadOutbox(chatID, d.ReadOutboxMaxID)
+			}
+
+			if perr == nil {
+				hRes, herr := api.MessagesGetHistory(ctx, &tg.MessagesGetHistoryRequest{
+					Peer:  inputPeer,
+					Limit: 30,
+				})
+				if herr == nil {
+					t.ingestMessagesResult(hRes, chatID)
+				}
+			}
+			t.batcher.markChat(chatID)
+		}
+
+		if len(dialogs) < 100 || lastPeer == nil {
+			break
+		}
+		offsetDate = lastMsgDate
+		offsetID = lastTopID
+		offsetPeer = lastPeer
+	}
+}
+
+func (t *tgManager) cacheSliceEntities(users []tg.UserClass, chats []tg.ChatClass) tg.Entities {
+	e := tg.Entities{
+		Users:    make(map[int64]*tg.User),
+		Chats:    make(map[int64]*tg.Chat),
+		Channels: make(map[int64]*tg.Channel),
+	}
+	for _, uc := range users {
+		if u, ok := uc.(*tg.User); ok && u != nil {
+			e.Users[u.ID] = u
+		}
+	}
+	for _, cc := range chats {
+		switch c := cc.(type) {
+		case *tg.Chat:
+			if c != nil {
+				e.Chats[c.ID] = c
+			}
+		case *tg.Channel:
+			if c != nil {
+				e.Channels[c.ID] = c
+			}
+		}
+	}
+	t.cacheEntities(e)
+	return e
 }
 
 func (t *tgManager) cacheEntities(e tg.Entities) {
-	t.mu.Lock()
 	for id, u := range e.Users {
-		if u != nil {
-			name := formatTGUser(u)
-			info := t.users[id]
-			if u.AccessHash != 0 {
-				info.accessHash = u.AccessHash
-			}
-			if name != "" {
-				info.name = name
-			}
-			t.users[id] = info
+		if u == nil {
+			continue
 		}
+		name := formatTGUser(u)
+		photoID, dcID := extractUserPhoto(u.Photo)
+		_ = t.store.UpsertTGPeer(TGPeerUser, id, u.AccessHash, name, photoID, dcID, u.Min)
 	}
 	for id, c := range e.Chats {
-		if c != nil && c.Title != "" {
-			t.chats[id] = c.Title
+		if c == nil {
+			continue
 		}
+		photoID, dcID := extractChatPhoto(c.Photo)
+		_ = t.store.UpsertTGPeer(TGPeerChat, id, 0, c.Title, photoID, dcID, false)
 	}
 	for id, ch := range e.Channels {
-		if ch != nil {
-			info := t.channels[id]
-			if ch.AccessHash != 0 {
-				info.accessHash = ch.AccessHash
-			}
-			if ch.Title != "" {
-				info.name = ch.Title
-			}
-			t.channels[id] = info
+		if ch == nil {
+			continue
 		}
+		if ch.Broadcast && !ch.Megagroup {
+			t.mu.Lock()
+			t.broadcastChannels[id] = true
+			t.mu.Unlock()
+		} else if ch.Megagroup {
+			t.mu.Lock()
+			t.broadcastChannels[id] = false
+			t.mu.Unlock()
+		}
+		photoID, dcID := extractChatPhoto(ch.Photo)
+		_ = t.store.UpsertTGPeer(TGPeerChannel, id, ch.AccessHash, ch.Title, photoID, dcID, ch.Min)
 	}
-	t.mu.Unlock()
 }
 
-func (t *tgManager) handleMessage(e tg.Entities, msgClass tg.MessageClass) {
-	t.cacheEntities(e)
+func extractUserPhoto(p tg.UserProfilePhotoClass) (int64, int) {
+	if up, ok := p.(*tg.UserProfilePhoto); ok && up != nil {
+		return up.PhotoID, up.DCID
+	}
+	return 0, 0
+}
 
+func extractChatPhoto(p tg.ChatPhotoClass) (int64, int) {
+	if cp, ok := p.(*tg.ChatPhoto); ok && cp != nil {
+		return cp.PhotoID, cp.DCID
+	}
+	return 0, 0
+}
+
+func (t *tgManager) resolvePeerChatID(peer tg.PeerClass) (string, bool) {
+	switch p := peer.(type) {
+	case *tg.PeerUser:
+		return FormatTGChatID(TGPeerUser, p.UserID), false
+	case *tg.PeerChat:
+		return FormatTGChatID(TGPeerChat, p.ChatID), true
+	case *tg.PeerChannel:
+		return FormatTGChatID(TGPeerChannel, p.ChannelID), true
+	default:
+		return "", false
+	}
+}
+
+func (t *tgManager) isBroadcastChannel(chatID string) bool {
+	parsed, err := ParseChatID(chatID)
+	if err != nil || parsed.TGKind != TGPeerChannel {
+		return false
+	}
+	t.mu.Lock()
+	b := t.broadcastChannels[parsed.TGPeerID]
+	t.mu.Unlock()
+	return b
+}
+
+func (t *tgManager) handleMessage(e tg.Entities, msgClass tg.MessageClass, isLive bool, _ int64) {
+	t.cacheEntities(e)
 	m, ok := msgClass.(*tg.Message)
-	if !ok || m == nil || m.Message == "" {
+	if !ok || m == nil {
 		return
 	}
-	if m.Media != nil {
-		if _, isWebPage := m.Media.(*tg.MessageMediaWebPage); !isWebPage {
-			return
+	chatID, isGroup := t.resolvePeerChatID(m.PeerID)
+	if chatID == "" || t.isBroadcastChannel(chatID) {
+		return
+	}
+
+	parsedChat, _ := ParseChatID(chatID)
+	_, chatName, photoID, _, _, _ := t.store.GetTGPeer(parsedChat.TGKind, parsedChat.TGPeerID)
+	if chatName == "" {
+		chatName = chatID
+	}
+	hasAvatar := photoID != 0
+	_ = t.store.UpsertChatFromSync(ChatSyncUpdate{
+		ID:        chatID,
+		Network:   NetworkTelegram,
+		Name:      chatName,
+		IsGroup:   isGroup,
+		HasAvatar: &hasAvatar,
+	})
+
+	senderID, senderName := t.resolveSender(m, chatName)
+	kind, text, mediaInfo, metaBytes := extractTGMessageContent(m)
+
+	var replyTo *ReplyTo
+	if rh, ok := m.ReplyTo.(*tg.MessageReplyHeader); ok && rh != nil && rh.ReplyToMsgID > 0 {
+		replyID := strconv.Itoa(rh.ReplyToMsgID)
+		rt := &ReplyTo{ID: replyID}
+		if qm, qok, _ := t.store.GetMessage(chatID, replyID); qok {
+			rt.SenderName = qm.SenderName
+			rt.Preview = BuildPreviewText(qm.Kind, qm.Text)
+		} else if rh.QuoteText != "" {
+			rt.Preview = rh.QuoteText
+		}
+		replyTo = rt
+	}
+
+	_, edited := m.GetEditDate()
+	msgIDStr := strconv.Itoa(m.ID)
+	status := ""
+	if m.Out {
+		status = "sent"
+		if outboxMax := t.store.GetTGOutboxMaxID(chatID); outboxMax > 0 && m.ID <= outboxMax {
+			status = "read"
 		}
 	}
 
-	var chatID string
-	var chatName string
-	switch p := m.PeerID.(type) {
+	stored := StoredMessage{
+		Message: Message{
+			ID:         msgIDStr,
+			ChatID:     chatID,
+			SenderID:   senderID,
+			SenderName: senderName,
+			FromMe:     m.Out,
+			TS:         int64(m.Date) * 1000,
+			Kind:       kind,
+			Text:       text,
+			Media:      mediaInfo,
+			ReplyTo:    replyTo,
+			Edited:     edited,
+			Status:     status,
+		},
+		SortOrder: int64(m.ID),
+		MediaMeta: metaBytes,
+	}
+
+	inserted, err := t.store.UpsertMessage(stored, isLive && !m.Out, m.Mentioned)
+	if err != nil {
+		return
+	}
+
+	if rx, ok := m.GetReactions(); ok {
+		rxList := convertTGReactions(rx.Results)
+		_ = t.store.SetTGReactions(chatID, msgIDStr, rxList)
+		stored.Reactions = rxList
+	}
+
+	t.batcher.markMessage(chatID, msgIDStr)
+	t.batcher.markChat(chatID)
+
+	if isLive && inserted && !m.Out {
+		t.emit(EventMessage{
+			Type:       "message",
+			ChatName:   chatName,
+			ID:         stored.ID,
+			ChatID:     stored.ChatID,
+			SenderID:   stored.SenderID,
+			SenderName: stored.SenderName,
+			FromMe:     stored.FromMe,
+			TS:         stored.TS,
+			Kind:       stored.Kind,
+			Text:       stored.Text,
+			Media:      stored.Media,
+			ReplyTo:    stored.ReplyTo,
+			Reactions:  stored.Reactions,
+			Edited:     stored.Edited,
+			Status:     stored.Status,
+		})
+	}
+}
+
+func (t *tgManager) handleEditedMessage(e tg.Entities, msgClass tg.MessageClass) {
+	t.cacheEntities(e)
+	m, ok := msgClass.(*tg.Message)
+	if !ok || m == nil {
+		return
+	}
+	chatID, _ := t.resolvePeerChatID(m.PeerID)
+	if chatID == "" || t.isBroadcastChannel(chatID) {
+		return
+	}
+	t.handleMessage(e, msgClass, false, 0)
+}
+
+func (t *tgManager) handleDeletedMessages(channelID int64, ids []int) {
+	if len(ids) == 0 {
+		return
+	}
+	if channelID != 0 {
+		chatID := FormatTGChatID(TGPeerChannel, channelID)
+		for _, id := range ids {
+			idStr := strconv.Itoa(id)
+			if changed, _ := t.store.DeleteMessage(chatID, idStr); changed {
+				t.batcher.markMessage(chatID, idStr)
+			}
+		}
+		t.batcher.markChat(chatID)
+		return
+	}
+	affected, err := t.store.DeleteTGNonChannelMessages(ids)
+	if err != nil {
+		return
+	}
+	for chatID, msgIDs := range affected {
+		for _, idStr := range msgIDs {
+			t.batcher.markMessage(chatID, idStr)
+		}
+		t.batcher.markChat(chatID)
+	}
+}
+
+func (t *tgManager) handleUpdateReactions(e tg.Entities, upd *tg.UpdateMessageReactions) {
+	t.cacheEntities(e)
+	if upd == nil {
+		return
+	}
+	chatID, _ := t.resolvePeerChatID(upd.Peer)
+	if chatID == "" || t.isBroadcastChannel(chatID) {
+		return
+	}
+	msgIDStr := strconv.Itoa(upd.MsgID)
+	rxList := convertTGReactions(upd.Reactions.Results)
+	_ = t.store.SetTGReactions(chatID, msgIDStr, rxList)
+	t.batcher.markMessage(chatID, msgIDStr)
+}
+
+func (t *tgManager) handleReadInbox(e tg.Entities, read tg.AnyRead) {
+	t.cacheEntities(e)
+	chatID, _ := t.resolvePeerChatID(read.Peer)
+	if chatID == "" || t.isBroadcastChannel(chatID) {
+		return
+	}
+	if err := t.store.MarkTGReadInbox(chatID, read.MaxID); err == nil {
+		t.batcher.markChat(chatID)
+	}
+}
+
+func (t *tgManager) handleReadOutbox(e tg.Entities, read tg.AnyRead) {
+	t.cacheEntities(e)
+	chatID, _ := t.resolvePeerChatID(read.Peer)
+	if chatID == "" || t.isBroadcastChannel(chatID) {
+		return
+	}
+	if ids, err := t.store.MarkTGReadOutbox(chatID, read.MaxID); err == nil && len(ids) > 0 {
+		for _, id := range ids {
+			t.batcher.markMessage(chatID, id)
+		}
+	}
+}
+
+func (t *tgManager) handleTyping(e tg.Entities, typing tg.AnyTyping) {
+	t.cacheEntities(e)
+	chatID, _ := t.resolvePeerChatID(typing.Peer)
+	if chatID == "" || t.isBroadcastChannel(chatID) {
+		return
+	}
+	var uid, name string
+	switch p := typing.From.(type) {
 	case *tg.PeerUser:
 		t.mu.Lock()
-		info := t.users[p.UserID]
+		selfID := t.selfID
 		t.mu.Unlock()
-		chatID = fmt.Sprintf("user:%d:%d", p.UserID, info.accessHash)
-		chatName = info.name
-		if chatName == "" {
-			chatName = strconv.FormatInt(p.UserID, 10)
+		if p.UserID == selfID {
+			return
 		}
-	case *tg.PeerChat:
-		t.mu.Lock()
-		name := t.chats[p.ChatID]
-		t.mu.Unlock()
-		chatID = fmt.Sprintf("chat:%d:0", p.ChatID)
-		chatName = name
-		if chatName == "" {
-			chatName = strconv.FormatInt(p.ChatID, 10)
-		}
-	case *tg.PeerChannel:
-		t.mu.Lock()
-		info := t.channels[p.ChannelID]
-		t.mu.Unlock()
-		chatID = fmt.Sprintf("channel:%d:%d", p.ChannelID, info.accessHash)
-		chatName = info.name
-		if chatName == "" {
-			chatName = strconv.FormatInt(p.ChannelID, 10)
+		uid = strconv.FormatInt(p.UserID, 10)
+		_, name, _, _, _, _ = t.store.GetTGPeer(TGPeerUser, p.UserID)
+		if name == "" {
+			name = uid
 		}
 	default:
 		return
 	}
-
-	sender := t.resolveSender(m, chatName)
-	t.emit(EventMessage{
-		Type:      "message",
-		Network:   "telegram",
-		ChatID:    chatID,
-		ChatName:  chatName,
-		Sender:    sender,
-		Text:      m.Message,
-		Timestamp: int64(m.Date),
-		FromMe:    m.Out,
-	})
+	_, isCancel := typing.Action.(*tg.SendMessageCancelAction)
+	t.typing.setTyping(chatID, TypingUser{ID: uid, Name: name}, !isCancel)
 }
 
-func (t *tgManager) resolveSender(m *tg.Message, fallback string) string {
-	t.mu.Lock()
-	defer t.mu.Unlock()
+func convertTGReactions(results []tg.ReactionCount) []Reaction {
+	if len(results) == 0 {
+		return nil
+	}
+	out := make([]Reaction, 0, len(results))
+	for _, rc := range results {
+		var key string
+		if em, ok := rc.Reaction.(*tg.ReactionEmoji); ok && em != nil {
+			key = em.Emoticon
+		}
+		if key == "" {
+			continue
+		}
+		_, mine := rc.GetChosenOrder()
+		out = append(out, Reaction{
+			Key:   key,
+			Count: rc.Count,
+			Mine:  mine,
+		})
+	}
+	return out
+}
+
+func extractTGMessageContent(m *tg.Message) (kind, text string, media *MediaInfo, metaBytes []byte) {
+	text = m.Message
+	if m.Media == nil {
+		return "text", text, nil, nil
+	}
+	switch med := m.Media.(type) {
+	case *tg.MessageMediaEmpty, *tg.MessageMediaWebPage:
+		return "text", text, nil, nil
+	case *tg.MessageMediaGeo:
+		if gp, ok := med.Geo.(*tg.GeoPoint); ok && gp != nil {
+			return "location", fmt.Sprintf("%.6f, %.6f", gp.Lat, gp.Long), nil, nil
+		}
+		return "location", text, nil, nil
+	case *tg.MessageMediaGeoLive:
+		if gp, ok := med.Geo.(*tg.GeoPoint); ok && gp != nil {
+			return "location", fmt.Sprintf("%.6f, %.6f", gp.Lat, gp.Long), nil, nil
+		}
+		return "location", text, nil, nil
+	case *tg.MessageMediaVenue:
+		if gp, ok := med.Geo.(*tg.GeoPoint); ok && gp != nil {
+			return "location", formatLocationText(med.Title, med.Address, gp.Lat, gp.Long), nil, nil
+		}
+		return "location", formatLocationText(med.Title, med.Address, 0, 0), nil, nil
+	case *tg.MessageMediaPhoto:
+		photo, ok := med.Photo.(*tg.Photo)
+		if !ok || photo == nil {
+			return "image", text, &MediaInfo{Mime: "image/jpeg", HasThumbnail: false}, nil
+		}
+		var fullSize, thumbSize string
+		var w, h int
+		var sz int64
+		for _, s := range photo.Sizes {
+			switch ps := s.(type) {
+			case *tg.PhotoSize:
+				if thumbSize == "" {
+					thumbSize = ps.Type
+				}
+				fullSize = ps.Type
+				w, h, sz = ps.W, ps.H, int64(ps.Size)
+			case *tg.PhotoSizeProgressive:
+				if thumbSize == "" {
+					thumbSize = ps.Type
+				}
+				fullSize = ps.Type
+				w, h = ps.W, ps.H
+				if len(ps.Sizes) > 0 {
+					sz = int64(ps.Sizes[len(ps.Sizes)-1])
+				}
+			}
+		}
+		meta := tgMediaMeta{
+			Kind:       "photo",
+			ID:         photo.ID,
+			AccessHash: photo.AccessHash,
+			FileRef:    photo.FileReference,
+			DCID:       photo.DCID,
+			ThumbSize:  thumbSize,
+			PhotoSize:  fullSize,
+			Mime:       "image/jpeg",
+		}
+		rawMeta, _ := json.Marshal(meta)
+		return "image", text, &MediaInfo{
+			Mime:         "image/jpeg",
+			Size:         sz,
+			Width:        w,
+			Height:       h,
+			HasThumbnail: thumbSize != "",
+		}, rawMeta
+	case *tg.MessageMediaDocument:
+		doc, ok := med.Document.(*tg.Document)
+		if !ok || doc == nil {
+			return "file", text, &MediaInfo{}, nil
+		}
+		kind = "file"
+		var filename string
+		var w, h int
+		var durMS int64
+		for _, attr := range doc.Attributes {
+			switch a := attr.(type) {
+			case *tg.DocumentAttributeSticker:
+				kind = "sticker"
+			case *tg.DocumentAttributeVideo:
+				kind = "video"
+				w, h = a.W, a.H
+				durMS = int64(a.Duration * 1000)
+			case *tg.DocumentAttributeAudio:
+				if a.Voice {
+					kind = "voice"
+				} else {
+					kind = "audio"
+				}
+				durMS = int64(a.Duration * 1000)
+			case *tg.DocumentAttributeImageSize:
+				w, h = a.W, a.H
+			case *tg.DocumentAttributeFilename:
+				filename = a.FileName
+			}
+		}
+		var thumbSize string
+		for _, th := range doc.Thumbs {
+			if ps, ok := th.(*tg.PhotoSize); ok && ps != nil && ps.Type != "" {
+				thumbSize = ps.Type
+				break
+			}
+		}
+		meta := tgMediaMeta{
+			Kind:       "document",
+			ID:         doc.ID,
+			AccessHash: doc.AccessHash,
+			FileRef:    doc.FileReference,
+			DCID:       doc.DCID,
+			ThumbSize:  thumbSize,
+			Mime:       doc.MimeType,
+		}
+		rawMeta, _ := json.Marshal(meta)
+		return kind, text, &MediaInfo{
+			Mime:         doc.MimeType,
+			Filename:     filename,
+			Size:         doc.Size,
+			Width:        w,
+			Height:       h,
+			DurationMS:   durMS,
+			HasThumbnail: thumbSize != "",
+		}, rawMeta
+	default:
+		return "unsupported", text, nil, nil
+	}
+}
+
+func (t *tgManager) downloadMedia(chatID, msgID string, thumbnail bool) (string, string, error) {
+	stored, ok, err := t.store.GetMessageMediaMeta(chatID, msgID)
+	if err != nil {
+		return "", "", err
+	}
+	if !ok {
+		return "", "", errors.New("message not found")
+	}
+	if thumbnail && stored.ThumbPath != "" {
+		if _, serr := os.Stat(stored.ThumbPath); serr == nil {
+			return stored.ThumbPath, stored.ThumbMime, nil
+		}
+	}
+	if !thumbnail && stored.MediaPath != "" {
+		if _, serr := os.Stat(stored.MediaPath); serr == nil {
+			return stored.MediaPath, stored.MediaMime, nil
+		}
+	}
+	if len(stored.MediaMeta) == 0 {
+		return "", "", errors.New("message has no downloadable media")
+	}
+	var meta tgMediaMeta
+	if err := json.Unmarshal(stored.MediaMeta, &meta); err != nil {
+		return "", "", fmt.Errorf("decode telegram media metadata: %w", err)
+	}
+	cli, _, err := t.connectedClient()
+	if err != nil {
+		return "", "", err
+	}
+
+	data, mime, dlErr := t.fetchTGMediaBytes(cli.API(), meta, thumbnail)
+	if dlErr != nil && tgerr.Is(dlErr, "FILE_REFERENCE_EXPIRED") {
+		if refreshed, rerr := t.refreshMediaMeta(cli.API(), chatID, msgID); rerr == nil {
+			meta = refreshed
+			data, mime, dlErr = t.fetchTGMediaBytes(cli.API(), meta, thumbnail)
+		}
+	}
+	if dlErr != nil {
+		return "", "", dlErr
+	}
+	if mime == "" {
+		mime = "application/octet-stream"
+	}
+	path, err := writeMediaCache(t.dataDir, chatID, msgID, thumbnail, mime, data)
+	if err != nil {
+		return "", "", err
+	}
+	_ = t.store.SaveMessageMediaCache(chatID, msgID, thumbnail, path, mime)
+	return path, mime, nil
+}
+
+func (t *tgManager) fetchTGMediaBytes(api *tg.Client, meta tgMediaMeta, thumbnail bool) ([]byte, string, error) {
+	var loc tg.InputFileLocationClass
+	mime := meta.Mime
+	switch meta.Kind {
+	case "photo":
+		size := meta.PhotoSize
+		if thumbnail && meta.ThumbSize != "" {
+			size = meta.ThumbSize
+		}
+		loc = &tg.InputPhotoFileLocation{
+			ID:            meta.ID,
+			AccessHash:    meta.AccessHash,
+			FileReference: meta.FileRef,
+			ThumbSize:     size,
+		}
+		if mime == "" {
+			mime = "image/jpeg"
+		}
+	case "document":
+		thumb := ""
+		if thumbnail {
+			if meta.ThumbSize == "" {
+				return nil, "", errors.New("thumbnail unavailable")
+			}
+			thumb = meta.ThumbSize
+			mime = "image/jpeg"
+		}
+		loc = &tg.InputDocumentFileLocation{
+			ID:            meta.ID,
+			AccessHash:    meta.AccessHash,
+			FileReference: meta.FileRef,
+			ThumbSize:     thumb,
+		}
+	default:
+		return nil, "", errors.New("unsupported media kind")
+	}
+
+	var buf bytes.Buffer
+	_, err := downloader.NewDownloader().Download(api, loc).Stream(t.ctx, &buf)
+	if err != nil {
+		return nil, "", err
+	}
+	return buf.Bytes(), mime, nil
+}
+
+func (t *tgManager) refreshMediaMeta(api *tg.Client, chatID, msgIDStr string) (tgMediaMeta, error) {
+	peer, parsed, err := t.resolveInputPeer(chatID)
+	if err != nil {
+		return tgMediaMeta{}, err
+	}
+	msgID, err := strconv.Atoi(msgIDStr)
+	if err != nil {
+		return tgMediaMeta{}, err
+	}
+	var res tg.MessagesMessagesClass
+	if parsed.TGKind == TGPeerChannel {
+		chPeer := peer.(*tg.InputPeerChannel)
+		res, err = api.ChannelsGetMessages(t.ctx, &tg.ChannelsGetMessagesRequest{
+			Channel: &tg.InputChannel{ChannelID: chPeer.ChannelID, AccessHash: chPeer.AccessHash},
+			ID:      []tg.InputMessageClass{&tg.InputMessageID{ID: msgID}},
+		})
+	} else {
+		res, err = api.MessagesGetMessages(t.ctx, []tg.InputMessageClass{&tg.InputMessageID{ID: msgID}})
+	}
+	if err != nil {
+		return tgMediaMeta{}, err
+	}
+	var msgs []tg.MessageClass
+	switch v := res.(type) {
+	case *tg.MessagesMessages:
+		msgs = v.Messages
+	case *tg.MessagesMessagesSlice:
+		msgs = v.Messages
+	case *tg.MessagesChannelMessages:
+		msgs = v.Messages
+	}
+	for _, mc := range msgs {
+		if m, ok := mc.(*tg.Message); ok && m.ID == msgID {
+			_, _, _, metaBytes := extractTGMessageContent(m)
+			if len(metaBytes) > 0 {
+				var meta tgMediaMeta
+				if json.Unmarshal(metaBytes, &meta) == nil {
+					_ = t.store.UpdateMessageMediaMeta(chatID, msgIDStr, metaBytes)
+					return meta, nil
+				}
+			}
+		}
+	}
+	return tgMediaMeta{}, errors.New("could not refresh telegram file reference")
+}
+
+func (t *tgManager) downloadAvatar(chatID string) (string, string, error) {
+	path, mime, _, hasAvatar, err := t.store.GetChatAvatar(chatID)
+	if err != nil {
+		return "", "", err
+	}
+	if path != "" {
+		if _, serr := os.Stat(path); serr == nil {
+			return path, mime, nil
+		}
+	}
+
+	peer, parsed, err := t.resolveInputPeer(chatID)
+	if err != nil {
+		return "", "", err
+	}
+	accessHash, _, photoID, _, _, err := t.store.GetTGPeer(parsed.TGKind, parsed.TGPeerID)
+	if err != nil {
+		return "", "", err
+	}
+	if photoID == 0 && !hasAvatar {
+		return "", "", nil
+	}
+
+	cli, _, err := t.connectedClient()
+	if err != nil {
+		return "", "", err
+	}
+	if photoID == 0 {
+		photoID = t.fetchPeerPhotoID(cli.API(), parsed, accessHash)
+		if photoID == 0 {
+			_ = t.store.SetChatAvatar(chatID, "", "", "", false)
+			return "", "", nil
+		}
+	}
+
+	var buf bytes.Buffer
+	_, err = downloader.NewDownloader().Download(cli.API(), &tg.InputPeerPhotoFileLocation{
+		Peer:    peer,
+		PhotoID: photoID,
+		Big:     false,
+	}).Stream(t.ctx, &buf)
+	if err != nil {
+		return "", "", err
+	}
+	avatarPath, err := writeAvatarCache(t.dataDir, chatID, "image/jpeg", buf.Bytes())
+	if err != nil {
+		return "", "", err
+	}
+	_ = t.store.SetChatAvatar(chatID, avatarPath, "image/jpeg", strconv.FormatInt(photoID, 10), true)
+	return avatarPath, "image/jpeg", nil
+}
+
+func (t *tgManager) fetchPeerPhotoID(api *tg.Client, parsed ParsedChatID, accessHash int64) int64 {
+	switch parsed.TGKind {
+	case TGPeerUser:
+		users, err := api.UsersGetUsers(t.ctx, []tg.InputUserClass{
+			&tg.InputUser{UserID: parsed.TGPeerID, AccessHash: accessHash},
+		})
+		if err == nil && len(users) > 0 {
+			if u, ok := users[0].(*tg.User); ok {
+				t.cacheSliceEntities(users, nil)
+				pid, _ := extractUserPhoto(u.Photo)
+				return pid
+			}
+		}
+	case TGPeerChat:
+		res, err := api.MessagesGetChats(t.ctx, []int64{parsed.TGPeerID})
+		if err == nil {
+			var chats []tg.ChatClass
+			if mc, ok := res.(*tg.MessagesChats); ok {
+				chats = mc.Chats
+			} else if mcs, ok := res.(*tg.MessagesChatsSlice); ok {
+				chats = mcs.Chats
+			}
+			t.cacheSliceEntities(nil, chats)
+			if len(chats) > 0 {
+				if c, ok := chats[0].(*tg.Chat); ok {
+					pid, _ := extractChatPhoto(c.Photo)
+					return pid
+				}
+			}
+		}
+	case TGPeerChannel:
+		res, err := api.ChannelsGetChannels(t.ctx, []tg.InputChannelClass{
+			&tg.InputChannel{ChannelID: parsed.TGPeerID, AccessHash: accessHash},
+		})
+		if err == nil {
+			var chats []tg.ChatClass
+			if mc, ok := res.(*tg.MessagesChats); ok {
+				chats = mc.Chats
+			} else if mcs, ok := res.(*tg.MessagesChatsSlice); ok {
+				chats = mcs.Chats
+			}
+			t.cacheSliceEntities(nil, chats)
+			if len(chats) > 0 {
+				if ch, ok := chats[0].(*tg.Channel); ok {
+					pid, _ := extractChatPhoto(ch.Photo)
+					return pid
+				}
+			}
+		}
+	}
+	return 0
+}
+
+func (t *tgManager) resolveSender(m *tg.Message, fallback string) (string, string) {
 	if m.FromID != nil {
 		switch p := m.FromID.(type) {
 		case *tg.PeerUser:
-			if info, ok := t.users[p.UserID]; ok && info.name != "" {
-				return info.name
+			uid := strconv.FormatInt(p.UserID, 10)
+			_, name, _, _, _, _ := t.store.GetTGPeer(TGPeerUser, p.UserID)
+			if name == "" {
+				name = uid
 			}
-			return strconv.FormatInt(p.UserID, 10)
+			return uid, name
 		case *tg.PeerChannel:
-			if info, ok := t.channels[p.ChannelID]; ok && info.name != "" {
-				return info.name
+			cid := strconv.FormatInt(p.ChannelID, 10)
+			_, name, _, _, _, _ := t.store.GetTGPeer(TGPeerChannel, p.ChannelID)
+			if name == "" {
+				name = cid
 			}
-			return strconv.FormatInt(p.ChannelID, 10)
+			return cid, name
 		case *tg.PeerChat:
-			if name, ok := t.chats[p.ChatID]; ok && name != "" {
-				return name
+			cid := strconv.FormatInt(p.ChatID, 10)
+			_, name, _, _, _, _ := t.store.GetTGPeer(TGPeerChat, p.ChatID)
+			if name == "" {
+				name = cid
 			}
-			return strconv.FormatInt(p.ChatID, 10)
+			return cid, name
 		}
 	}
-	if m.Out && t.selfName != "" {
-		return t.selfName
+	t.mu.Lock()
+	selfID := t.selfID
+	selfName := t.selfName
+	t.mu.Unlock()
+	if m.Out {
+		idStr := ""
+		if selfID != 0 {
+			idStr = strconv.FormatInt(selfID, 10)
+		}
+		return idStr, selfName
 	}
-	return fallback
+	if p, ok := m.PeerID.(*tg.PeerUser); ok {
+		return strconv.FormatInt(p.UserID, 10), fallback
+	}
+	return "", fallback
 }
 
 func formatTGUser(u *tg.User) string {
@@ -501,34 +1734,6 @@ func formatTGUser(u *tg.User) string {
 		return "+" + strings.TrimPrefix(u.Phone, "+")
 	}
 	return strconv.FormatInt(u.ID, 10)
-}
-
-func parseTGChatID(chatID string) (tg.InputPeerClass, error) {
-	parts := strings.Split(chatID, ":")
-	if len(parts) < 2 || len(parts) > 3 {
-		return nil, fmt.Errorf("invalid telegram chat_id %q", chatID)
-	}
-	id, err := strconv.ParseInt(parts[1], 10, 64)
-	if err != nil {
-		return nil, fmt.Errorf("invalid telegram peer id in %q: %w", chatID, err)
-	}
-	var accessHash int64
-	if len(parts) == 3 {
-		accessHash, err = strconv.ParseInt(parts[2], 10, 64)
-		if err != nil {
-			return nil, fmt.Errorf("invalid telegram access hash in %q: %w", chatID, err)
-		}
-	}
-	switch parts[0] {
-	case "user":
-		return &tg.InputPeerUser{UserID: id, AccessHash: accessHash}, nil
-	case "chat":
-		return &tg.InputPeerChat{ChatID: id}, nil
-	case "channel":
-		return &tg.InputPeerChannel{ChannelID: id, AccessHash: accessHash}, nil
-	default:
-		return nil, fmt.Errorf("unknown telegram peer type %q", parts[0])
-	}
 }
 
 func (t *tgManager) stop() {

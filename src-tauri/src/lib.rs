@@ -2,6 +2,7 @@ mod commands;
 mod core;
 mod dto;
 mod engine;
+mod local;
 mod provision;
 
 use tauri::Manager;
@@ -13,7 +14,9 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
-            app.manage(core::AppState::new(data_dir));
+            app.manage(core::AppState::new(data_dir.clone()));
+            app.manage(local::LocalState::new(data_dir));
+            local::spawn_event_worker(app.handle());
             if let Err(err) = engine::start(app.handle()) {
                 eprintln!("engine start failed: {err}");
             }
@@ -23,37 +26,37 @@ pub fn run() {
             commands::ping,
             commands::login,
             commands::logout,
-            commands::set_app_foreground,
-            commands::restore_session,
-            commands::rooms_snapshot,
-            commands::open_room,
-            commands::open_thread,
-            commands::close_thread,
-            commands::paginate_thread_back,
-            commands::send_thread_text,
-            commands::get_room_capabilities,
-            commands::paginate_back,
-            commands::send_text,
-            commands::send_reaction,
-            commands::edit_message,
-            commands::delete_message,
-            commands::fetch_media,
-            commands::send_media,
-            commands::prepare_voice_recording,
-            commands::discard_voice_note,
-            commands::send_voice_note,
-            commands::mark_read,
-            commands::set_typing,
-            commands::retry_send,
-            commands::cancel_send,
-            commands::set_room_pinned,
-            commands::set_room_archived,
-            commands::set_room_muted,
-            commands::search_messages,
-            commands::telegram_channel_opt_in,
-            commands::telegram_sync_chats,
-            commands::get_folders,
-            commands::save_folders,
+            commands::local::set_app_foreground,
+            commands::local::restore_session,
+            commands::local::rooms_snapshot,
+            commands::local::open_room,
+            commands::local::open_thread,
+            commands::local::close_thread,
+            commands::local::paginate_thread_back,
+            commands::local::send_thread_text,
+            commands::local::get_room_capabilities,
+            commands::local::paginate_back,
+            commands::local::send_text,
+            commands::local::send_reaction,
+            commands::local::edit_message,
+            commands::local::delete_message,
+            commands::local::fetch_media,
+            commands::local::send_media,
+            commands::local::prepare_voice_recording,
+            commands::local::discard_voice_note,
+            commands::local::send_voice_note,
+            commands::local::mark_read,
+            commands::local::set_typing,
+            commands::local::retry_send,
+            commands::local::cancel_send,
+            commands::local::set_room_pinned,
+            commands::local::set_room_archived,
+            commands::local::set_room_muted,
+            commands::local::search_messages,
+            commands::local::telegram_channel_opt_in,
+            commands::local::telegram_sync_chats,
+            commands::local::get_folders,
+            commands::local::save_folders,
             commands::provision_whoami,
             commands::provision_flows,
             commands::provision_logins,

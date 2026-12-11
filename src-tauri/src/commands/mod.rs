@@ -1,5 +1,6 @@
 pub mod engine;
 pub use engine::*;
+pub mod local;
 pub mod provision;
 pub use provision::*;
 
@@ -188,7 +189,7 @@ pub async fn logout(state: State<'_, AppState>) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command]
+#[allow(dead_code)]
 pub async fn set_app_foreground(
     state: State<'_, AppState>,
     foreground: bool,
@@ -212,7 +213,7 @@ pub async fn set_app_foreground(
     Ok(())
 }
 
-#[tauri::command]
+#[allow(dead_code)]
 pub async fn restore_session(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -249,13 +250,13 @@ pub async fn restore_session(
     Ok(Some(session_dto))
 }
 
-#[tauri::command]
+#[allow(dead_code)]
 pub async fn rooms_snapshot(state: State<'_, AppState>) -> Result<Vec<RoomSummary>, String> {
     let (client, bridge_cache, _) = active_handles(&state).await?;
     Ok(collect_joined_summaries(&client, &bridge_cache).await)
 }
 
-#[tauri::command]
+#[allow(dead_code)]
 pub async fn open_room(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -301,7 +302,7 @@ pub async fn open_room(
     Ok(items)
 }
 
-#[tauri::command]
+#[allow(dead_code)]
 pub async fn open_thread(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -344,7 +345,7 @@ pub async fn open_thread(
     Ok(items)
 }
 
-#[tauri::command]
+#[allow(dead_code)]
 pub async fn close_thread(state: State<'_, AppState>) -> Result<(), String> {
     let Ok((_, active_thread)) = active_thread_handle(&state).await else {
         return Ok(());
@@ -356,7 +357,7 @@ pub async fn close_thread(state: State<'_, AppState>) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command]
+#[allow(dead_code)]
 pub async fn paginate_thread_back(
     state: State<'_, AppState>,
     room_id: String,
@@ -379,7 +380,7 @@ pub async fn paginate_thread_back(
         .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[allow(dead_code)]
 pub async fn send_thread_text(
     state: State<'_, AppState>,
     room_id: String,
@@ -406,7 +407,7 @@ pub async fn send_thread_text(
     Ok(())
 }
 
-#[tauri::command]
+#[allow(dead_code)]
 pub async fn paginate_back(
     state: State<'_, AppState>,
     room_id: String,
@@ -451,7 +452,7 @@ async fn require_active_timeline(
     }
 }
 
-#[tauri::command]
+#[allow(dead_code)]
 pub async fn send_text(
     state: State<'_, AppState>,
     room_id: String,
@@ -498,7 +499,7 @@ pub async fn send_text(
     Ok(())
 }
 
-#[tauri::command]
+#[allow(dead_code)]
 pub async fn send_reaction(
     state: State<'_, AppState>,
     room_id: String,
@@ -517,7 +518,7 @@ pub async fn send_reaction(
         .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[allow(dead_code)]
 pub async fn edit_message(
     state: State<'_, AppState>,
     room_id: String,
@@ -539,7 +540,7 @@ pub async fn edit_message(
         .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[allow(dead_code)]
 pub async fn delete_message(
     state: State<'_, AppState>,
     room_id: String,
@@ -554,7 +555,7 @@ pub async fn delete_message(
         .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[allow(dead_code)]
 pub async fn fetch_media(
     state: State<'_, AppState>,
     source: String,
@@ -587,7 +588,7 @@ fn header_str(request: &Request<'_>, name: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-#[tauri::command]
+#[allow(dead_code)]
 pub async fn send_media(state: State<'_, AppState>, request: Request<'_>) -> Result<(), String> {
     let bytes = match request.body() {
         InvokeBody::Raw(data) => data.clone(),
@@ -744,7 +745,7 @@ fn cleanup_stale_voice_files(dir: &std::path::Path) {
     }
 }
 
-#[tauri::command]
+#[allow(dead_code)]
 pub async fn get_room_capabilities(
     state: State<'_, AppState>,
     room_id: String,
@@ -758,7 +759,7 @@ pub async fn get_room_capabilities(
     Ok(probe_room_capabilities(&client, &room, network).await)
 }
 
-#[tauri::command]
+#[allow(dead_code)]
 pub async fn prepare_voice_recording(app: AppHandle) -> Result<String, String> {
     let dir = voice_tmp_dir(&app)?;
     cleanup_stale_voice_files(&dir);
@@ -773,7 +774,7 @@ pub async fn prepare_voice_recording(app: AppHandle) -> Result<String, String> {
         .ok_or_else(|| "invalid voice recording path".to_owned())
 }
 
-#[tauri::command]
+#[allow(dead_code)]
 pub async fn discard_voice_note(app: AppHandle, file_path: String) -> Result<(), String> {
     if let Ok(path) = resolve_voice_tmp_file(&app, &file_path) {
         let _ = std::fs::remove_file(path);
@@ -781,7 +782,7 @@ pub async fn discard_voice_note(app: AppHandle, file_path: String) -> Result<(),
     Ok(())
 }
 
-#[tauri::command]
+#[allow(dead_code)]
 pub async fn send_voice_note(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -857,7 +858,7 @@ pub async fn send_voice_note(
     Ok(())
 }
 
-#[tauri::command]
+#[allow(dead_code)]
 pub async fn mark_read(state: State<'_, AppState>, room_id: String) -> Result<(), String> {
     let (_, _, active_timeline) = active_handles(&state).await?;
     let active_tl = {
@@ -874,7 +875,7 @@ pub async fn mark_read(state: State<'_, AppState>, room_id: String) -> Result<()
     Ok(())
 }
 
-#[tauri::command]
+#[allow(dead_code)]
 pub async fn set_typing(
     state: State<'_, AppState>,
     room_id: String,
@@ -886,7 +887,7 @@ pub async fn set_typing(
     Ok(())
 }
 
-#[tauri::command]
+#[allow(dead_code)]
 pub async fn retry_send(
     state: State<'_, AppState>,
     room_id: String,
@@ -908,7 +909,7 @@ pub async fn retry_send(
         .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[allow(dead_code)]
 pub async fn cancel_send(
     state: State<'_, AppState>,
     room_id: String,
@@ -927,7 +928,7 @@ pub async fn cancel_send(
         .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[allow(dead_code)]
 pub async fn set_room_pinned(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -943,7 +944,7 @@ pub async fn set_room_pinned(
     Ok(())
 }
 
-#[tauri::command]
+#[allow(dead_code)]
 pub async fn set_room_archived(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -959,7 +960,7 @@ pub async fn set_room_archived(
     Ok(())
 }
 
-#[tauri::command]
+#[allow(dead_code)]
 pub async fn set_room_muted(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -984,7 +985,7 @@ pub async fn set_room_muted(
     Ok(())
 }
 
-#[tauri::command]
+#[allow(dead_code)]
 pub async fn search_messages(
     state: State<'_, AppState>,
     query: String,
@@ -1203,7 +1204,7 @@ async fn resolve_telegram_bot_room(state: &State<'_, AppState>) -> Result<Room, 
         .map_err(|e| format!("could not open Telegram bridge bot room: {e}"))
 }
 
-#[tauri::command]
+#[allow(dead_code)]
 pub async fn telegram_channel_opt_in(
     state: State<'_, AppState>,
     target: String,
@@ -1221,7 +1222,7 @@ pub async fn telegram_channel_opt_in(
     ))
 }
 
-#[tauri::command]
+#[allow(dead_code)]
 pub async fn telegram_sync_chats(state: State<'_, AppState>) -> Result<String, String> {
     let room = resolve_telegram_bot_room(&state).await?;
     let content = AnyMessageLikeEventContent::RoomMessage(RoomMessageEventContent::text_plain(
@@ -1233,7 +1234,7 @@ pub async fn telegram_sync_chats(state: State<'_, AppState>) -> Result<String, S
     Ok("Sync request sent to the Telegram bridge.".to_owned())
 }
 
-#[tauri::command]
+#[allow(dead_code)]
 pub async fn get_folders(state: State<'_, AppState>) -> Result<Vec<Folder>, String> {
     let (client, _, _) = active_handles(&state).await?;
     let event_type = GlobalAccountDataEventType::from(FOLDERS_EVENT_TYPE);
@@ -1259,7 +1260,7 @@ pub async fn get_folders(state: State<'_, AppState>) -> Result<Vec<Folder>, Stri
     }
 }
 
-#[tauri::command]
+#[allow(dead_code)]
 pub async fn save_folders(state: State<'_, AppState>, folders: Vec<Folder>) -> Result<(), String> {
     let (client, _, _) = active_handles(&state).await?;
     let payload = FoldersAccountData {

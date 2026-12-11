@@ -46,12 +46,14 @@ func main() {
 	}
 
 	var outMu sync.Mutex
-	eng, err := core.Start(string(cfgBytes), func(payload []byte) {
+	writeLine := func(b []byte) {
 		outMu.Lock()
-		_, _ = os.Stdout.Write(payload)
+		_, _ = os.Stdout.Write(b)
 		_, _ = os.Stdout.Write([]byte("\n"))
 		outMu.Unlock()
-	})
+	}
+
+	eng, err := core.Start(string(cfgBytes), writeLine)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "start engine: %v\n", err)
 		os.Exit(1)
@@ -67,9 +69,16 @@ func main() {
 	}()
 
 	scanner := bufio.NewScanner(os.Stdin)
+	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "?") {
+			qStr := strings.TrimSpace(strings.TrimPrefix(line, "?"))
+			res := eng.Query(qStr)
+			writeLine([]byte(res))
 			continue
 		}
 		if err := eng.Command(line); err != nil {
@@ -79,10 +88,7 @@ func main() {
 				Message: err.Error(),
 			})
 			if mErr == nil {
-				outMu.Lock()
-				_, _ = os.Stdout.Write(errBytes)
-				_, _ = os.Stdout.Write([]byte("\n"))
-				outMu.Unlock()
+				writeLine(errBytes)
 			}
 		}
 	}

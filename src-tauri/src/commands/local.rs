@@ -1,0 +1,836 @@
+use std::{
+    path::{Path, PathBuf},
+    sync::atomic::Ordering,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use serde_json::json;
+use tauri::{
+    ipc::{InvokeBody, Request, Response},
+    AppHandle, Emitter, Manager, State,
+};
+
+use crate::{
+    core::{media::percent_decode, voice::encode_voice_file},
+    dto::{
+        Folder, Network, RoomCapabilities, RoomSummary, SearchResponse, Session, TimelineItem,
+        TimelineUpdateEvent,
+    },
+    engine,
+    local::{
+        cleanup_stale_files, extract_id_bounds, load_folders,
+        mapper::{
+            decode_mxc_source, map_message, map_search_hit, strip_event_prefix, EngineAccount,
+            EngineChat, EngineMediaPath, EngineMessage, EngineSearchHit, MediaSourceTarget,
+        },
+        persist_folders, query_chats, query_room_messages, upload_tmp_dir, LocalState,
+        OpenRoomState,
+    },
+};
+
+const MAX_UPLOAD_BYTES: usize = 24 * 1024 * 1024;
+
+#[tauri::command]
+pub async fn set_app_foreground(foreground: bool) -> Result<(), String> {
+    if foreground {
+        let _ = engine::command_async(json!({ "cmd": "status" })).await;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn restore_session(
+    app: AppHandle,
+    state: State<'_, LocalState>,
+) -> Result<Option<Session>, String> {
+    let data = engine::query_async(json!({ "q": "accounts" })).await?;
+    let accounts: Vec<EngineAccount> = if data.is_null() {
+        Vec::new()
+    } else {
+        serde_json::from_value(data).map_err(|e| format!("invalid accounts payload: {e}"))?
+    };
+
+    {
+        let mut conn = state.conn_state.lock().await;
+        for acc in &accounts {
+            if acc.network.eq_ignore_ascii_case("whatsapp") {
+                conn.wa_state = acc.state.clone();
+            } else if acc.network.eq_ignore_ascii_case("telegram") {
+                conn.tg_state = acc.state.clone();
+            }
+        }
+    }
+
+    let sync_ev = state.sync_state_event().await;
+    let _ = app.emit("sync_state", sync_ev);
+
+    let linked = accounts.iter().any(|a| {
+        !matches!(
+            a.state.as_str(),
+            "" | "logged_out" | "pairing" | "wait_code" | "wait_password"
+        )
+    });
+
+    if linked {
+        Ok(Some(Session {
+            homeserver_url: "local".to_owned(),
+            user_id: "local".to_owned(),
+            device_id: "local".to_owned(),
+        }))
+    } else {
+        Ok(None)
+    }
+}
+
+#[tauri::command]
+pub async fn rooms_snapshot(state: State<'_, LocalState>) -> Result<Vec<RoomSummary>, String> {
+    query_chats(&state).await
+}
+
+#[tauri::command]
+pub async fn open_room(
+    state: State<'_, LocalState>,
+    room_id: String,
+    limit: Option<u16>,
+) -> Result<Vec<TimelineItem>, String> {
+    let initial_limit = usize::from(limit.unwrap_or(40)).max(1);
+    let generation = state.room_gen.fetch_add(1, Ordering::SeqCst) + 1;
+
+    {
+        let mut guard = state.open_room.lock().await;
+        *guard = Some(OpenRoomState {
+            room_id: room_id.clone(),
+            limit: initial_limit,
+            oldest_raw_id: None,
+            latest_raw_id: None,
+            generation,
+        });
+    }
+
+    let msgs = query_room_messages(&room_id, None, initial_limit).await?;
+    let (oldest, latest) = extract_id_bounds(&msgs);
+
+    {
+        let mut guard = state.open_room.lock().await;
+        if let Some(open) = guard.as_mut()
+            && open.room_id == room_id
+            && open.generation == generation
+        {
+            open.oldest_raw_id = oldest;
+            open.latest_raw_id = latest;
+        }
+    }
+
+    Ok(msgs.into_iter().map(map_message).collect())
+}
+
+#[tauri::command]
+pub async fn open_thread(
+    room_id: String,
+    root_event_id: String,
+    limit: Option<u16>,
+) -> Result<Vec<TimelineItem>, String> {
+    let _ = (room_id, root_event_id, limit);
+    Ok(Vec::new())
+}
+
+#[tauri::command]
+pub async fn close_thread() -> Result<(), String> {
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn paginate_thread_back(
+    room_id: String,
+    root_event_id: String,
+) -> Result<bool, String> {
+    let _ = (room_id, root_event_id);
+    Ok(true)
+}
+
+#[tauri::command]
+pub async fn send_thread_text(
+    room_id: String,
+    root_event_id: String,
+    body: String,
+    formatted_body: Option<String>,
+) -> Result<(), String> {
+    let _ = (room_id, root_event_id, body, formatted_body);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn get_room_capabilities(room_id: String) -> Result<RoomCapabilities, String> {
+    let _ = room_id;
+    Ok(RoomCapabilities {
+        can_send_messages: true,
+        can_send_voice: true,
+        voice_unsupported_reason: None,
+        max_voice_duration_secs: None,
+    })
+}
+
+async fn emit_room_window(
+    app: &AppHandle,
+    state: &LocalState,
+    room_id: &str,
+    generation: u64,
+    limit: usize,
+) -> Result<(), String> {
+    let msgs = query_room_messages(room_id, None, limit).await?;
+    let (oldest, latest) = extract_id_bounds(&msgs);
+    let should_emit = {
+        let mut guard = state.open_room.lock().await;
+        if let Some(open) = guard.as_mut()
+            && open.room_id == room_id
+            && open.generation == generation
+        {
+            open.limit = limit;
+            open.oldest_raw_id = oldest;
+            open.latest_raw_id = latest;
+            true
+        } else {
+            false
+        }
+    };
+    if should_emit {
+        let items = msgs.into_iter().map(map_message).collect();
+        let _ = app.emit(
+            "timeline_items",
+            TimelineUpdateEvent {
+                room_id: room_id.to_owned(),
+                items,
+            },
+        );
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn paginate_back(
+    app: AppHandle,
+    state: State<'_, LocalState>,
+    room_id: String,
+) -> Result<bool, String> {
+    let (oldest_raw_id, current_limit, generation) = {
+        let guard = state.open_room.lock().await;
+        match guard.as_ref() {
+            Some(open) if open.room_id == room_id => {
+                (open.oldest_raw_id.clone(), open.limit, open.generation)
+            }
+            _ => return Err("room timeline is not open".to_owned()),
+        }
+    };
+
+    let older = query_room_messages(&room_id, oldest_raw_id.as_deref(), 40).await?;
+    if !older.is_empty() {
+        let new_limit = current_limit + older.len().max(40);
+        emit_room_window(&app, &state, &room_id, generation, new_limit).await?;
+        return Ok(false);
+    }
+
+    let mut seq_rx = state.messages_seq.subscribe();
+    let mut cmd = json!({
+        "cmd": "load_history",
+        "chat_id": room_id,
+    });
+    if let Some(ref bid) = oldest_raw_id {
+        cmd["before_id"] = json!(bid);
+    }
+
+    {
+        let mut guard = state.open_room.lock().await;
+        if let Some(open) = guard.as_mut()
+            && open.room_id == room_id
+            && open.generation == generation
+        {
+            open.limit = current_limit + 40;
+        }
+    }
+
+    engine::command_async(cmd).await?;
+
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(2500);
+    loop {
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
+            break;
+        }
+        let remaining = deadline - now;
+        if tokio::time::timeout(remaining, seq_rx.changed())
+            .await
+            .is_err()
+        {
+            break;
+        }
+        let check = query_room_messages(&room_id, oldest_raw_id.as_deref(), 40).await?;
+        if !check.is_empty() {
+            let new_limit = current_limit + check.len().max(40);
+            emit_room_window(&app, &state, &room_id, generation, new_limit).await?;
+            return Ok(false);
+        }
+    }
+
+    let after_wait = query_room_messages(&room_id, oldest_raw_id.as_deref(), 40).await?;
+    if !after_wait.is_empty() {
+        let new_limit = current_limit + after_wait.len().max(40);
+        emit_room_window(&app, &state, &room_id, generation, new_limit).await?;
+        Ok(false)
+    } else {
+        Ok(true)
+    }
+}
+
+#[tauri::command]
+pub async fn send_text(
+    state: State<'_, LocalState>,
+    room_id: String,
+    body: String,
+    formatted_body: Option<String>,
+    reply_to: Option<String>,
+) -> Result<(), String> {
+    let _ = formatted_body;
+    if body.trim().is_empty() {
+        return Ok(());
+    }
+    let client_id = state.next_client_id();
+    let mut cmd = json!({
+        "cmd": "send",
+        "chat_id": room_id,
+        "text": body,
+        "client_id": client_id,
+    });
+    if let Some(reply_id) = reply_to.filter(|s| !s.trim().is_empty()) {
+        cmd["reply_to"] = json!(strip_event_prefix(reply_id.trim()));
+    }
+    engine::command_async(cmd).await
+}
+
+#[tauri::command]
+pub async fn send_reaction(
+    room_id: String,
+    event_id: String,
+    key: String,
+) -> Result<bool, String> {
+    if key.trim().is_empty() {
+        return Err("reaction key cannot be empty".to_owned());
+    }
+    let raw_id = strip_event_prefix(event_id.trim()).to_owned();
+    let data = engine::query_async(json!({
+        "q": "message",
+        "chat_id": room_id,
+        "id": raw_id,
+    }))
+    .await?;
+    let msg: EngineMessage =
+        serde_json::from_value(data).map_err(|e| format!("invalid message payload: {e}"))?;
+    let already_mine = msg.reactions.iter().any(|r| r.key == key && r.mine);
+    let next_key = if already_mine { "" } else { key.as_str() };
+
+    engine::command_async(json!({
+        "cmd": "react",
+        "chat_id": room_id,
+        "id": raw_id,
+        "key": next_key,
+    }))
+    .await?;
+
+    Ok(!already_mine)
+}
+
+#[tauri::command]
+pub async fn edit_message(
+    room_id: String,
+    event_id: String,
+    body: String,
+    formatted_body: Option<String>,
+) -> Result<(), String> {
+    let _ = formatted_body;
+    if body.trim().is_empty() {
+        return Err("message body cannot be empty".to_owned());
+    }
+    let raw_id = strip_event_prefix(event_id.trim());
+    engine::command_async(json!({
+        "cmd": "edit",
+        "chat_id": room_id,
+        "id": raw_id,
+        "text": body,
+    }))
+    .await
+}
+
+#[tauri::command]
+pub async fn delete_message(room_id: String, event_id: String) -> Result<(), String> {
+    let raw_id = strip_event_prefix(event_id.trim());
+    engine::command_async(json!({
+        "cmd": "delete",
+        "chat_id": room_id,
+        "id": raw_id,
+    }))
+    .await
+}
+
+async fn query_media_file(q: serde_json::Value) -> Result<Vec<u8>, String> {
+    let data = engine::query_async(q).await?;
+    let info: EngineMediaPath =
+        serde_json::from_value(data).map_err(|e| format!("invalid media payload: {e}"))?;
+    if info.path.trim().is_empty() {
+        return Err("media not available".to_owned());
+    }
+    let bytes = tokio::fs::read(&info.path)
+        .await
+        .map_err(|e| format!("failed to read media file: {e}"))?;
+    if bytes.is_empty() {
+        return Err("media file is empty".to_owned());
+    }
+    Ok(bytes)
+}
+
+#[tauri::command]
+pub async fn fetch_media(
+    source: String,
+    mode: Option<String>,
+    width: Option<u32>,
+    height: Option<u32>,
+    crop: Option<bool>,
+) -> Result<Response, String> {
+    let _ = (width, height, crop);
+    let bytes = match decode_mxc_source(&source)? {
+        MediaSourceTarget::Avatar { chat_id } => {
+            query_media_file(json!({
+                "q": "avatar",
+                "chat_id": chat_id,
+            }))
+            .await?
+        }
+        MediaSourceTarget::Thumb { chat_id, msg_id } => {
+            query_media_file(json!({
+                "q": "media",
+                "chat_id": chat_id,
+                "id": msg_id,
+                "thumbnail": true,
+            }))
+            .await?
+        }
+        MediaSourceTarget::Media { chat_id, msg_id } => {
+            if mode.as_deref() == Some("thumbnail") {
+                match query_media_file(json!({
+                    "q": "media",
+                    "chat_id": chat_id,
+                    "id": msg_id,
+                    "thumbnail": true,
+                }))
+                .await
+                {
+                    Ok(data) => data,
+                    Err(_) => {
+                        query_media_file(json!({
+                            "q": "media",
+                            "chat_id": chat_id,
+                            "id": msg_id,
+                            "thumbnail": false,
+                        }))
+                        .await?
+                    }
+                }
+            } else {
+                query_media_file(json!({
+                    "q": "media",
+                    "chat_id": chat_id,
+                    "id": msg_id,
+                    "thumbnail": false,
+                }))
+                .await?
+            }
+        }
+    };
+    Ok(Response::new(bytes))
+}
+
+fn header_str(request: &Request<'_>, name: &str) -> Option<String> {
+    request
+        .headers()
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+fn sanitize_filename(name: &str) -> String {
+    let base = Path::new(name)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("attachment");
+    let cleaned: String = base
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if cleaned.trim_matches('.').is_empty() {
+        "attachment".to_owned()
+    } else {
+        cleaned
+    }
+}
+
+#[tauri::command]
+pub async fn send_media(
+    state: State<'_, LocalState>,
+    request: Request<'_>,
+) -> Result<(), String> {
+    let bytes = match request.body() {
+        InvokeBody::Raw(data) => data.clone(),
+        InvokeBody::Json(_) => return Err("expected raw binary upload body".to_owned()),
+    };
+
+    if bytes.is_empty() {
+        return Err("file is empty".to_owned());
+    }
+    if bytes.len() > MAX_UPLOAD_BYTES {
+        return Err("File exceeds the 24 MB limit.".to_owned());
+    }
+
+    let room_id = header_str(&request, "x-room-id")
+        .map(|s| percent_decode(&s))
+        .ok_or_else(|| "missing room id".to_owned())?;
+    let filename = header_str(&request, "x-filename")
+        .map(|s| percent_decode(&s))
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "attachment".to_owned());
+    let mime_raw = header_str(&request, "x-mime")
+        .map(|s| percent_decode(&s))
+        .unwrap_or_else(|| "application/octet-stream".to_owned());
+    let caption = header_str(&request, "x-caption")
+        .map(|s| percent_decode(&s))
+        .filter(|s| !s.trim().is_empty());
+    let reply_to = header_str(&request, "x-reply-to")
+        .map(|s| percent_decode(&s))
+        .filter(|s| !s.trim().is_empty());
+    let duration_ms = header_str(&request, "x-duration-ms").and_then(|s| s.parse::<u64>().ok());
+
+    let client_id = state.next_client_id();
+    let dir = upload_tmp_dir(&state.data_dir)?;
+    cleanup_stale_files(&dir);
+    let safe_name = sanitize_filename(&filename);
+    let file_path = dir.join(format!("{client_id}_{safe_name}"));
+    tokio::fs::write(&file_path, &bytes)
+        .await
+        .map_err(|e| format!("failed to stage upload: {e}"))?;
+
+    let mut cmd = json!({
+        "cmd": "send_media",
+        "chat_id": room_id,
+        "path": file_path.to_string_lossy(),
+        "mime": mime_raw,
+        "client_id": client_id,
+    });
+    if let Some(cap) = caption {
+        cmd["caption"] = json!(cap);
+    }
+    if let Some(dur) = duration_ms.filter(|d| *d > 0) {
+        cmd["duration_ms"] = json!(dur);
+    }
+    if let Some(reply_id) = reply_to {
+        cmd["reply_to"] = json!(strip_event_prefix(reply_id.trim()));
+    }
+
+    engine::command_async(cmd).await
+}
+
+fn voice_tmp_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("voice_tmp");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir)
+}
+
+fn resolve_voice_tmp_file(app: &AppHandle, file_path: &str) -> Result<PathBuf, String> {
+    let candidate = PathBuf::from(file_path)
+        .canonicalize()
+        .map_err(|_| "recorded voice file not found".to_owned())?;
+    if !candidate.is_file() {
+        return Err("invalid voice recording path".to_owned());
+    }
+
+    let voice_dir = voice_tmp_dir(app)?
+        .canonicalize()
+        .map_err(|e| format!("voice dir error: {e}"))?;
+    if candidate.starts_with(&voice_dir) {
+        return Ok(candidate);
+    }
+
+    if let Ok(cache_dir) = app.path().app_cache_dir()
+        && let Ok(canon_cache) = cache_dir.canonicalize()
+        && candidate.starts_with(&canon_cache)
+        && candidate
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with("voice_"))
+    {
+        return Ok(candidate);
+    }
+
+    Err("invalid voice recording path".to_owned())
+}
+
+#[tauri::command]
+pub async fn prepare_voice_recording(app: AppHandle) -> Result<String, String> {
+    let dir = voice_tmp_dir(&app)?;
+    cleanup_stale_files(&dir);
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let target = dir.join(format!("voice_{stamp}"));
+    target
+        .to_str()
+        .map(str::to_owned)
+        .ok_or_else(|| "invalid voice recording path".to_owned())
+}
+
+#[tauri::command]
+pub async fn discard_voice_note(app: AppHandle, file_path: String) -> Result<(), String> {
+    if let Ok(path) = resolve_voice_tmp_file(&app, &file_path) {
+        let _ = std::fs::remove_file(path);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn send_voice_note(
+    app: AppHandle,
+    state: State<'_, LocalState>,
+    room_id: String,
+    file_path: String,
+    duration_ms: u64,
+    reply_to: Option<String>,
+) -> Result<(), String> {
+    let path = resolve_voice_tmp_file(&app, &file_path)?;
+    let encode_path = path.clone();
+    let encoded_res =
+        tokio::task::spawn_blocking(move || encode_voice_file(&encode_path, duration_ms))
+            .await
+            .map_err(|e| format!("voice encoding task failed: {e}"))?;
+    let _ = std::fs::remove_file(&path);
+    let encoded = encoded_res?;
+
+    if encoded.bytes.is_empty() {
+        return Err("voice recording is empty".to_owned());
+    }
+    if encoded.bytes.len() > MAX_UPLOAD_BYTES {
+        return Err("voice recording exceeds the 24 MB limit".to_owned());
+    }
+
+    let client_id = state.next_client_id();
+    let dir = upload_tmp_dir(&state.data_dir)?;
+    cleanup_stale_files(&dir);
+    let ogg_path = dir.join(format!("{client_id}.ogg"));
+    tokio::fs::write(&ogg_path, &encoded.bytes)
+        .await
+        .map_err(|e| format!("failed to stage voice note: {e}"))?;
+
+    let mut cmd = json!({
+        "cmd": "send_media",
+        "chat_id": room_id,
+        "path": ogg_path.to_string_lossy(),
+        "mime": encoded.mime_type.as_ref(),
+        "voice": true,
+        "duration_ms": encoded.duration_ms,
+        "client_id": client_id,
+    });
+    if let Some(reply_id) = reply_to.filter(|s| !s.trim().is_empty()) {
+        cmd["reply_to"] = json!(strip_event_prefix(reply_id.trim()));
+    }
+
+    engine::command_async(cmd).await
+}
+
+#[tauri::command]
+pub async fn mark_read(state: State<'_, LocalState>, room_id: String) -> Result<(), String> {
+    let cached_id = {
+        let guard = state.open_room.lock().await;
+        guard
+            .as_ref()
+            .filter(|o| o.room_id == room_id)
+            .and_then(|o| o.latest_raw_id.clone())
+    };
+
+    let msg_id = match cached_id {
+        Some(id) if !id.trim().is_empty() => id,
+        _ => {
+            let data = engine::query_async(json!({
+                "q": "chat",
+                "chat_id": room_id,
+            }))
+            .await?;
+            let chat: EngineChat =
+                serde_json::from_value(data).map_err(|e| format!("invalid chat payload: {e}"))?;
+            chat.last_message_id
+        }
+    };
+
+    if msg_id.trim().is_empty() {
+        return Ok(());
+    }
+
+    engine::command_async(json!({
+        "cmd": "mark_read",
+        "chat_id": room_id,
+        "id": strip_event_prefix(msg_id.trim()),
+    }))
+    .await
+}
+
+#[tauri::command]
+pub async fn set_typing(room_id: String, typing: bool) -> Result<(), String> {
+    engine::command_async(json!({
+        "cmd": "typing",
+        "chat_id": room_id,
+        "active": typing,
+    }))
+    .await
+}
+
+#[tauri::command]
+pub async fn retry_send(room_id: String, local_echo_id: String) -> Result<bool, String> {
+    let trimmed = local_echo_id.trim();
+    if trimmed.is_empty() {
+        return Err("missing local echo id".to_owned());
+    }
+    engine::command_async(json!({
+        "cmd": "retry",
+        "chat_id": room_id,
+        "client_id": trimmed,
+    }))
+    .await?;
+    Ok(true)
+}
+
+#[tauri::command]
+pub async fn cancel_send(room_id: String, local_echo_id: String) -> Result<bool, String> {
+    let trimmed = local_echo_id.trim();
+    if trimmed.is_empty() {
+        return Err("missing local echo id".to_owned());
+    }
+    engine::command_async(json!({
+        "cmd": "cancel",
+        "chat_id": room_id,
+        "client_id": trimmed,
+    }))
+    .await?;
+    Ok(true)
+}
+
+#[tauri::command]
+pub async fn set_room_pinned(room_id: String, pinned: bool) -> Result<(), String> {
+    engine::command_async(json!({
+        "cmd": "set_chat",
+        "chat_id": room_id,
+        "pinned": pinned,
+    }))
+    .await
+}
+
+#[tauri::command]
+pub async fn set_room_archived(room_id: String, archived: bool) -> Result<(), String> {
+    engine::command_async(json!({
+        "cmd": "set_chat",
+        "chat_id": room_id,
+        "archived": archived,
+    }))
+    .await
+}
+
+#[tauri::command]
+pub async fn set_room_muted(room_id: String, muted: bool) -> Result<(), String> {
+    engine::command_async(json!({
+        "cmd": "set_chat",
+        "chat_id": room_id,
+        "muted": muted,
+    }))
+    .await
+}
+
+#[tauri::command]
+pub async fn search_messages(
+    state: State<'_, LocalState>,
+    query: String,
+    network: Option<Network>,
+    next_batch: Option<String>,
+) -> Result<SearchResponse, String> {
+    let _ = next_batch;
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Ok(SearchResponse {
+            hits: Vec::new(),
+            next_batch: None,
+        });
+    }
+
+    let data = engine::query_async(json!({
+        "q": "search",
+        "text": trimmed,
+        "limit": 50,
+    }))
+    .await?;
+
+    let raw_hits: Vec<EngineSearchHit> = if data.is_null() {
+        Vec::new()
+    } else {
+        serde_json::from_value(data).map_err(|e| format!("invalid search payload: {e}"))?
+    };
+
+    let avatar_cache = state.avatar_cache.read().await;
+    let hits = raw_hits
+        .into_iter()
+        .map(|h| {
+            let has_avatar = avatar_cache.get(&h.chat_id).copied();
+            map_search_hit(h, has_avatar)
+        })
+        .filter(|hit| network.is_none_or(|target| hit.network == target))
+        .collect();
+
+    Ok(SearchResponse {
+        hits,
+        next_batch: None,
+    })
+}
+
+#[tauri::command]
+pub async fn telegram_channel_opt_in(target: String) -> Result<String, String> {
+    let _ = target;
+    Ok("Telegram channels sync automatically.".to_owned())
+}
+
+#[tauri::command]
+pub async fn telegram_sync_chats() -> Result<String, String> {
+    Ok("Telegram chats sync automatically.".to_owned())
+}
+
+#[tauri::command]
+pub async fn get_folders(state: State<'_, LocalState>) -> Result<Vec<Folder>, String> {
+    let data_dir = state.data_dir.clone();
+    tokio::task::spawn_blocking(move || load_folders(&data_dir))
+        .await
+        .map_err(|e| format!("folders load task failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn save_folders(
+    state: State<'_, LocalState>,
+    folders: Vec<Folder>,
+) -> Result<(), String> {
+    let data_dir = state.data_dir.clone();
+    tokio::task::spawn_blocking(move || persist_folders(&data_dir, &folders))
+        .await
+        .map_err(|e| format!("folders save task failed: {e}"))?
+}

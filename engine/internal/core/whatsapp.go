@@ -2,12 +2,22 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
+	"time"
 
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/proto/waHistorySync"
+	"go.mau.fi/whatsmeow/proto/waWeb"
+	waStore "go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/store/sqlstore"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
@@ -17,9 +27,13 @@ import (
 )
 
 type waManager struct {
-	ctx    context.Context
-	cancel context.CancelFunc
-	emit   func(any)
+	ctx     context.Context
+	cancel  context.CancelFunc
+	dataDir string
+	store   *Store
+	batcher *eventBatcher
+	typing  *typingTracker
+	emit    func(any)
 
 	container *sqlstore.Container
 
@@ -27,14 +41,17 @@ type waManager struct {
 	client      *whatsmeow.Client
 	state       string
 	jid         string
+	pushName    string
 	loginCancel context.CancelFunc
 	stopped     bool
 	groupNames  map[string]string
 	wg          sync.WaitGroup
 }
 
-func newWAManager(parentCtx context.Context, dataDir string, emit func(any)) (*waManager, error) {
+func newWAManager(parentCtx context.Context, dataDir string, store *Store, batcher *eventBatcher, typing *typingTracker, emit func(any)) (*waManager, error) {
 	ctx, cancel := context.WithCancel(parentCtx)
+	waStore.DeviceProps.HistorySyncConfig.FullSyncDaysLimit = proto.Uint32(90)
+
 	dbPath := filepath.Join(dataDir, "whatsapp.db")
 	dsn := fmt.Sprintf("file:%s?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)", filepath.ToSlash(dbPath))
 	container, err := sqlstore.New(ctx, "sqlite", dsn, waLog.Noop)
@@ -52,6 +69,10 @@ func newWAManager(parentCtx context.Context, dataDir string, emit func(any)) (*w
 	w := &waManager{
 		ctx:        ctx,
 		cancel:     cancel,
+		dataDir:    dataDir,
+		store:      store,
+		batcher:    batcher,
+		typing:     typing,
 		emit:       emit,
 		container:  container,
 		state:      "logged_out",
@@ -62,17 +83,22 @@ func newWAManager(parentCtx context.Context, dataDir string, emit func(any)) (*w
 	w.client = client
 
 	if device.ID != nil {
+		jid := device.ID.ToNonAD().String()
 		w.state = "connecting"
-		w.jid = device.ID.ToNonAD().String()
+		w.jid = jid
+		w.pushName = device.PushName
+		_ = store.SetAccount(NetworkWhatsApp, "connecting", jid, device.PushName)
 		w.emitState()
 		w.wg.Add(1)
 		go func() {
 			defer w.wg.Done()
 			if err := client.Connect(); err != nil && ctx.Err() == nil {
 				w.setState("logged_out", "")
-				w.emit(EventError{Type: "error", Network: "whatsapp", Message: err.Error()})
+				w.emit(EventError{Type: "error", Network: NetworkWhatsApp, Message: err.Error()})
 			}
 		}()
+	} else {
+		_ = store.SetAccount(NetworkWhatsApp, "logged_out", "", "")
 	}
 
 	return w, nil
@@ -82,7 +108,20 @@ func (w *waManager) setState(state, jid string) {
 	w.mu.Lock()
 	w.state = state
 	w.jid = jid
+	cli := w.client
+	pushName := w.pushName
+	if cli != nil && cli.Store != nil && cli.Store.PushName != "" {
+		pushName = cli.Store.PushName
+		w.pushName = pushName
+	}
+	if state == "logged_out" {
+		pushName = ""
+		w.pushName = ""
+	}
 	w.mu.Unlock()
+	if w.store != nil {
+		_ = w.store.SetAccount(NetworkWhatsApp, state, jid, pushName)
+	}
 	w.emit(EventWAState{Type: "wa_state", State: state, JID: jid})
 }
 
@@ -92,6 +131,28 @@ func (w *waManager) emitState() {
 	jid := w.jid
 	w.mu.Unlock()
 	w.emit(EventWAState{Type: "wa_state", State: state, JID: jid})
+}
+
+func (w *waManager) accountInfo() AccountInfo {
+	w.mu.Lock()
+	state := w.state
+	jid := w.jid
+	name := w.pushName
+	cli := w.client
+	if cli != nil && cli.Store != nil && cli.Store.PushName != "" {
+		name = cli.Store.PushName
+	}
+	w.mu.Unlock()
+	if state == "logged_out" {
+		jid = ""
+		name = ""
+	}
+	return AccountInfo{
+		Network: NetworkWhatsApp,
+		State:   state,
+		ID:      jid,
+		Name:    name,
+	}
 }
 
 func (w *waManager) login() {
@@ -104,22 +165,18 @@ func (w *waManager) login() {
 	if cli != nil && cli.Store != nil && cli.Store.ID != nil {
 		jid := cli.Store.ID.ToNonAD().String()
 		if cli.IsConnected() {
-			w.state = "connected"
-			w.jid = jid
 			w.mu.Unlock()
-			w.emit(EventWAState{Type: "wa_state", State: "connected", JID: jid})
+			w.setState("connected", jid)
 			return
 		}
-		w.state = "connecting"
-		w.jid = jid
 		w.mu.Unlock()
-		w.emit(EventWAState{Type: "wa_state", State: "connecting", JID: jid})
+		w.setState("connecting", jid)
 		w.wg.Add(1)
 		go func() {
 			defer w.wg.Done()
 			if err := cli.Connect(); err != nil && w.ctx.Err() == nil {
 				w.setState("logged_out", "")
-				w.emit(EventError{Type: "error", Network: "whatsapp", Message: err.Error()})
+				w.emit(EventError{Type: "error", Network: NetworkWhatsApp, Message: err.Error()})
 			}
 		}()
 		return
@@ -142,12 +199,10 @@ func (w *waManager) login() {
 	}
 	loginCtx, cancel := context.WithCancel(w.ctx)
 	w.loginCancel = cancel
-	w.state = "pairing"
-	w.jid = ""
 	cli = w.client
 	w.mu.Unlock()
 
-	w.emit(EventWAState{Type: "wa_state", State: "pairing", JID: ""})
+	w.setState("pairing", "")
 
 	w.wg.Add(1)
 	go func() {
@@ -158,14 +213,14 @@ func (w *waManager) login() {
 		if err != nil {
 			if loginCtx.Err() == nil {
 				w.setState("logged_out", "")
-				w.emit(EventError{Type: "error", Network: "whatsapp", Message: err.Error()})
+				w.emit(EventError{Type: "error", Network: NetworkWhatsApp, Message: err.Error()})
 			}
 			return
 		}
 		if err := cli.Connect(); err != nil {
 			if loginCtx.Err() == nil {
 				w.setState("logged_out", "")
-				w.emit(EventError{Type: "error", Network: "whatsapp", Message: err.Error()})
+				w.emit(EventError{Type: "error", Network: NetworkWhatsApp, Message: err.Error()})
 			}
 			return
 		}
@@ -184,19 +239,19 @@ func (w *waManager) login() {
 			case item == whatsmeow.QRChannelTimeout:
 				cli.Disconnect()
 				w.setState("logged_out", "")
-				w.emit(EventError{Type: "error", Network: "whatsapp", Message: "QR pairing timed out"})
+				w.emit(EventError{Type: "error", Network: NetworkWhatsApp, Message: "QR pairing timed out"})
 				return
 			case item.Event == "error":
 				cli.Disconnect()
 				w.setState("logged_out", "")
 				if item.Error != nil {
-					w.emit(EventError{Type: "error", Network: "whatsapp", Message: item.Error.Error()})
+					w.emit(EventError{Type: "error", Network: NetworkWhatsApp, Message: item.Error.Error()})
 				}
 				return
 			default:
 				cli.Disconnect()
 				w.setState("logged_out", "")
-				w.emit(EventError{Type: "error", Network: "whatsapp", Message: fmt.Sprintf("pairing ended: %s", item.Event)})
+				w.emit(EventError{Type: "error", Network: NetworkWhatsApp, Message: fmt.Sprintf("pairing ended: %s", item.Event)})
 				return
 			}
 		}
@@ -243,40 +298,669 @@ func (w *waManager) logout() {
 		w.mu.Lock()
 		if !w.stopped {
 			w.resetClientLocked()
-			w.state = "logged_out"
-			w.jid = ""
 		}
 		w.mu.Unlock()
 
 		if w.ctx.Err() == nil {
-			w.emit(EventWAState{Type: "wa_state", State: "logged_out", JID: ""})
+			w.setState("logged_out", "")
 		}
 	}()
 }
 
-func (w *waManager) send(chatID, text string) {
-	w.wg.Add(1)
-	go func() {
-		defer w.wg.Done()
-		jid, err := types.ParseJID(chatID)
-		if err != nil {
-			w.emit(EventError{Type: "error", Network: "whatsapp", Message: fmt.Sprintf("invalid chat_id %q: %v", chatID, err)})
-			return
+func (w *waManager) connectedClient() (*whatsmeow.Client, error) {
+	w.mu.Lock()
+	cli := w.client
+	w.mu.Unlock()
+	if cli == nil || cli.Store == nil || cli.Store.ID == nil || !cli.IsConnected() {
+		return nil, errors.New("whatsapp is not connected")
+	}
+	return cli, nil
+}
+
+func (w *waManager) isSkippedJID(jid types.JID) bool {
+	if jid.IsEmpty() {
+		return true
+	}
+	if jid == types.StatusBroadcastJID || jid.IsBroadcastList() {
+		return true
+	}
+	if jid.Server == types.NewsletterServer || jid.Server == types.BroadcastServer {
+		return true
+	}
+	return false
+}
+
+func (w *waManager) canonicalChatJID(ctx context.Context, cli *whatsmeow.Client, chatJID, altJID types.JID) types.JID {
+	chatJID = chatJID.ToNonAD()
+	if chatJID.Server == types.HiddenUserServer {
+		if !altJID.IsEmpty() && altJID.ToNonAD().Server == types.DefaultUserServer {
+			pn := altJID.ToNonAD()
+			if cli != nil {
+				cli.StoreLIDPNMapping(ctx, chatJID, pn)
+			}
+			w.mergeLIDChat(chatJID, pn)
+			return pn
 		}
+		if cli != nil && cli.Store != nil && cli.Store.LIDs != nil {
+			if pn, err := cli.Store.LIDs.GetPNForLID(ctx, chatJID); err == nil && !pn.IsEmpty() {
+				pn = pn.ToNonAD()
+				w.mergeLIDChat(chatJID, pn)
+				return pn
+			}
+		}
+	} else if chatJID.Server == types.DefaultUserServer && !altJID.IsEmpty() && altJID.ToNonAD().Server == types.HiddenUserServer {
+		lid := altJID.ToNonAD()
+		if cli != nil {
+			cli.StoreLIDPNMapping(ctx, lid, chatJID)
+		}
+		w.mergeLIDChat(lid, chatJID)
+	}
+	return chatJID
+}
+
+func (w *waManager) mergeLIDChat(lid, pn types.JID) {
+	if w.store == nil {
+		return
+	}
+	oldID := FormatWAChatID(lid)
+	newID := FormatWAChatID(pn)
+	if merged, err := w.store.MergeWAChat(oldID, newID); err == nil && merged {
+		w.batcher.markChat(newID)
+		w.batcher.markChat(oldID)
+	}
+}
+
+func (w *waManager) resolveSendTargetJID(ctx context.Context, cli *whatsmeow.Client, chatID string) (types.JID, string, error) {
+	parsed, err := ParseChatID(chatID)
+	if err != nil {
+		return types.EmptyJID, "", err
+	}
+	if parsed.Network != NetworkWhatsApp {
+		return types.EmptyJID, "", fmt.Errorf("not a whatsapp chat_id: %s", chatID)
+	}
+	jid := w.canonicalChatJID(ctx, cli, parsed.WAJID, types.EmptyJID)
+	return jid, FormatWAChatID(jid), nil
+}
+
+func (w *waManager) buildReplyContextInfo(chatID, replyToID string) *waE2E.ContextInfo {
+	if replyToID == "" || w.store == nil {
+		return nil
+	}
+	quoted, ok, err := w.store.GetMessage(chatID, replyToID)
+	if err != nil || !ok {
+		return &waE2E.ContextInfo{
+			StanzaID: proto.String(replyToID),
+		}
+	}
+	participant := quoted.SenderID
+	if quoted.FromMe {
 		w.mu.Lock()
 		cli := w.client
 		w.mu.Unlock()
-		if cli == nil || cli.Store == nil || cli.Store.ID == nil || !cli.IsConnected() {
-			w.emit(EventError{Type: "error", Network: "whatsapp", Message: "whatsapp is not connected"})
-			return
+		if cli != nil && cli.Store != nil && cli.Store.ID != nil {
+			participant = cli.Store.ID.ToNonAD().String()
 		}
-		_, err = cli.SendMessage(w.ctx, jid, &waE2E.Message{
+	}
+	preview := BuildPreviewText(quoted.Kind, quoted.Text)
+	ci := &waE2E.ContextInfo{
+		StanzaID: proto.String(replyToID),
+		QuotedMessage: &waE2E.Message{
+			Conversation: proto.String(preview),
+		},
+	}
+	if participant != "" {
+		ci.Participant = proto.String(participant)
+	}
+	return ci
+}
+
+func (w *waManager) SendText(chatID, text, replyTo, clientID string) (string, int64, int64, error) {
+	cli, err := w.connectedClient()
+	if err != nil {
+		return "", 0, 0, err
+	}
+	jid, canonicalID, err := w.resolveSendTargetJID(w.ctx, cli, chatID)
+	if err != nil {
+		return "", 0, 0, err
+	}
+	var msg *waE2E.Message
+	if ci := w.buildReplyContextInfo(canonicalID, replyTo); ci != nil {
+		msg = &waE2E.Message{
+			ExtendedTextMessage: &waE2E.ExtendedTextMessage{
+				Text:        proto.String(text),
+				ContextInfo: ci,
+			},
+		}
+	} else {
+		msg = &waE2E.Message{
 			Conversation: proto.String(text),
-		})
-		if err != nil && w.ctx.Err() == nil {
-			w.emit(EventError{Type: "error", Network: "whatsapp", Message: err.Error()})
 		}
-	}()
+	}
+	resp, err := cli.SendMessage(w.ctx, jid, msg)
+	if err != nil {
+		return "", 0, 0, err
+	}
+	ts := resp.Timestamp.UnixMilli()
+	if ts <= 0 {
+		ts = time.Now().UnixMilli()
+	}
+	return resp.ID, ts, 0, nil
+}
+
+func (w *waManager) SendMedia(chatID, path, mime, caption string, voice bool, durationMS int64, replyTo, clientID string) (string, int64, int64, string, error) {
+	cli, err := w.connectedClient()
+	if err != nil {
+		return "", 0, 0, "", err
+	}
+	jid, canonicalID, err := w.resolveSendTargetJID(w.ctx, cli, chatID)
+	if err != nil {
+		return "", 0, 0, "", err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", 0, 0, "", err
+	}
+	ci := w.buildReplyContextInfo(canonicalID, replyTo)
+	var waMsg *waE2E.Message
+	effectiveMime := mime
+	switch {
+	case voice:
+		if effectiveMime == "" || !strings.Contains(effectiveMime, "opus") {
+			effectiveMime = "audio/ogg; codecs=opus"
+		}
+		up, uerr := cli.Upload(w.ctx, data, whatsmeow.MediaAudio)
+		if uerr != nil {
+			return "", 0, 0, "", uerr
+		}
+		secs := uint32(durationMS / 1000)
+		waMsg = &waE2E.Message{
+			AudioMessage: &waE2E.AudioMessage{
+				URL:           &up.URL,
+				DirectPath:    &up.DirectPath,
+				MediaKey:      up.MediaKey,
+				FileEncSHA256: up.FileEncSHA256,
+				FileSHA256:    up.FileSHA256,
+				FileLength:    &up.FileLength,
+				Mimetype:      proto.String(effectiveMime),
+				PTT:           proto.Bool(true),
+				Seconds:       proto.Uint32(secs),
+				ContextInfo:   ci,
+			},
+		}
+	case strings.HasPrefix(mime, "image/"):
+		up, uerr := cli.Upload(w.ctx, data, whatsmeow.MediaImage)
+		if uerr != nil {
+			return "", 0, 0, "", uerr
+		}
+		var capPtr *string
+		if caption != "" {
+			capPtr = proto.String(caption)
+		}
+		waMsg = &waE2E.Message{
+			ImageMessage: &waE2E.ImageMessage{
+				URL:           &up.URL,
+				DirectPath:    &up.DirectPath,
+				MediaKey:      up.MediaKey,
+				FileEncSHA256: up.FileEncSHA256,
+				FileSHA256:    up.FileSHA256,
+				FileLength:    &up.FileLength,
+				Mimetype:      proto.String(effectiveMime),
+				Caption:       capPtr,
+				ContextInfo:   ci,
+			},
+		}
+	case strings.HasPrefix(mime, "video/"):
+		up, uerr := cli.Upload(w.ctx, data, whatsmeow.MediaVideo)
+		if uerr != nil {
+			return "", 0, 0, "", uerr
+		}
+		var capPtr *string
+		if caption != "" {
+			capPtr = proto.String(caption)
+		}
+		secs := uint32(durationMS / 1000)
+		waMsg = &waE2E.Message{
+			VideoMessage: &waE2E.VideoMessage{
+				URL:              &up.URL,
+				DirectPath:       &up.DirectPath,
+				MediaKey:         up.MediaKey,
+				FileEncSHA256:    up.FileEncSHA256,
+				FileSHA256:       up.FileSHA256,
+				FileLength:       &up.FileLength,
+				Mimetype:         proto.String(effectiveMime),
+				Caption:          capPtr,
+				Seconds:          proto.Uint32(secs),
+				StreamingSidecar: up.StreamingSidecar,
+				ContextInfo:      ci,
+			},
+		}
+	case strings.HasPrefix(mime, "audio/"):
+		up, uerr := cli.Upload(w.ctx, data, whatsmeow.MediaAudio)
+		if uerr != nil {
+			return "", 0, 0, "", uerr
+		}
+		secs := uint32(durationMS / 1000)
+		waMsg = &waE2E.Message{
+			AudioMessage: &waE2E.AudioMessage{
+				URL:           &up.URL,
+				DirectPath:    &up.DirectPath,
+				MediaKey:      up.MediaKey,
+				FileEncSHA256: up.FileEncSHA256,
+				FileSHA256:    up.FileSHA256,
+				FileLength:    &up.FileLength,
+				Mimetype:      proto.String(effectiveMime),
+				PTT:           proto.Bool(false),
+				Seconds:       proto.Uint32(secs),
+				ContextInfo:   ci,
+			},
+		}
+	default:
+		up, uerr := cli.Upload(w.ctx, data, whatsmeow.MediaDocument)
+		if uerr != nil {
+			return "", 0, 0, "", uerr
+		}
+		filename := filepath.Base(path)
+		var capPtr *string
+		if caption != "" {
+			capPtr = proto.String(caption)
+		}
+		waMsg = &waE2E.Message{
+			DocumentMessage: &waE2E.DocumentMessage{
+				URL:           &up.URL,
+				DirectPath:    &up.DirectPath,
+				MediaKey:      up.MediaKey,
+				FileEncSHA256: up.FileEncSHA256,
+				FileSHA256:    up.FileSHA256,
+				FileLength:    &up.FileLength,
+				Mimetype:      proto.String(effectiveMime),
+				FileName:      proto.String(filename),
+				Title:         proto.String(filename),
+				Caption:       capPtr,
+				ContextInfo:   ci,
+			},
+		}
+	}
+
+	resp, err := cli.SendMessage(w.ctx, jid, waMsg)
+	if err != nil {
+		return "", 0, 0, "", err
+	}
+	ts := resp.Timestamp.UnixMilli()
+	if ts <= 0 {
+		ts = time.Now().UnixMilli()
+	}
+	cachedPath, _ := writeMediaCache(w.dataDir, canonicalID, resp.ID, false, effectiveMime, data)
+	if metaBytes, merr := proto.Marshal(waMsg); merr == nil {
+		_ = w.store.UpdateMessageMediaMeta(canonicalID, resp.ID, metaBytes)
+	}
+	return resp.ID, ts, 0, cachedPath, nil
+}
+
+func (w *waManager) React(chatID, msgID, key string) error {
+	cli, err := w.connectedClient()
+	if err != nil {
+		return err
+	}
+	jid, canonicalID, err := w.resolveSendTargetJID(w.ctx, cli, chatID)
+	if err != nil {
+		return err
+	}
+	var senderJID types.JID
+	if msg, ok, _ := w.store.GetMessage(canonicalID, msgID); ok && !msg.FromMe && msg.SenderID != "" {
+		if parsedSender, perr := types.ParseJID(msg.SenderID); perr == nil {
+			senderJID = parsedSender
+		}
+	}
+	ownID := ""
+	if cli.Store != nil && cli.Store.ID != nil {
+		ownID = cli.Store.ID.ToNonAD().String()
+	}
+	_ = w.store.SetWAReaction(canonicalID, msgID, ownID, key, true)
+	w.batcher.markMessage(canonicalID, msgID)
+
+	_, err = cli.SendMessage(w.ctx, jid, cli.BuildReaction(jid, senderJID, msgID, key))
+	return err
+}
+
+func (w *waManager) Edit(chatID, msgID, text string) error {
+	cli, err := w.connectedClient()
+	if err != nil {
+		return err
+	}
+	jid, canonicalID, err := w.resolveSendTargetJID(w.ctx, cli, chatID)
+	if err != nil {
+		return err
+	}
+	msg, ok, err := w.store.GetMessage(canonicalID, msgID)
+	if err != nil {
+		return err
+	}
+	if ok && !msg.FromMe {
+		return errors.New("can only edit own messages")
+	}
+	_, err = cli.SendMessage(w.ctx, jid, cli.BuildEdit(jid, msgID, &waE2E.Message{
+		Conversation: proto.String(text),
+	}))
+	if err != nil {
+		return err
+	}
+	if changed, _ := w.store.EditMessage(canonicalID, msgID, text); changed {
+		w.batcher.markMessage(canonicalID, msgID)
+		w.batcher.markChat(canonicalID)
+	}
+	return nil
+}
+
+func (w *waManager) Delete(chatID, msgID string) error {
+	cli, err := w.connectedClient()
+	if err != nil {
+		return err
+	}
+	jid, canonicalID, err := w.resolveSendTargetJID(w.ctx, cli, chatID)
+	if err != nil {
+		return err
+	}
+	var senderJID types.JID
+	if msg, ok, _ := w.store.GetMessage(canonicalID, msgID); ok && !msg.FromMe && msg.SenderID != "" {
+		if parsedSender, perr := types.ParseJID(msg.SenderID); perr == nil {
+			senderJID = parsedSender
+		}
+	}
+	_, err = cli.SendMessage(w.ctx, jid, cli.BuildRevoke(jid, senderJID, msgID))
+	if err != nil {
+		return err
+	}
+	if changed, _ := w.store.DeleteMessage(canonicalID, msgID); changed {
+		w.batcher.markMessage(canonicalID, msgID)
+		w.batcher.markChat(canonicalID)
+	}
+	return nil
+}
+
+func (w *waManager) MarkRead(chatID, upToID string) error {
+	parsed, err := ParseChatID(chatID)
+	if err != nil {
+		return err
+	}
+	canonicalID := parsed.Raw
+	if cli, cerr := w.connectedClient(); cerr == nil {
+		_, canonicalID, _ = w.resolveSendTargetJID(w.ctx, cli, chatID)
+	}
+	_, unreadMsgs, err := w.store.MarkChatRead(canonicalID, upToID)
+	if err != nil {
+		return err
+	}
+	w.batcher.markChat(canonicalID)
+
+	cli, err := w.connectedClient()
+	if err != nil {
+		return nil
+	}
+	jid := parsed.WAJID
+	if len(unreadMsgs) == 0 && upToID != "" {
+		var senderJID types.JID
+		var ts = time.Now()
+		if m, ok, _ := w.store.GetMessage(canonicalID, upToID); ok && !m.FromMe {
+			if m.SenderID != "" {
+				senderJID, _ = types.ParseJID(m.SenderID)
+			}
+			if m.TS > 0 {
+				ts = time.UnixMilli(m.TS)
+			}
+			_ = cli.MarkRead(w.ctx, []types.MessageID{upToID}, ts, jid, senderJID)
+		}
+		return nil
+	}
+
+	bySender := make(map[string][]types.MessageID)
+	latestTS := make(map[string]time.Time)
+	for _, im := range unreadMsgs {
+		bySender[im.SenderID] = append(bySender[im.SenderID], im.ID)
+		ts := time.UnixMilli(im.TS)
+		if ts.After(latestTS[im.SenderID]) {
+			latestTS[im.SenderID] = ts
+		}
+	}
+	for senderStr, ids := range bySender {
+		var senderJID types.JID
+		if senderStr != "" {
+			senderJID, _ = types.ParseJID(senderStr)
+		}
+		ts := latestTS[senderStr]
+		if ts.IsZero() {
+			ts = time.Now()
+		}
+		if err := cli.MarkRead(w.ctx, ids, ts, jid, senderJID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (w *waManager) Typing(chatID string, active bool) error {
+	cli, err := w.connectedClient()
+	if err != nil {
+		return err
+	}
+	jid, _, err := w.resolveSendTargetJID(w.ctx, cli, chatID)
+	if err != nil {
+		return err
+	}
+	presence := types.ChatPresencePaused
+	if active {
+		presence = types.ChatPresenceComposing
+	}
+	return cli.SendChatPresence(w.ctx, jid, presence, types.ChatPresenceMediaText)
+}
+
+func (w *waManager) LoadHistory(chatID, beforeID string) error {
+	cli, err := w.connectedClient()
+	if err != nil {
+		return err
+	}
+	jid, canonicalID, err := w.resolveSendTargetJID(w.ctx, cli, chatID)
+	if err != nil {
+		return err
+	}
+	id, _, fromMe, tsMS, found, err := w.store.GetOldestMessageInfo(canonicalID, beforeID)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return errors.New("no anchor message in chat for history request")
+	}
+	if cli.Store == nil || cli.Store.ID == nil {
+		return errors.New("whatsapp device id missing")
+	}
+	ownJID := cli.Store.ID.ToNonAD()
+	info := &types.MessageInfo{
+		MessageSource: types.MessageSource{
+			Chat:     jid,
+			IsFromMe: fromMe,
+			IsGroup:  jid.Server == types.GroupServer,
+		},
+		ID:        id,
+		Timestamp: time.UnixMilli(tsMS),
+	}
+	req := cli.BuildHistorySyncRequest(info, 50)
+	_, err = cli.SendMessage(w.ctx, ownJID, req, whatsmeow.SendRequestExtra{Peer: true})
+	return err
+}
+
+func (w *waManager) downloadMedia(chatID, msgID string, thumbnail bool) (string, string, error) {
+	meta, ok, err := w.store.GetMessageMediaMeta(chatID, msgID)
+	if err != nil {
+		return "", "", err
+	}
+	if !ok {
+		return "", "", errors.New("message not found")
+	}
+	if thumbnail && meta.ThumbPath != "" {
+		if _, serr := os.Stat(meta.ThumbPath); serr == nil {
+			return meta.ThumbPath, meta.ThumbMime, nil
+		}
+	}
+	if !thumbnail && meta.MediaPath != "" {
+		if _, serr := os.Stat(meta.MediaPath); serr == nil {
+			return meta.MediaPath, meta.MediaMime, nil
+		}
+	}
+	if len(meta.MediaMeta) == 0 {
+		return "", "", errors.New("message has no downloadable media")
+	}
+	var waMsg waE2E.Message
+	if err := proto.Unmarshal(meta.MediaMeta, &waMsg); err != nil {
+		return "", "", fmt.Errorf("decode media metadata: %w", err)
+	}
+
+	if thumbnail {
+		data, mime, err := w.extractOrDownloadThumbnail(&waMsg)
+		if err != nil {
+			return "", "", err
+		}
+		path, err := writeMediaCache(w.dataDir, chatID, msgID, true, mime, data)
+		if err != nil {
+			return "", "", err
+		}
+		_ = w.store.SaveMessageMediaCache(chatID, msgID, true, path, mime)
+		return path, mime, nil
+	}
+
+	cli, err := w.connectedClient()
+	if err != nil {
+		return "", "", err
+	}
+	data, err := cli.DownloadAny(w.ctx, &waMsg)
+	if err != nil {
+		return "", "", err
+	}
+	mime := ""
+	if meta.Media != nil && meta.Media.Mime != "" {
+		mime = meta.Media.Mime
+	}
+	if mime == "" {
+		mime = "application/octet-stream"
+	}
+	path, err := writeMediaCache(w.dataDir, chatID, msgID, false, mime, data)
+	if err != nil {
+		return "", "", err
+	}
+	_ = w.store.SaveMessageMediaCache(chatID, msgID, false, path, mime)
+	return path, mime, nil
+}
+
+func (w *waManager) extractOrDownloadThumbnail(msg *waE2E.Message) ([]byte, string, error) {
+	switch {
+	case msg.ImageMessage != nil:
+		if len(msg.ImageMessage.GetJPEGThumbnail()) > 0 {
+			return msg.ImageMessage.GetJPEGThumbnail(), "image/jpeg", nil
+		}
+		if msg.ImageMessage.GetThumbnailDirectPath() != "" {
+			cli, err := w.connectedClient()
+			if err != nil {
+				return nil, "", err
+			}
+			b, err := cli.DownloadThumbnail(w.ctx, msg.ImageMessage)
+			return b, "image/jpeg", err
+		}
+	case msg.VideoMessage != nil:
+		if len(msg.VideoMessage.GetJPEGThumbnail()) > 0 {
+			return msg.VideoMessage.GetJPEGThumbnail(), "image/jpeg", nil
+		}
+		if msg.VideoMessage.GetThumbnailDirectPath() != "" {
+			cli, err := w.connectedClient()
+			if err != nil {
+				return nil, "", err
+			}
+			b, err := cli.DownloadThumbnail(w.ctx, msg.VideoMessage)
+			return b, "image/jpeg", err
+		}
+	case msg.DocumentMessage != nil:
+		if len(msg.DocumentMessage.GetJPEGThumbnail()) > 0 {
+			return msg.DocumentMessage.GetJPEGThumbnail(), "image/jpeg", nil
+		}
+		if msg.DocumentMessage.GetThumbnailDirectPath() != "" {
+			cli, err := w.connectedClient()
+			if err != nil {
+				return nil, "", err
+			}
+			b, err := cli.DownloadThumbnail(w.ctx, msg.DocumentMessage)
+			return b, "image/jpeg", err
+		}
+	case msg.StickerMessage != nil:
+		if len(msg.StickerMessage.GetPngThumbnail()) > 0 {
+			return msg.StickerMessage.GetPngThumbnail(), "image/png", nil
+		}
+	}
+	return nil, "", errors.New("thumbnail unavailable")
+}
+
+func (w *waManager) downloadAvatar(chatID string) (string, string, error) {
+	path, mime, _, hasAvatar, err := w.store.GetChatAvatar(chatID)
+	if err != nil {
+		return "", "", err
+	}
+	if path != "" {
+		if _, serr := os.Stat(path); serr == nil {
+			return path, mime, nil
+		}
+	}
+	if !hasAvatar && path == "" {
+		return "", "", nil
+	}
+
+	cli, err := w.connectedClient()
+	if err != nil {
+		return "", "", err
+	}
+	jid, canonicalID, err := w.resolveSendTargetJID(w.ctx, cli, chatID)
+	if err != nil {
+		return "", "", err
+	}
+	info, err := cli.GetProfilePictureInfo(w.ctx, jid, &whatsmeow.GetProfilePictureParams{Preview: true})
+	if err != nil {
+		if errors.Is(err, whatsmeow.ErrProfilePictureNotSet) || errors.Is(err, whatsmeow.ErrProfilePictureUnauthorized) {
+			_ = w.store.SetChatAvatar(canonicalID, "", "", "", false)
+			w.batcher.markChat(canonicalID)
+			return "", "", nil
+		}
+		return "", "", err
+	}
+	if info == nil || info.URL == "" {
+		_ = w.store.SetChatAvatar(canonicalID, "", "", "", false)
+		return "", "", nil
+	}
+
+	req, err := http.NewRequestWithContext(w.ctx, http.MethodGet, info.URL, nil)
+	if err != nil {
+		return "", "", err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "", "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		_ = w.store.SetChatAvatar(canonicalID, "", "", "", false)
+		return "", "", nil
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", "", fmt.Errorf("avatar http %d", resp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
+	if err != nil {
+		return "", "", err
+	}
+	contentType := resp.Header.Get("Content-Type")
+	if contentType == "" {
+		contentType = "image/jpeg"
+	}
+	avatarPath, err := writeAvatarCache(w.dataDir, canonicalID, contentType, data)
+	if err != nil {
+		return "", "", err
+	}
+	_ = w.store.SetChatAvatar(canonicalID, avatarPath, contentType, info.ID, true)
+	return avatarPath, contentType, nil
 }
 
 func (w *waManager) handleEvent(raw any) {
@@ -290,6 +974,11 @@ func (w *waManager) handleEvent(raw any) {
 			jid = cli.Store.ID.ToNonAD().String()
 		}
 		w.setState("connected", jid)
+		w.wg.Add(1)
+		go func() {
+			defer w.wg.Done()
+			w.syncJoinedGroups()
+		}()
 	case *events.Disconnected:
 		w.mu.Lock()
 		stopped := w.stopped
@@ -322,51 +1011,730 @@ func (w *waManager) handleEvent(raw any) {
 		w.mu.Lock()
 		if !w.stopped {
 			w.resetClientLocked()
-			w.state = "logged_out"
-			w.jid = ""
 		}
 		w.mu.Unlock()
-		w.emit(EventWAState{Type: "wa_state", State: "logged_out", JID: ""})
+		w.setState("logged_out", "")
+	case *events.HistorySync:
+		w.handleHistorySync(evt)
 	case *events.Message:
-		w.handleMessage(evt)
+		w.handleMessage(evt, true, 0)
+	case *events.Receipt:
+		w.handleReceipt(evt)
+	case *events.ChatPresence:
+		w.handleChatPresence(evt)
+	case *events.PushName:
+		w.handlePushName(evt)
+	case *events.Contact:
+		w.handleContact(evt)
+	case *events.Pin:
+		w.handlePin(evt)
+	case *events.Archive:
+		w.handleArchive(evt)
+	case *events.Mute:
+		w.handleMute(evt)
+	case *events.MarkChatAsRead:
+		w.handleMarkChatAsRead(evt)
+	case *events.DeleteForMe:
+		w.handleDeleteForMe(evt)
+	case *events.GroupInfo:
+		w.handleGroupInfo(evt)
+	case *events.JoinedGroup:
+		w.handleJoinedGroup(evt)
+	case *events.Picture:
+		w.handlePicture(evt)
 	}
 }
 
-func (w *waManager) handleMessage(evt *events.Message) {
+func (w *waManager) syncJoinedGroups() {
+	cli, err := w.connectedClient()
+	if err != nil {
+		return
+	}
+	groups, err := cli.GetJoinedGroups(w.ctx)
+	if err != nil {
+		return
+	}
+	for _, g := range groups {
+		if g == nil || g.JID.IsEmpty() {
+			continue
+		}
+		chatID := FormatWAChatID(g.JID)
+		if g.Name != "" {
+			w.mu.Lock()
+			w.groupNames[chatID] = g.Name
+			w.mu.Unlock()
+			if changed, _ := w.store.UpdateChatName(chatID, g.Name); changed {
+				w.batcher.markChat(chatID)
+			}
+		}
+	}
+}
+
+func (w *waManager) handleHistorySync(evt *events.HistorySync) {
+	if evt == nil || evt.Data == nil {
+		return
+	}
+	w.mu.Lock()
+	cli := w.client
+	w.mu.Unlock()
+	if cli == nil {
+		return
+	}
+	hs := evt.Data
+
+	for _, m := range hs.GetPhoneNumberToLidMappings() {
+		pnStr := m.GetPnJID()
+		lidStr := m.GetLidJID()
+		if pnStr == "" || lidStr == "" {
+			continue
+		}
+		pnJID, err1 := types.ParseJID(pnStr)
+		lidJID, err2 := types.ParseJID(lidStr)
+		if err1 == nil && err2 == nil {
+			cli.StoreLIDPNMapping(w.ctx, lidJID, pnJID)
+			w.mergeLIDChat(lidJID.ToNonAD(), pnJID.ToNonAD())
+		}
+	}
+
+	if cli.Store != nil && cli.Store.Contacts != nil {
+		for _, pn := range hs.GetPushnames() {
+			jid, err := types.ParseJID(pn.GetID())
+			if err == nil && pn.GetPushname() != "" {
+				_, _, _ = cli.Store.Contacts.PutPushName(w.ctx, jid.ToNonAD(), pn.GetPushname())
+			}
+		}
+	}
+
+	isOnDemand := hs.GetSyncType() == waHistorySync.HistorySync_ON_DEMAND
+	cutoffMS := time.Now().Add(-90 * 24 * time.Hour).UnixMilli()
+	nowSec := uint64(time.Now().Unix())
+
+	for _, conv := range hs.GetConversations() {
+		if conv == nil || conv.GetID() == "" {
+			continue
+		}
+		rawJID, err := types.ParseJID(conv.GetID())
+		if err != nil || w.isSkippedJID(rawJID) {
+			continue
+		}
+		var altJID types.JID
+		if conv.GetPnJID() != "" && rawJID.Server == types.HiddenUserServer {
+			if p, perr := types.ParseJID(conv.GetPnJID()); perr == nil {
+				altJID = p
+			}
+		} else if conv.GetLidJID() != "" && rawJID.Server == types.DefaultUserServer {
+			if l, lerr := types.ParseJID(conv.GetLidJID()); lerr == nil {
+				altJID = l
+			}
+		}
+		chatJID := w.canonicalChatJID(w.ctx, cli, rawJID, altJID)
+		chatID := FormatWAChatID(chatJID)
+		isGroup := chatJID.Server == types.GroupServer
+
+		name := conv.GetName()
+		if name == "" {
+			name = conv.GetDisplayName()
+		}
+		if name == "" {
+			name = w.lookupContactName(chatJID)
+		}
+		if isGroup && name != "" {
+			w.mu.Lock()
+			w.groupNames[chatID] = name
+			w.mu.Unlock()
+		}
+
+		hasAvatar := true
+		isPinned := conv.GetPinned() > 0
+		isArchived := conv.GetArchived()
+		isMuted := conv.GetMuteEndTime() > nowSec
+		convTS := int64(conv.GetConversationTimestamp()) * 1000
+		if convTS == 0 {
+			convTS = int64(conv.GetLastMsgTimestamp()) * 1000
+		}
+
+		syncUpdate := ChatSyncUpdate{
+			ID:         chatID,
+			Network:    NetworkWhatsApp,
+			Name:       name,
+			IsGroup:    isGroup,
+			HasAvatar:  &hasAvatar,
+			IsPinned:   &isPinned,
+			IsArchived: &isArchived,
+			IsMuted:    &isMuted,
+		}
+		if convTS > 0 {
+			syncUpdate.LastTS = &convTS
+		}
+		_ = w.store.UpsertChatFromSync(syncUpdate)
+
+		var incomingTS []int64
+		var maxTS int64
+		for _, hsm := range conv.GetMessages() {
+			if hsm == nil || hsm.GetMessage() == nil {
+				continue
+			}
+			webMsg := hsm.GetMessage()
+			msgTS := int64(webMsg.GetMessageTimestamp()) * 1000
+			if !isOnDemand && msgTS > 0 && msgTS < cutoffMS {
+				continue
+			}
+			if webMsg.GetMessage() == nil {
+				if webMsg.GetMessageStubType() == waWeb.WebMessageInfo_REVOKE {
+					if id := webMsg.GetKey().GetID(); id != "" {
+						if changed, _ := w.store.DeleteMessage(chatID, id); changed {
+							w.batcher.markMessage(chatID, id)
+						}
+					}
+				}
+				continue
+			}
+			parsedEvt, perr := cli.ParseWebMessage(chatJID, webMsg)
+			if perr != nil || parsedEvt == nil {
+				continue
+			}
+			if !parsedEvt.Info.IsFromMe && msgTS > 0 {
+				incomingTS = append(incomingTS, msgTS)
+			}
+			if msgTS > maxTS {
+				maxTS = msgTS
+			}
+			w.handleMessage(parsedEvt, false, int64(hsm.GetMsgOrderID()))
+		}
+
+		if !isOnDemand && conv.UnreadCount != nil {
+			unread := int(conv.GetUnreadCount())
+			mentions := int(conv.GetUnreadMentionCount())
+			var lastReadTS int64
+			if unread == 0 && !conv.GetMarkedAsUnread() {
+				lastReadTS = maxTS
+				if convTS > lastReadTS {
+					lastReadTS = convTS
+				}
+			} else if unread > 0 && len(incomingTS) > unread {
+				slices.Sort(incomingTS)
+				idx := len(incomingTS) - unread - 1
+				if idx >= 0 {
+					lastReadTS = incomingTS[idx]
+				}
+			}
+			_ = w.store.UpsertChatFromSync(ChatSyncUpdate{
+				ID:           chatID,
+				Network:      NetworkWhatsApp,
+				IsGroup:      isGroup,
+				UnreadCount:  &unread,
+				MentionCount: &mentions,
+				LastReadTS:   &lastReadTS,
+			})
+		}
+
+		w.batcher.markChat(chatID)
+	}
+}
+
+func (w *waManager) handleMessage(evt *events.Message, isLive bool, sortOrder int64) {
 	if evt == nil || evt.Message == nil {
 		return
 	}
-	if evt.Info.Chat == types.StatusBroadcastJID || evt.Info.IsIncomingBroadcast() {
+	if w.isSkippedJID(evt.Info.Chat) || evt.Info.IsIncomingBroadcast() {
 		return
 	}
-	var text string
-	if evt.Message.Conversation != nil {
-		text = evt.Message.GetConversation()
-	} else if evt.Message.ExtendedTextMessage != nil {
-		text = evt.Message.GetExtendedTextMessage().GetText()
+	w.mu.Lock()
+	cli := w.client
+	w.mu.Unlock()
+
+	var altJID types.JID
+	if !evt.Info.IsGroup {
+		if evt.Info.IsFromMe {
+			altJID = evt.Info.RecipientAlt
+		} else {
+			altJID = evt.Info.SenderAlt
+		}
 	}
-	if text == "" {
+	chatJID := w.canonicalChatJID(w.ctx, cli, evt.Info.Chat, altJID)
+	chatID := FormatWAChatID(chatJID)
+
+	if rm := evt.Message.GetReactionMessage(); rm != nil {
+		targetID := rm.GetKey().GetID()
+		if targetID != "" {
+			senderJID := evt.Info.Sender.ToNonAD()
+			senderStr := senderJID.String()
+			if evt.Info.IsFromMe && cli != nil && cli.Store != nil && cli.Store.ID != nil {
+				senderStr = cli.Store.ID.ToNonAD().String()
+			}
+			_ = w.store.SetWAReaction(chatID, targetID, senderStr, rm.GetText(), evt.Info.IsFromMe)
+			w.batcher.markMessage(chatID, targetID)
+		}
 		return
 	}
 
-	chatJID := evt.Info.Chat.ToNonAD()
-	chatID := chatJID.String()
-	sender := w.resolveSender(evt)
-	chatName := w.resolveChatName(evt, chatJID, sender)
+	if pm := evt.Message.GetProtocolMessage(); pm != nil {
+		switch pm.GetType() {
+		case waE2E.ProtocolMessage_REVOKE:
+			targetID := pm.GetKey().GetID()
+			if targetID != "" {
+				if changed, _ := w.store.DeleteMessage(chatID, targetID); changed {
+					w.batcher.markMessage(chatID, targetID)
+					w.batcher.markChat(chatID)
+				}
+			}
+		case waE2E.ProtocolMessage_MESSAGE_EDIT:
+			targetID := pm.GetKey().GetID()
+			if targetID != "" && pm.GetEditedMessage() != nil {
+				_, newText, _, _, _ := extractWAMessageContent(pm.GetEditedMessage())
+				if changed, _ := w.store.EditMessage(chatID, targetID, newText); changed {
+					w.batcher.markMessage(chatID, targetID)
+					w.batcher.markChat(chatID)
+				}
+			}
+		}
+		return
+	}
 
-	w.emit(EventMessage{
-		Type:      "message",
-		Network:   "whatsapp",
-		ChatID:    chatID,
-		ChatName:  chatName,
-		Sender:    sender,
-		Text:      text,
-		Timestamp: evt.Info.Timestamp.Unix(),
-		FromMe:    evt.Info.IsFromMe,
+	if evt.Info.Edit == types.EditAttributeSenderRevoke || evt.Info.Edit == types.EditAttributeAdminRevoke {
+		if changed, _ := w.store.DeleteMessage(chatID, evt.Info.ID); changed {
+			w.batcher.markMessage(chatID, evt.Info.ID)
+			w.batcher.markChat(chatID)
+		}
+		return
+	}
+
+	kind, text, mediaInfo, ctxInfo, storeMediaMeta := extractWAMessageContent(evt.Message)
+	if evt.IsEdit || evt.Info.Edit == types.EditAttributeMessageEdit {
+		if changed, _ := w.store.EditMessage(chatID, evt.Info.ID, text); changed {
+			w.batcher.markMessage(chatID, evt.Info.ID)
+			w.batcher.markChat(chatID)
+		}
+		return
+	}
+
+	senderJID := evt.Info.Sender.ToNonAD()
+	if !evt.Info.SenderAlt.IsEmpty() && senderJID.Server == types.HiddenUserServer && evt.Info.SenderAlt.ToNonAD().Server == types.DefaultUserServer {
+		if cli != nil {
+			cli.StoreLIDPNMapping(w.ctx, senderJID, evt.Info.SenderAlt.ToNonAD())
+		}
+		senderJID = evt.Info.SenderAlt.ToNonAD()
+	}
+	senderName := w.resolveSender(evt, senderJID)
+	chatName := w.resolveChatName(evt, chatJID, senderName)
+
+	hasAvatar := true
+	_ = w.store.UpsertChatFromSync(ChatSyncUpdate{
+		ID:        chatID,
+		Network:   NetworkWhatsApp,
+		Name:      chatName,
+		IsGroup:   evt.Info.IsGroup,
+		HasAvatar: &hasAvatar,
 	})
+
+	var replyTo *ReplyTo
+	isMentioned := false
+	if ctxInfo != nil {
+		if stanzaID := ctxInfo.GetStanzaID(); stanzaID != "" {
+			rt := &ReplyTo{ID: stanzaID}
+			if qm, ok, _ := w.store.GetMessage(chatID, stanzaID); ok {
+				rt.SenderName = qm.SenderName
+				rt.Preview = BuildPreviewText(qm.Kind, qm.Text)
+			} else if ctxInfo.GetQuotedMessage() != nil {
+				qKind, qText, _, _, _ := extractWAMessageContent(ctxInfo.GetQuotedMessage())
+				rt.Preview = BuildPreviewText(qKind, qText)
+				if p := ctxInfo.GetParticipant(); p != "" {
+					if pj, err := types.ParseJID(p); err == nil {
+						if cn := w.lookupContactName(pj.ToNonAD()); cn != "" {
+							rt.SenderName = cn
+						} else {
+							rt.SenderName = pj.ToNonAD().String()
+						}
+					}
+				}
+			}
+			replyTo = rt
+		}
+		if cli != nil && cli.Store != nil && !evt.Info.IsFromMe {
+			ownPN := ""
+			if cli.Store.ID != nil {
+				ownPN = cli.Store.ID.ToNonAD().String()
+			}
+			ownLID := ""
+			if !cli.Store.LID.IsEmpty() {
+				ownLID = cli.Store.LID.ToNonAD().String()
+			}
+			for _, mj := range ctxInfo.GetMentionedJID() {
+				if (ownPN != "" && mj == ownPN) || (ownLID != "" && mj == ownLID) {
+					isMentioned = true
+					break
+				}
+			}
+		}
+	}
+
+	var metaBytes []byte
+	if storeMediaMeta {
+		metaBytes, _ = proto.Marshal(evt.Message)
+	}
+
+	tsMS := evt.Info.Timestamp.UnixMilli()
+	if tsMS <= 0 {
+		tsMS = time.Now().UnixMilli()
+	}
+
+	status := ""
+	if evt.Info.IsFromMe {
+		status = "sent"
+	}
+
+	stored := StoredMessage{
+		Message: Message{
+			ID:         evt.Info.ID,
+			ChatID:     chatID,
+			SenderID:   senderJID.String(),
+			SenderName: senderName,
+			FromMe:     evt.Info.IsFromMe,
+			TS:         tsMS,
+			Kind:       kind,
+			Text:       text,
+			Media:      mediaInfo,
+			ReplyTo:    replyTo,
+			Status:     status,
+		},
+		SortOrder: sortOrder,
+		MediaMeta: metaBytes,
+	}
+
+	inserted, err := w.store.UpsertMessage(stored, isLive && !evt.Info.IsFromMe, isMentioned)
+	if err != nil {
+		return
+	}
+
+	w.batcher.markMessage(chatID, evt.Info.ID)
+	w.batcher.markChat(chatID)
+
+	if isLive && inserted && !evt.Info.IsFromMe {
+		w.emit(EventMessage{
+			Type:       "message",
+			ChatName:   chatName,
+			ID:         stored.ID,
+			ChatID:     stored.ChatID,
+			SenderID:   stored.SenderID,
+			SenderName: stored.SenderName,
+			FromMe:     stored.FromMe,
+			TS:         stored.TS,
+			Kind:       stored.Kind,
+			Text:       stored.Text,
+			Media:      stored.Media,
+			ReplyTo:    stored.ReplyTo,
+			Status:     stored.Status,
+		})
+	}
 }
 
-func (w *waManager) resolveSender(evt *events.Message) string {
+func extractWAMessageContent(msg *waE2E.Message) (kind, text string, media *MediaInfo, ctxInfo *waE2E.ContextInfo, storeMeta bool) {
+	if msg == nil {
+		return "unsupported", "", nil, nil, false
+	}
+	switch {
+	case msg.Conversation != nil:
+		return "text", msg.GetConversation(), nil, nil, false
+	case msg.ExtendedTextMessage != nil:
+		et := msg.GetExtendedTextMessage()
+		return "text", et.GetText(), nil, et.GetContextInfo(), false
+	case msg.ImageMessage != nil:
+		im := msg.GetImageMessage()
+		hasThumb := len(im.GetJPEGThumbnail()) > 0 || im.GetThumbnailDirectPath() != ""
+		return "image", im.GetCaption(), &MediaInfo{
+			Mime:         im.GetMimetype(),
+			Size:         int64(im.GetFileLength()),
+			Width:        int(im.GetWidth()),
+			Height:       int(im.GetHeight()),
+			HasThumbnail: hasThumb,
+		}, im.GetContextInfo(), true
+	case msg.VideoMessage != nil:
+		vm := msg.GetVideoMessage()
+		hasThumb := len(vm.GetJPEGThumbnail()) > 0 || vm.GetThumbnailDirectPath() != ""
+		return "video", vm.GetCaption(), &MediaInfo{
+			Mime:         vm.GetMimetype(),
+			Size:         int64(vm.GetFileLength()),
+			Width:        int(vm.GetWidth()),
+			Height:       int(vm.GetHeight()),
+			DurationMS:   int64(vm.GetSeconds()) * 1000,
+			HasThumbnail: hasThumb,
+		}, vm.GetContextInfo(), true
+	case msg.AudioMessage != nil:
+		am := msg.GetAudioMessage()
+		k := "audio"
+		if am.GetPTT() {
+			k = "voice"
+		}
+		return k, "", &MediaInfo{
+			Mime:       am.GetMimetype(),
+			Size:       int64(am.GetFileLength()),
+			DurationMS: int64(am.GetSeconds()) * 1000,
+		}, am.GetContextInfo(), true
+	case msg.DocumentMessage != nil:
+		dm := msg.GetDocumentMessage()
+		filename := dm.GetFileName()
+		if filename == "" {
+			filename = dm.GetTitle()
+		}
+		hasThumb := len(dm.GetJPEGThumbnail()) > 0 || dm.GetThumbnailDirectPath() != ""
+		return "file", dm.GetCaption(), &MediaInfo{
+			Mime:         dm.GetMimetype(),
+			Filename:     filename,
+			Size:         int64(dm.GetFileLength()),
+			HasThumbnail: hasThumb,
+		}, dm.GetContextInfo(), true
+	case msg.StickerMessage != nil:
+		sm := msg.GetStickerMessage()
+		return "sticker", "", &MediaInfo{
+			Mime:         sm.GetMimetype(),
+			Size:         int64(sm.GetFileLength()),
+			Width:        int(sm.GetWidth()),
+			Height:       int(sm.GetHeight()),
+			HasThumbnail: len(sm.GetPngThumbnail()) > 0,
+		}, sm.GetContextInfo(), true
+	case msg.LocationMessage != nil:
+		lm := msg.GetLocationMessage()
+		locText := formatLocationText(lm.GetName(), lm.GetAddress(), lm.GetDegreesLatitude(), lm.GetDegreesLongitude())
+		return "location", locText, nil, lm.GetContextInfo(), false
+	case msg.LiveLocationMessage != nil:
+		llm := msg.GetLiveLocationMessage()
+		locText := formatLocationText(llm.GetCaption(), "", llm.GetDegreesLatitude(), llm.GetDegreesLongitude())
+		return "location", locText, nil, llm.GetContextInfo(), false
+	default:
+		return "unsupported", "", nil, nil, false
+	}
+}
+
+func formatLocationText(name, addr string, lat, lon float64) string {
+	var parts []string
+	if name != "" {
+		parts = append(parts, name)
+	}
+	if addr != "" {
+		parts = append(parts, addr)
+	}
+	coords := fmt.Sprintf("%.6f, %.6f", lat, lon)
+	parts = append(parts, coords)
+	return strings.Join(parts, " — ")
+}
+
+func (w *waManager) handleReceipt(evt *events.Receipt) {
+	if evt == nil || w.isSkippedJID(evt.Chat) {
+		return
+	}
+	w.mu.Lock()
+	cli := w.client
+	w.mu.Unlock()
+	chatJID := w.canonicalChatJID(w.ctx, cli, evt.Chat, types.EmptyJID)
+	chatID := FormatWAChatID(chatJID)
+
+	ids := make([]string, 0, len(evt.MessageIDs))
+	for _, id := range evt.MessageIDs {
+		ids = append(ids, string(id))
+	}
+	switch evt.Type {
+	case types.ReceiptTypeDelivered:
+		if updated, err := w.store.UpdateWAReceipt(chatID, ids, "delivered"); err == nil && len(updated) > 0 {
+			for _, id := range updated {
+				w.batcher.markMessage(chatID, id)
+			}
+		}
+	case types.ReceiptTypeRead, types.ReceiptTypePlayed:
+		if updated, err := w.store.UpdateWAReceipt(chatID, ids, "read"); err == nil && len(updated) > 0 {
+			for _, id := range updated {
+				w.batcher.markMessage(chatID, id)
+			}
+		}
+	case types.ReceiptTypeReadSelf:
+		if len(ids) > 0 {
+			_, _, _ = w.store.MarkChatRead(chatID, ids[len(ids)-1])
+			w.batcher.markChat(chatID)
+		}
+	}
+}
+
+func (w *waManager) handleChatPresence(evt *events.ChatPresence) {
+	if evt == nil || w.isSkippedJID(evt.Chat) {
+		return
+	}
+	w.mu.Lock()
+	cli := w.client
+	w.mu.Unlock()
+	chatJID := w.canonicalChatJID(w.ctx, cli, evt.Chat, evt.SenderAlt)
+	chatID := FormatWAChatID(chatJID)
+	senderJID := evt.Sender.ToNonAD()
+	if !evt.SenderAlt.IsEmpty() && senderJID.Server == types.HiddenUserServer && evt.SenderAlt.ToNonAD().Server == types.DefaultUserServer {
+		senderJID = evt.SenderAlt.ToNonAD()
+	}
+	name := w.lookupContactName(senderJID)
+	if name == "" {
+		name = senderJID.String()
+	}
+	active := evt.State == types.ChatPresenceComposing
+	w.typing.setTyping(chatID, TypingUser{ID: senderJID.String(), Name: name}, active)
+}
+
+func (w *waManager) handlePushName(evt *events.PushName) {
+	if evt == nil || evt.NewPushName == "" {
+		return
+	}
+	w.mu.Lock()
+	cli := w.client
+	w.mu.Unlock()
+	jid := w.canonicalChatJID(w.ctx, cli, evt.JID, evt.JIDAlt)
+	chatID := FormatWAChatID(jid)
+	if name := w.lookupContactName(jid); name != "" {
+		if changed, _ := w.store.UpdateChatName(chatID, name); changed {
+			w.batcher.markChat(chatID)
+		}
+	} else if changed, _ := w.store.UpdateChatName(chatID, evt.NewPushName); changed {
+		w.batcher.markChat(chatID)
+	}
+}
+
+func (w *waManager) handleContact(evt *events.Contact) {
+	if evt == nil || evt.JID.IsEmpty() {
+		return
+	}
+	w.mu.Lock()
+	cli := w.client
+	w.mu.Unlock()
+	jid := w.canonicalChatJID(w.ctx, cli, evt.JID, types.EmptyJID)
+	chatID := FormatWAChatID(jid)
+	if name := w.lookupContactName(jid); name != "" {
+		if changed, _ := w.store.UpdateChatName(chatID, name); changed {
+			w.batcher.markChat(chatID)
+		}
+	}
+}
+
+func (w *waManager) handlePin(evt *events.Pin) {
+	if evt == nil || evt.Action == nil || w.isSkippedJID(evt.JID) {
+		return
+	}
+	w.mu.Lock()
+	cli := w.client
+	w.mu.Unlock()
+	jid := w.canonicalChatJID(w.ctx, cli, evt.JID, types.EmptyJID)
+	chatID := FormatWAChatID(jid)
+	pinned := evt.Action.GetPinned()
+	if err := w.store.SetChatFlags(chatID, &pinned, nil, nil); err == nil {
+		w.batcher.markChat(chatID)
+	}
+}
+
+func (w *waManager) handleArchive(evt *events.Archive) {
+	if evt == nil || evt.Action == nil || w.isSkippedJID(evt.JID) {
+		return
+	}
+	w.mu.Lock()
+	cli := w.client
+	w.mu.Unlock()
+	jid := w.canonicalChatJID(w.ctx, cli, evt.JID, types.EmptyJID)
+	chatID := FormatWAChatID(jid)
+	archived := evt.Action.GetArchived()
+	if err := w.store.SetChatFlags(chatID, nil, &archived, nil); err == nil {
+		w.batcher.markChat(chatID)
+	}
+}
+
+func (w *waManager) handleMute(evt *events.Mute) {
+	if evt == nil || evt.Action == nil || w.isSkippedJID(evt.JID) {
+		return
+	}
+	w.mu.Lock()
+	cli := w.client
+	w.mu.Unlock()
+	jid := w.canonicalChatJID(w.ctx, cli, evt.JID, types.EmptyJID)
+	chatID := FormatWAChatID(jid)
+	muted := evt.Action.GetMuted()
+	if muted && evt.Action.GetMuteEndTimestamp() > 0 && evt.Action.GetMuteEndTimestamp() < time.Now().Unix() {
+		muted = false
+	}
+	if err := w.store.SetChatFlags(chatID, nil, nil, &muted); err == nil {
+		w.batcher.markChat(chatID)
+	}
+}
+
+func (w *waManager) handleMarkChatAsRead(evt *events.MarkChatAsRead) {
+	if evt == nil || evt.Action == nil || w.isSkippedJID(evt.JID) {
+		return
+	}
+	w.mu.Lock()
+	cli := w.client
+	w.mu.Unlock()
+	jid := w.canonicalChatJID(w.ctx, cli, evt.JID, types.EmptyJID)
+	chatID := FormatWAChatID(jid)
+	if evt.Action.GetRead() {
+		if _, _, err := w.store.MarkChatRead(chatID, ""); err == nil {
+			w.batcher.markChat(chatID)
+		}
+	}
+}
+
+func (w *waManager) handleDeleteForMe(evt *events.DeleteForMe) {
+	if evt == nil || w.isSkippedJID(evt.ChatJID) || evt.MessageID == "" {
+		return
+	}
+	w.mu.Lock()
+	cli := w.client
+	w.mu.Unlock()
+	jid := w.canonicalChatJID(w.ctx, cli, evt.ChatJID, types.EmptyJID)
+	chatID := FormatWAChatID(jid)
+	if changed, _ := w.store.DeleteMessage(chatID, evt.MessageID); changed {
+		w.batcher.markMessage(chatID, evt.MessageID)
+		w.batcher.markChat(chatID)
+	}
+}
+
+func (w *waManager) handleGroupInfo(evt *events.GroupInfo) {
+	if evt == nil || evt.JID.IsEmpty() || evt.Name == nil || evt.Name.Name == "" {
+		return
+	}
+	chatID := FormatWAChatID(evt.JID)
+	w.mu.Lock()
+	w.groupNames[chatID] = evt.Name.Name
+	w.mu.Unlock()
+	if changed, _ := w.store.UpdateChatName(chatID, evt.Name.Name); changed {
+		w.batcher.markChat(chatID)
+	}
+}
+
+func (w *waManager) handleJoinedGroup(evt *events.JoinedGroup) {
+	if evt == nil || evt.JID.IsEmpty() {
+		return
+	}
+	chatID := FormatWAChatID(evt.JID)
+	if evt.Name != "" {
+		w.mu.Lock()
+		w.groupNames[chatID] = evt.Name
+		w.mu.Unlock()
+	}
+	hasAvatar := true
+	_ = w.store.UpsertChatFromSync(ChatSyncUpdate{
+		ID:        chatID,
+		Network:   NetworkWhatsApp,
+		Name:      evt.Name,
+		IsGroup:   true,
+		HasAvatar: &hasAvatar,
+	})
+	w.batcher.markChat(chatID)
+}
+
+func (w *waManager) handlePicture(evt *events.Picture) {
+	if evt == nil || w.isSkippedJID(evt.JID) {
+		return
+	}
+	w.mu.Lock()
+	cli := w.client
+	w.mu.Unlock()
+	jid := w.canonicalChatJID(w.ctx, cli, evt.JID, types.EmptyJID)
+	chatID := FormatWAChatID(jid)
+	_ = w.store.InvalidateChatAvatar(chatID, !evt.Remove)
+	w.batcher.markChat(chatID)
+}
+
+func (w *waManager) resolveSender(evt *events.Message, senderJID types.JID) string {
 	if evt.Info.IsFromMe {
 		w.mu.Lock()
 		cli := w.client
@@ -378,7 +1746,6 @@ func (w *waManager) resolveSender(evt *events.Message) string {
 	if evt.Info.PushName != "" {
 		return evt.Info.PushName
 	}
-	senderJID := evt.Info.Sender.ToNonAD()
 	if name := w.lookupContactName(senderJID); name != "" {
 		return name
 	}
@@ -386,7 +1753,7 @@ func (w *waManager) resolveSender(evt *events.Message) string {
 }
 
 func (w *waManager) resolveChatName(evt *events.Message, chatJID types.JID, sender string) string {
-	chatID := chatJID.String()
+	chatID := FormatWAChatID(chatJID)
 	if evt.Info.IsGroup {
 		w.mu.Lock()
 		cached := w.groupNames[chatID]
@@ -403,7 +1770,7 @@ func (w *waManager) resolveChatName(evt *events.Message, chatJID types.JID, send
 				return info.Name
 			}
 		}
-		return chatID
+		return chatJID.String()
 	}
 	if !evt.Info.IsFromMe && sender != "" {
 		return sender
@@ -411,7 +1778,7 @@ func (w *waManager) resolveChatName(evt *events.Message, chatJID types.JID, send
 	if name := w.lookupContactName(chatJID); name != "" {
 		return name
 	}
-	return chatID
+	return chatJID.String()
 }
 
 func (w *waManager) lookupContactName(jid types.JID) string {

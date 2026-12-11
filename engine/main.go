@@ -14,6 +14,8 @@ static inline void meld_invoke_cb(meld_event_cb cb, const char* json) {
 import "C"
 
 import (
+	"encoding/json"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"unsafe"
@@ -83,6 +85,42 @@ func meld_engine_command(commandJSON *C.char) C.int {
 		return 1
 	}
 	return 0
+}
+
+func cQueryError(msg string) *C.char {
+	b, err := json.Marshal(core.QueryResponse{OK: false, Error: msg})
+	if err != nil {
+		return C.CString(`{"ok":false,"error":"query error"}`)
+	}
+	return C.CString(string(b))
+}
+
+//export meld_engine_query
+func meld_engine_query(queryJSON *C.char) (res *C.char) {
+	defer func() {
+		if r := recover(); r != nil {
+			res = cQueryError(fmt.Sprintf("panic: %v", r))
+		}
+	}()
+	if queryJSON == nil {
+		return cQueryError("query_json is null")
+	}
+	qStr := C.GoString(queryJSON)
+
+	engineMu.Lock()
+	eng := activeEngine
+	engineMu.Unlock()
+	if eng == nil {
+		return cQueryError("engine is not started")
+	}
+	return C.CString(eng.Query(qStr))
+}
+
+//export meld_engine_free
+func meld_engine_free(p *C.char) {
+	if p != nil {
+		C.free(unsafe.Pointer(p))
+	}
 }
 
 //export meld_engine_stop

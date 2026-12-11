@@ -1,6 +1,8 @@
 package core
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,14 +15,126 @@ type Config struct {
 	TgAPIHash string `json:"tg_api_hash"`
 }
 
+type Chat struct {
+	ID            string `json:"id"`
+	Network       string `json:"network"`
+	Name          string `json:"name"`
+	IsGroup       bool   `json:"is_group"`
+	HasAvatar     bool   `json:"has_avatar"`
+	IsPinned      bool   `json:"is_pinned"`
+	IsArchived    bool   `json:"is_archived"`
+	IsMuted       bool   `json:"is_muted"`
+	UnreadCount   int    `json:"unread_count"`
+	MentionCount  int    `json:"mention_count"`
+	LastPreview   string `json:"last_preview,omitempty"`
+	LastTS        int64  `json:"last_ts"`
+	LastMessageID string `json:"last_message_id,omitempty"`
+}
+
+type MediaInfo struct {
+	Mime         string `json:"mime,omitempty"`
+	Filename     string `json:"filename,omitempty"`
+	Size         int64  `json:"size,omitempty"`
+	Width        int    `json:"width,omitempty"`
+	Height       int    `json:"height,omitempty"`
+	DurationMS   int64  `json:"duration_ms,omitempty"`
+	HasThumbnail bool   `json:"has_thumbnail"`
+}
+
+type ReplyTo struct {
+	ID         string `json:"id"`
+	SenderName string `json:"sender_name,omitempty"`
+	Preview    string `json:"preview,omitempty"`
+}
+
+type Reaction struct {
+	Key   string `json:"key"`
+	Count int    `json:"count"`
+	Mine  bool   `json:"mine"`
+}
+
+type Message struct {
+	ID         string     `json:"id"`
+	ChatID     string     `json:"chat_id"`
+	SenderID   string     `json:"sender_id"`
+	SenderName string     `json:"sender_name,omitempty"`
+	FromMe     bool       `json:"from_me"`
+	TS         int64      `json:"ts"`
+	Kind       string     `json:"kind"`
+	Text       string     `json:"text,omitempty"`
+	Media      *MediaInfo `json:"media,omitempty"`
+	ReplyTo    *ReplyTo   `json:"reply_to,omitempty"`
+	Reactions  []Reaction `json:"reactions,omitempty"`
+	Edited     bool       `json:"edited"`
+	Status     string     `json:"status,omitempty"`
+	Error      string     `json:"error,omitempty"`
+	ClientID   string     `json:"client_id,omitempty"`
+}
+
+type AccountInfo struct {
+	Network string `json:"network"`
+	State   string `json:"state"`
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+}
+
+type SearchHit struct {
+	ChatID   string  `json:"chat_id"`
+	ChatName string  `json:"chat_name"`
+	Network  string  `json:"network"`
+	Message  Message `json:"message"`
+}
+
+type MediaResult struct {
+	Path string `json:"path"`
+	Mime string `json:"mime,omitempty"`
+}
+
+type TypingUser struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+type Query struct {
+	Q         string `json:"q"`
+	ChatID    string `json:"chat_id,omitempty"`
+	ID        string `json:"id,omitempty"`
+	BeforeID  string `json:"before_id,omitempty"`
+	Limit     int    `json:"limit,omitempty"`
+	Text      string `json:"text,omitempty"`
+	Thumbnail bool   `json:"thumbnail,omitempty"`
+}
+
+type QueryResponse struct {
+	OK    bool   `json:"ok"`
+	Data  any    `json:"data,omitempty"`
+	Error string `json:"error,omitempty"`
+}
+
 type Command struct {
-	Cmd      string `json:"cmd"`
-	Phone    string `json:"phone,omitempty"`
-	Code     string `json:"code,omitempty"`
-	Password string `json:"password,omitempty"`
-	Network  string `json:"network,omitempty"`
-	ChatID   string `json:"chat_id,omitempty"`
-	Text     string `json:"text,omitempty"`
+	Cmd        string `json:"cmd"`
+	Phone      string `json:"phone,omitempty"`
+	Code       string `json:"code,omitempty"`
+	Password   string `json:"password,omitempty"`
+	Network    string `json:"network,omitempty"`
+	ChatID     string `json:"chat_id,omitempty"`
+	ID         string `json:"id,omitempty"`
+	BeforeID   string `json:"before_id,omitempty"`
+	Text       string `json:"text,omitempty"`
+	ReplyTo    string `json:"reply_to,omitempty"`
+	ClientID   string `json:"client_id,omitempty"`
+	Path       string `json:"path,omitempty"`
+	Mime       string `json:"mime,omitempty"`
+	Caption    string `json:"caption,omitempty"`
+	Voice      bool   `json:"voice,omitempty"`
+	DurationMS int64  `json:"duration_ms,omitempty"`
+	Key        string `json:"key,omitempty"`
+	Active     bool   `json:"active,omitempty"`
+	Pinned     *bool  `json:"pinned,omitempty"`
+	Archived   *bool  `json:"archived,omitempty"`
+	Muted      *bool  `json:"muted,omitempty"`
+
+	LegacyTGAccessHash int64 `json:"-"`
 }
 
 type EventFunc func(jsonPayload []byte)
@@ -42,21 +156,55 @@ type EventTGState struct {
 	User  string `json:"user"`
 }
 
+type EventChatsChanged struct {
+	Type    string   `json:"type"`
+	ChatIDs []string `json:"chat_ids"`
+}
+
+type EventMessagesChanged struct {
+	Type   string   `json:"type"`
+	ChatID string   `json:"chat_id"`
+	IDs    []string `json:"ids"`
+}
+
 type EventMessage struct {
-	Type      string `json:"type"`
-	Network   string `json:"network"`
-	ChatID    string `json:"chat_id"`
-	ChatName  string `json:"chat_name"`
-	Sender    string `json:"sender"`
-	Text      string `json:"text"`
-	Timestamp int64  `json:"timestamp"`
-	FromMe    bool   `json:"from_me"`
+	Type       string     `json:"type"`
+	ChatName   string     `json:"chat_name"`
+	ID         string     `json:"id"`
+	ChatID     string     `json:"chat_id"`
+	SenderID   string     `json:"sender_id"`
+	SenderName string     `json:"sender_name,omitempty"`
+	FromMe     bool       `json:"from_me"`
+	TS         int64      `json:"ts"`
+	Kind       string     `json:"kind"`
+	Text       string     `json:"text,omitempty"`
+	Media      *MediaInfo `json:"media,omitempty"`
+	ReplyTo    *ReplyTo   `json:"reply_to,omitempty"`
+	Reactions  []Reaction `json:"reactions,omitempty"`
+	Edited     bool       `json:"edited"`
+	Status     string     `json:"status,omitempty"`
+	Error      string     `json:"error,omitempty"`
+	ClientID   string     `json:"client_id,omitempty"`
+}
+
+type EventTyping struct {
+	Type   string       `json:"type"`
+	ChatID string       `json:"chat_id"`
+	Users  []TypingUser `json:"users"`
 }
 
 type EventError struct {
 	Type    string `json:"type"`
 	Network string `json:"network"`
 	Message string `json:"message"`
+}
+
+func newRandomClientID() string {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "c0"
+	}
+	return "c-" + hex.EncodeToString(b[:])
 }
 
 func ParseConfig(raw string) (Config, error) {
@@ -94,14 +242,110 @@ func ParseCommand(raw string) (Command, error) {
 		}
 		return cmd, nil
 	case "send":
-		if cmd.Network != "whatsapp" && cmd.Network != "telegram" {
-			return Command{}, errors.New("send requires network whatsapp or telegram")
-		}
 		if strings.TrimSpace(cmd.ChatID) == "" {
 			return Command{}, errors.New("send requires chat_id")
 		}
+		if cmd.Network != "" && cmd.Network != NetworkWhatsApp && cmd.Network != NetworkTelegram {
+			return Command{}, errors.New("send requires network whatsapp or telegram")
+		}
+		norm, hash, err := NormalizeLegacyChatID(cmd.Network, cmd.ChatID)
+		if err != nil {
+			return Command{}, err
+		}
+		cmd.ChatID = norm
+		cmd.LegacyTGAccessHash = hash
 		if cmd.Text == "" {
 			return Command{}, errors.New("send requires text")
+		}
+		if strings.TrimSpace(cmd.ClientID) == "" {
+			cmd.ClientID = newRandomClientID()
+		}
+		return cmd, nil
+	case "send_media":
+		parsed, err := ParseChatID(cmd.ChatID)
+		if err != nil {
+			return Command{}, err
+		}
+		cmd.ChatID = parsed.Raw
+		if strings.TrimSpace(cmd.Path) == "" {
+			return Command{}, errors.New("send_media requires path")
+		}
+		if strings.TrimSpace(cmd.Mime) == "" {
+			return Command{}, errors.New("send_media requires mime")
+		}
+		if strings.TrimSpace(cmd.ClientID) == "" {
+			cmd.ClientID = newRandomClientID()
+		}
+		return cmd, nil
+	case "react":
+		parsed, err := ParseChatID(cmd.ChatID)
+		if err != nil {
+			return Command{}, err
+		}
+		cmd.ChatID = parsed.Raw
+		if strings.TrimSpace(cmd.ID) == "" {
+			return Command{}, errors.New("react requires id")
+		}
+		return cmd, nil
+	case "edit":
+		parsed, err := ParseChatID(cmd.ChatID)
+		if err != nil {
+			return Command{}, err
+		}
+		cmd.ChatID = parsed.Raw
+		if strings.TrimSpace(cmd.ID) == "" {
+			return Command{}, errors.New("edit requires id")
+		}
+		if cmd.Text == "" {
+			return Command{}, errors.New("edit requires text")
+		}
+		return cmd, nil
+	case "delete":
+		parsed, err := ParseChatID(cmd.ChatID)
+		if err != nil {
+			return Command{}, err
+		}
+		cmd.ChatID = parsed.Raw
+		if strings.TrimSpace(cmd.ID) == "" {
+			return Command{}, errors.New("delete requires id")
+		}
+		return cmd, nil
+	case "mark_read":
+		parsed, err := ParseChatID(cmd.ChatID)
+		if err != nil {
+			return Command{}, err
+		}
+		cmd.ChatID = parsed.Raw
+		return cmd, nil
+	case "typing":
+		parsed, err := ParseChatID(cmd.ChatID)
+		if err != nil {
+			return Command{}, err
+		}
+		cmd.ChatID = parsed.Raw
+		return cmd, nil
+	case "set_chat":
+		parsed, err := ParseChatID(cmd.ChatID)
+		if err != nil {
+			return Command{}, err
+		}
+		cmd.ChatID = parsed.Raw
+		return cmd, nil
+	case "load_history":
+		parsed, err := ParseChatID(cmd.ChatID)
+		if err != nil {
+			return Command{}, err
+		}
+		cmd.ChatID = parsed.Raw
+		return cmd, nil
+	case "retry", "cancel":
+		parsed, err := ParseChatID(cmd.ChatID)
+		if err != nil {
+			return Command{}, err
+		}
+		cmd.ChatID = parsed.Raw
+		if strings.TrimSpace(cmd.ClientID) == "" {
+			return Command{}, fmt.Errorf("%s requires client_id", cmd.Cmd)
 		}
 		return cmd, nil
 	default:

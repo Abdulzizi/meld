@@ -124,6 +124,26 @@ Goal: WA/TG round-trip through Element X/FluffyChat before any custom UI (Discor
 
 **GATE M6 (STOP):** instant notification with sender/network label while app is swiped closed in Doze; both release artifacts downloadable from GitHub Releases. Phase 1 complete.
 
+## Batch 7 — On-device engine (macOS first, replaces the server stack)
+
+Decided 2026-12-11: no server, the app embeds the Go engine (`engine/`, contract in [ENGINE.md](./ENGINE.md)). macOS only until the app is ready; Android comes after Gate E. The existing Vue IPC contract stays; Rust re-implements the commands on the engine.
+
+- [x] **E0 Spike** — Go engine (whatsmeow + gotd/td) linked into Tauri; WA QR pairing and live messages in a settings panel.
+- [ ] **E1 Engine store + query ABI** (∥ E2)
+  - Files: `engine/` only.
+  - Done when: `meld_engine_query`/`meld_engine_free` and every query, command and event in ENGINE.md work. WA history sync and TG dialogs are stored in `meld.db`. TG messages received while closed are recovered on restart. Go tests cover the store and the queries.
+- [ ] **E2 Rust commands on the engine** (∥ E1)
+  - Files: `src-tauri/src/` (new engine-backed command implementations, `dto.rs` mapping), `src-tauri/build.rs`.
+  - Done when: `rooms_snapshot`, `open_room`, `paginate_back`, send/reply/react/edit/delete, media fetch/send, voice notes, `mark_read`, typing, pin/archive/mute, search and folders all run on the engine, with unchanged names and DTOs. `cargo build` links.
+- [ ] **E3 Onboarding + accounts UI** (needs E2)
+  - Files: `src/components/LoginView.vue`, `AccountsModal.vue`, `src/stores/session.ts`.
+  - Done when: first launch shows "Link WhatsApp" (QR) and "Link Telegram" (phone, code, 2FA) instead of a Matrix login. Accounts can be added and removed from settings. No Matrix URL appears anywhere.
+- [ ] **E4 Remove Matrix + server stack** (needs Gate E)
+  - Files: `src-tauri/src/core/`, `provision/`, matrix deps in `Cargo.toml`, `server/`, `EngineSpike.vue`, BLUEPRINT/ARCHITECTURE/RESEARCH rewrite.
+  - Done when: `cargo build` passes without matrix-sdk; the docs describe the on-device design.
+
+**GATE E (STOP):** on macOS, link WA and TG from a fresh install, then confirm the merged chat list with history, round-trips of text, replies, reactions, edits, deletes, media and voice, unread counts, search, and session restore on relaunch.
+
 ## Dependency summary
 
 ```text

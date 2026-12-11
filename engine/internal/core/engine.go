@@ -6,16 +6,50 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 	"sync"
+	"time"
 )
+
+type NetworkSender interface {
+	SendText(chatID, text, replyTo, clientID string) (realID string, tsMS int64, sortOrder int64, err error)
+	SendMedia(chatID, path, mime, caption string, voice bool, durationMS int64, replyTo, clientID string) (realID string, tsMS int64, sortOrder int64, cachedPath string, err error)
+	React(chatID, msgID, key string) error
+	Edit(chatID, msgID, text string) error
+	Delete(chatID, msgID string) error
+	MarkRead(chatID, msgID string) error
+	Typing(chatID string, active bool) error
+	LoadHistory(chatID, beforeID string) error
+}
+
+type sendPayload struct {
+	Kind       string `json:"kind"`
+	Text       string `json:"text,omitempty"`
+	ReplyTo    string `json:"reply_to,omitempty"`
+	Path       string `json:"path,omitempty"`
+	Mime       string `json:"mime,omitempty"`
+	Caption    string `json:"caption,omitempty"`
+	Voice      bool   `json:"voice,omitempty"`
+	DurationMS int64  `json:"duration_ms,omitempty"`
+}
 
 type Engine struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
+	dataDir string
+	store   *Store
+	batcher *eventBatcher
+	typing  *typingTracker
+	flight  *downloadFlight
 	onEvent EventFunc
-	wa      *waManager
-	tg      *tgManager
 
+	wa       *waManager
+	tg       *tgManager
+	waSender NetworkSender
+	tgSender NetworkSender
+
+	wg      sync.WaitGroup
 	mu      sync.Mutex
 	stopped bool
 }
@@ -28,21 +62,63 @@ func Start(configJSON string, onEvent EventFunc) (*Engine, error) {
 	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
 		return nil, fmt.Errorf("create data_dir: %w", err)
 	}
+	_ = os.MkdirAll(filepath.Join(cfg.DataDir, "media"), 0o700)
+	_ = os.MkdirAll(filepath.Join(cfg.DataDir, "avatars"), 0o700)
+
+	store, err := OpenStore(cfg.DataDir)
+	if err != nil {
+		return nil, err
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	e := &Engine{
 		ctx:     ctx,
 		cancel:  cancel,
+		dataDir: cfg.DataDir,
+		store:   store,
+		flight:  newDownloadFlight(),
 		onEvent: onEvent,
 	}
+	e.batcher = newEventBatcher(e.emit, 100*time.Millisecond)
+	e.typing = newTypingTracker(e.emit, 6*time.Second)
 
-	wa, err := newWAManager(ctx, cfg.DataDir, e.emit)
+	wa, err := newWAManager(ctx, cfg.DataDir, store, e.batcher, e.typing, e.emit)
 	if err != nil {
+		e.batcher.stop()
+		e.typing.stop()
+		_ = store.Close()
 		cancel()
 		return nil, err
 	}
+	tg := newTGManager(ctx, cfg.DataDir, cfg.TgAPIID, cfg.TgAPIHash, store, e.batcher, e.typing, e.emit)
 	e.wa = wa
-	e.tg = newTGManager(ctx, cfg.DataDir, cfg.TgAPIID, cfg.TgAPIHash, e.emit)
+	e.tg = tg
+	e.waSender = wa
+	e.tgSender = tg
+	return e, nil
+}
+
+func newTestEngine(dataDir string, waSender, tgSender NetworkSender, onEvent EventFunc) (*Engine, error) {
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		return nil, err
+	}
+	store, err := OpenStore(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	e := &Engine{
+		ctx:      ctx,
+		cancel:   cancel,
+		dataDir:  dataDir,
+		store:    store,
+		flight:   newDownloadFlight(),
+		onEvent:  onEvent,
+		waSender: waSender,
+		tgSender: tgSender,
+	}
+	e.batcher = newEventBatcher(e.emit, 20*time.Millisecond)
+	e.typing = newTypingTracker(e.emit, 6*time.Second)
 	return e, nil
 }
 
@@ -55,6 +131,35 @@ func (e *Engine) emit(v any) {
 		return
 	}
 	e.onEvent(data)
+}
+
+func (e *Engine) senderFor(network string) (NetworkSender, error) {
+	switch network {
+	case NetworkWhatsApp:
+		if e.waSender == nil {
+			return nil, errors.New("whatsapp sender unavailable")
+		}
+		return e.waSender, nil
+	case NetworkTelegram:
+		if e.tgSender == nil {
+			return nil, errors.New("telegram sender unavailable")
+		}
+		return e.tgSender, nil
+	default:
+		return nil, fmt.Errorf("unknown network: %s", network)
+	}
+}
+
+func (e *Engine) selfIdentity(network string) (string, string) {
+	if network == NetworkWhatsApp && e.wa != nil {
+		a := e.wa.accountInfo()
+		return a.ID, a.Name
+	}
+	if network == NetworkTelegram && e.tg != nil {
+		a := e.tg.accountInfo()
+		return a.ID, a.Name
+	}
+	return "", ""
 }
 
 func (e *Engine) Command(commandJSON string) error {
@@ -72,28 +177,312 @@ func (e *Engine) Command(commandJSON string) error {
 
 	switch cmd.Cmd {
 	case "wa_login":
-		e.wa.login()
+		if e.wa != nil {
+			e.wa.login()
+		}
 	case "wa_logout":
-		e.wa.logout()
+		if e.wa != nil {
+			e.wa.logout()
+		}
 	case "tg_login":
-		e.tg.login(cmd.Phone)
+		if e.tg != nil {
+			e.tg.login(cmd.Phone)
+		}
 	case "tg_code":
-		e.tg.submitCode(cmd.Code)
+		if e.tg != nil {
+			e.tg.submitCode(cmd.Code)
+		}
 	case "tg_password":
-		e.tg.submitPassword(cmd.Password)
+		if e.tg != nil {
+			e.tg.submitPassword(cmd.Password)
+		}
 	case "tg_logout":
-		e.tg.logout()
-	case "send":
-		if cmd.Network == "whatsapp" {
-			e.wa.send(cmd.ChatID, cmd.Text)
-		} else {
-			e.tg.send(cmd.ChatID, cmd.Text)
+		if e.tg != nil {
+			e.tg.logout()
 		}
 	case "status":
-		e.wa.emitState()
-		e.tg.emitState()
+		if e.wa != nil {
+			e.wa.emitState()
+		}
+		if e.tg != nil {
+			e.tg.emitState()
+		}
+	case "send":
+		return e.handleSendCommand(cmd)
+	case "send_media":
+		return e.handleSendMediaCommand(cmd)
+	case "react":
+		return e.dispatchAsync(cmd.ChatID, func(s NetworkSender) error {
+			return s.React(cmd.ChatID, cmd.ID, cmd.Key)
+		})
+	case "edit":
+		return e.dispatchAsync(cmd.ChatID, func(s NetworkSender) error {
+			return s.Edit(cmd.ChatID, cmd.ID, cmd.Text)
+		})
+	case "delete":
+		return e.dispatchAsync(cmd.ChatID, func(s NetworkSender) error {
+			return s.Delete(cmd.ChatID, cmd.ID)
+		})
+	case "mark_read":
+		return e.dispatchAsync(cmd.ChatID, func(s NetworkSender) error {
+			return s.MarkRead(cmd.ChatID, cmd.ID)
+		})
+	case "typing":
+		return e.dispatchAsync(cmd.ChatID, func(s NetworkSender) error {
+			return s.Typing(cmd.ChatID, cmd.Active)
+		})
+	case "set_chat":
+		if err := e.store.SetChatFlags(cmd.ChatID, cmd.Pinned, cmd.Archived, cmd.Muted); err != nil {
+			return err
+		}
+		e.batcher.markChat(cmd.ChatID)
+	case "load_history":
+		return e.dispatchAsync(cmd.ChatID, func(s NetworkSender) error {
+			return s.LoadHistory(cmd.ChatID, cmd.BeforeID)
+		})
+	case "retry":
+		return e.handleRetryCommand(cmd)
+	case "cancel":
+		id, err := e.store.CancelPending(cmd.ChatID, cmd.ClientID)
+		if err != nil {
+			return err
+		}
+		e.batcher.markMessage(cmd.ChatID, id)
+		e.batcher.markChat(cmd.ChatID)
 	}
 	return nil
+}
+
+func (e *Engine) dispatchAsync(chatID string, fn func(NetworkSender) error) error {
+	parsed, err := ParseChatID(chatID)
+	if err != nil {
+		return err
+	}
+	sender, err := e.senderFor(parsed.Network)
+	if err != nil {
+		return err
+	}
+	e.wg.Add(1)
+	go func() {
+		defer e.wg.Done()
+		if err := fn(sender); err != nil && e.ctx.Err() == nil {
+			e.emit(EventError{Type: "error", Network: parsed.Network, Message: err.Error()})
+		}
+	}()
+	return nil
+}
+
+func (e *Engine) buildReplyTo(chatID, replyToID string) *ReplyTo {
+	if replyToID == "" {
+		return nil
+	}
+	rt := &ReplyTo{ID: replyToID}
+	if qm, ok, _ := e.store.GetMessage(chatID, replyToID); ok {
+		rt.SenderName = qm.SenderName
+		rt.Preview = BuildPreviewText(qm.Kind, qm.Text)
+	}
+	return rt
+}
+
+func (e *Engine) handleSendCommand(cmd Command) error {
+	parsed, err := ParseChatID(cmd.ChatID)
+	if err != nil {
+		return err
+	}
+	if parsed.Network == NetworkTelegram && cmd.LegacyTGAccessHash != 0 {
+		_ = e.store.UpsertTGPeer(parsed.TGKind, parsed.TGPeerID, cmd.LegacyTGAccessHash, "", 0, 0, false)
+	}
+	sender, err := e.senderFor(parsed.Network)
+	if err != nil {
+		return err
+	}
+
+	selfID, selfName := e.selfIdentity(parsed.Network)
+	pendingID := "pending:" + cmd.ClientID
+	pl := sendPayload{
+		Kind:    "text",
+		Text:    cmd.Text,
+		ReplyTo: cmd.ReplyTo,
+	}
+	plBytes, _ := json.Marshal(pl)
+
+	msg := StoredMessage{
+		Message: Message{
+			ID:         pendingID,
+			ChatID:     parsed.Raw,
+			SenderID:   selfID,
+			SenderName: selfName,
+			FromMe:     true,
+			TS:         time.Now().UnixMilli(),
+			Kind:       "text",
+			Text:       cmd.Text,
+			ReplyTo:    e.buildReplyTo(parsed.Raw, cmd.ReplyTo),
+			Status:     "pending",
+			ClientID:   cmd.ClientID,
+		},
+		SendPayload: string(plBytes),
+	}
+	if err := e.store.InsertPendingMessage(msg); err != nil {
+		return err
+	}
+	e.batcher.markMessage(parsed.Raw, pendingID)
+	e.batcher.markChat(parsed.Raw)
+
+	e.launchSend(sender, parsed.Network, parsed.Raw, cmd.ClientID, pl)
+	return nil
+}
+
+func (e *Engine) handleSendMediaCommand(cmd Command) error {
+	parsed, err := ParseChatID(cmd.ChatID)
+	if err != nil {
+		return err
+	}
+	sender, err := e.senderFor(parsed.Network)
+	if err != nil {
+		return err
+	}
+
+	kind := mediaKindFromMime(cmd.Mime, cmd.Voice)
+	var size int64
+	if info, serr := os.Stat(cmd.Path); serr == nil {
+		size = info.Size()
+	}
+
+	selfID, selfName := e.selfIdentity(parsed.Network)
+	pendingID := "pending:" + cmd.ClientID
+	pl := sendPayload{
+		Kind:       "media",
+		Path:       cmd.Path,
+		Mime:       cmd.Mime,
+		Caption:    cmd.Caption,
+		Voice:      cmd.Voice,
+		DurationMS: cmd.DurationMS,
+		ReplyTo:    cmd.ReplyTo,
+	}
+	plBytes, _ := json.Marshal(pl)
+
+	msg := StoredMessage{
+		Message: Message{
+			ID:         pendingID,
+			ChatID:     parsed.Raw,
+			SenderID:   selfID,
+			SenderName: selfName,
+			FromMe:     true,
+			TS:         time.Now().UnixMilli(),
+			Kind:       kind,
+			Text:       cmd.Caption,
+			Media: &MediaInfo{
+				Mime:       cmd.Mime,
+				Filename:   filepath.Base(cmd.Path),
+				Size:       size,
+				DurationMS: cmd.DurationMS,
+			},
+			ReplyTo:  e.buildReplyTo(parsed.Raw, cmd.ReplyTo),
+			Status:   "pending",
+			ClientID: cmd.ClientID,
+		},
+		SendPayload: string(plBytes),
+	}
+	if err := e.store.InsertPendingMessage(msg); err != nil {
+		return err
+	}
+	e.batcher.markMessage(parsed.Raw, pendingID)
+	e.batcher.markChat(parsed.Raw)
+
+	e.launchSend(sender, parsed.Network, parsed.Raw, cmd.ClientID, pl)
+	return nil
+}
+
+func (e *Engine) handleRetryCommand(cmd Command) error {
+	parsed, err := ParseChatID(cmd.ChatID)
+	if err != nil {
+		return err
+	}
+	sender, err := e.senderFor(parsed.Network)
+	if err != nil {
+		return err
+	}
+	stored, ok, err := e.store.GetPendingByClientID(parsed.Raw, cmd.ClientID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("pending message not found for client_id %s", cmd.ClientID)
+	}
+
+	var pl sendPayload
+	if stored.SendPayload != "" {
+		if err := json.Unmarshal([]byte(stored.SendPayload), &pl); err != nil {
+			return err
+		}
+	} else {
+		pl = sendPayload{Kind: "text", Text: stored.Text}
+		if stored.ReplyTo != nil {
+			pl.ReplyTo = stored.ReplyTo.ID
+		}
+	}
+
+	id, err := e.store.ResetPendingForRetry(parsed.Raw, cmd.ClientID)
+	if err != nil {
+		return err
+	}
+	e.batcher.markMessage(parsed.Raw, id)
+	e.launchSend(sender, parsed.Network, parsed.Raw, cmd.ClientID, pl)
+	return nil
+}
+
+func (e *Engine) launchSend(sender NetworkSender, network, chatID, clientID string, pl sendPayload) {
+	e.wg.Add(1)
+	go func() {
+		defer e.wg.Done()
+		var realID string
+		var tsMS, sortOrder int64
+		var cachedPath string
+		var err error
+
+		if pl.Kind == "media" {
+			realID, tsMS, sortOrder, cachedPath, err = sender.SendMedia(chatID, pl.Path, pl.Mime, pl.Caption, pl.Voice, pl.DurationMS, pl.ReplyTo, clientID)
+		} else {
+			realID, tsMS, sortOrder, err = sender.SendText(chatID, pl.Text, pl.ReplyTo, clientID)
+		}
+
+		if err != nil {
+			id, ferr := e.store.MarkPendingFailed(chatID, clientID, err.Error())
+			if ferr == nil && id != "" {
+				e.batcher.markMessage(chatID, id)
+				e.batcher.markChat(chatID)
+			}
+			if e.ctx.Err() == nil {
+				e.emit(EventError{Type: "error", Network: network, Message: err.Error()})
+			}
+			return
+		}
+
+		finalID, perr := e.store.PromotePendingMessage(chatID, clientID, realID, tsMS, sortOrder)
+		if perr == nil {
+			if cachedPath != "" {
+				_ = e.store.SaveMessageMediaCache(chatID, finalID, false, cachedPath, pl.Mime)
+			}
+			e.batcher.markMessage(chatID, finalID)
+			e.batcher.markChat(chatID)
+		}
+	}()
+}
+
+func mediaKindFromMime(mimeType string, voice bool) string {
+	if voice {
+		return "voice"
+	}
+	switch {
+	case strings.HasPrefix(mimeType, "image/"):
+		return "image"
+	case strings.HasPrefix(mimeType, "video/"):
+		return "video"
+	case strings.HasPrefix(mimeType, "audio/"):
+		return "audio"
+	default:
+		return "file"
+	}
 }
 
 func (e *Engine) Stop() {
@@ -111,5 +500,15 @@ func (e *Engine) Stop() {
 	}
 	if e.tg != nil {
 		e.tg.stop()
+	}
+	e.wg.Wait()
+	if e.batcher != nil {
+		e.batcher.stop()
+	}
+	if e.typing != nil {
+		e.typing.stop()
+	}
+	if e.store != nil {
+		_ = e.store.Close()
 	}
 }

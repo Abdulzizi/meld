@@ -1,0 +1,2086 @@
+package core
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"unicode"
+
+	"github.com/gotd/td/telegram/updates"
+	_ "modernc.org/sqlite"
+)
+
+type StoredMessage struct {
+	Message
+	SortOrder   int64
+	MediaMeta   []byte
+	MediaPath   string
+	MediaMime   string
+	ThumbPath   string
+	ThumbMime   string
+	SendPayload string
+}
+
+type ChatSyncUpdate struct {
+	ID             string
+	Network        string
+	Name           string
+	IsGroup        bool
+	HasAvatar      *bool
+	IsPinned       *bool
+	IsArchived     *bool
+	IsMuted        *bool
+	UnreadCount    *int
+	MentionCount   *int
+	LastReadTS     *int64
+	LastReadID     *string
+	ReadInboxMaxID *int
+	LastTS         *int64
+}
+
+type IncomingSenderMsg struct {
+	ID       string
+	SenderID string
+	TS       int64
+}
+
+type StoredMediaMeta struct {
+	ChatID    string
+	ID        string
+	Kind      string
+	Media     *MediaInfo
+	MediaMeta []byte
+	MediaPath string
+	MediaMime string
+	ThumbPath string
+	ThumbMime string
+}
+
+type Store struct {
+	db      *sql.DB
+	writeMu sync.Mutex
+}
+
+func OpenStore(dataDir string) (*Store, error) {
+	dbPath := filepath.Join(dataDir, "meld.db")
+	dsn := fmt.Sprintf(
+		"file:%s?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(1)",
+		filepath.ToSlash(dbPath),
+	)
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("open meld.db: %w", err)
+	}
+	db.SetMaxOpenConns(4)
+	db.SetMaxIdleConns(4)
+
+	s := &Store{db: db}
+	if err := s.init(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+func (s *Store) init() error {
+	stmts := []string{
+		`PRAGMA journal_mode=WAL`,
+		`PRAGMA busy_timeout=5000`,
+		`PRAGMA synchronous=NORMAL`,
+		`PRAGMA foreign_keys=ON`,
+		`CREATE TABLE IF NOT EXISTS accounts (
+			network TEXT PRIMARY KEY,
+			state TEXT NOT NULL DEFAULT 'logged_out',
+			id TEXT NOT NULL DEFAULT '',
+			name TEXT NOT NULL DEFAULT ''
+		)`,
+		`INSERT OR IGNORE INTO accounts (network, state, id, name) VALUES ('whatsapp', 'logged_out', '', '')`,
+		`INSERT OR IGNORE INTO accounts (network, state, id, name) VALUES ('telegram', 'logged_out', '', '')`,
+		`CREATE TABLE IF NOT EXISTS chats (
+			id TEXT PRIMARY KEY,
+			network TEXT NOT NULL,
+			name TEXT NOT NULL DEFAULT '',
+			is_group INTEGER NOT NULL DEFAULT 0,
+			has_avatar INTEGER NOT NULL DEFAULT 0,
+			avatar_path TEXT NOT NULL DEFAULT '',
+			avatar_mime TEXT NOT NULL DEFAULT '',
+			avatar_photo_id TEXT NOT NULL DEFAULT '',
+			is_pinned INTEGER NOT NULL DEFAULT 0,
+			is_archived INTEGER NOT NULL DEFAULT 0,
+			is_muted INTEGER NOT NULL DEFAULT 0,
+			unread_count INTEGER NOT NULL DEFAULT 0,
+			mention_count INTEGER NOT NULL DEFAULT 0,
+			last_preview TEXT NOT NULL DEFAULT '',
+			last_ts INTEGER NOT NULL DEFAULT 0,
+			last_message_id TEXT NOT NULL DEFAULT '',
+			last_read_ts INTEGER NOT NULL DEFAULT 0,
+			last_read_id TEXT NOT NULL DEFAULT '',
+			read_inbox_max_id INTEGER NOT NULL DEFAULT 0,
+			read_outbox_max_id INTEGER NOT NULL DEFAULT 0
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_chats_sort ON chats(is_pinned DESC, last_ts DESC, id ASC)`,
+		`CREATE TABLE IF NOT EXISTS messages (
+			chat_id TEXT NOT NULL,
+			id TEXT NOT NULL,
+			sender_id TEXT NOT NULL DEFAULT '',
+			sender_name TEXT NOT NULL DEFAULT '',
+			from_me INTEGER NOT NULL DEFAULT 0,
+			ts INTEGER NOT NULL DEFAULT 0,
+			sort_order INTEGER NOT NULL DEFAULT 0,
+			kind TEXT NOT NULL DEFAULT 'text',
+			text TEXT NOT NULL DEFAULT '',
+			media_json TEXT NOT NULL DEFAULT '',
+			media_meta BLOB,
+			media_path TEXT NOT NULL DEFAULT '',
+			media_mime TEXT NOT NULL DEFAULT '',
+			thumb_path TEXT NOT NULL DEFAULT '',
+			thumb_mime TEXT NOT NULL DEFAULT '',
+			reply_to_json TEXT NOT NULL DEFAULT '',
+			edited INTEGER NOT NULL DEFAULT 0,
+			status TEXT NOT NULL DEFAULT '',
+			error TEXT NOT NULL DEFAULT '',
+			client_id TEXT NOT NULL DEFAULT '',
+			send_payload TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (chat_id, id)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_messages_chat_ts ON messages(chat_id, ts DESC, sort_order DESC, id DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_messages_client_id ON messages(chat_id, client_id) WHERE client_id != ''`,
+		`CREATE TABLE IF NOT EXISTS reactions (
+			chat_id TEXT NOT NULL,
+			message_id TEXT NOT NULL,
+			sender_id TEXT NOT NULL,
+			key TEXT NOT NULL,
+			mine INTEGER NOT NULL DEFAULT 0,
+			count INTEGER NOT NULL DEFAULT 1,
+			PRIMARY KEY (chat_id, message_id, sender_id, key)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_reactions_msg ON reactions(chat_id, message_id)`,
+		`CREATE TABLE IF NOT EXISTS tg_peers (
+			kind TEXT NOT NULL,
+			peer_id INTEGER NOT NULL,
+			access_hash INTEGER NOT NULL DEFAULT 0,
+			name TEXT NOT NULL DEFAULT '',
+			photo_id INTEGER NOT NULL DEFAULT 0,
+			dc_id INTEGER NOT NULL DEFAULT 0,
+			PRIMARY KEY (kind, peer_id)
+		)`,
+		`CREATE TABLE IF NOT EXISTS tg_update_state (
+			user_id INTEGER PRIMARY KEY,
+			pts INTEGER NOT NULL DEFAULT 0,
+			qts INTEGER NOT NULL DEFAULT 0,
+			date INTEGER NOT NULL DEFAULT 0,
+			seq INTEGER NOT NULL DEFAULT 0
+		)`,
+		`CREATE TABLE IF NOT EXISTS tg_channel_pts (
+			user_id INTEGER NOT NULL,
+			channel_id INTEGER NOT NULL,
+			pts INTEGER NOT NULL DEFAULT 0,
+			PRIMARY KEY (user_id, channel_id)
+		)`,
+		`CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
+			chat_id UNINDEXED,
+			message_id UNINDEXED,
+			text
+		)`,
+	}
+	for _, stmt := range stmts {
+		if _, err := s.db.Exec(stmt); err != nil {
+			return fmt.Errorf("init meld.db (%s): %w", stmt, err)
+		}
+	}
+	return nil
+}
+
+func (s *Store) Close() error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	return s.db.Close()
+}
+
+func (s *Store) SetAccount(network, state, id, name string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	_, err := s.db.Exec(
+		`INSERT INTO accounts (network, state, id, name) VALUES (?, ?, ?, ?)
+		 ON CONFLICT(network) DO UPDATE SET state=excluded.state, id=excluded.id, name=excluded.name`,
+		network, state, id, name,
+	)
+	return err
+}
+
+func (s *Store) ListAccounts() ([]AccountInfo, error) {
+	rows, err := s.db.Query(`SELECT network, state, id, name FROM accounts ORDER BY CASE network WHEN 'whatsapp' THEN 0 ELSE 1 END`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]AccountInfo, 0, 2)
+	for rows.Next() {
+		var a AccountInfo
+		if err := rows.Scan(&a.Network, &a.State, &a.ID, &a.Name); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+func boolToInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func (s *Store) UpsertChatFromSync(u ChatSyncUpdate) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var exists bool
+	var curName string
+	var curHasAvatar int
+	var curPinned, curArchived, curMuted int
+	var curUnread, curMention int
+	var curLastReadTS int64
+	var curLastReadID string
+	var curReadInboxMaxID int
+	var curLastTS int64
+	err = tx.QueryRow(
+		`SELECT name, has_avatar, is_pinned, is_archived, is_muted, unread_count, mention_count, last_read_ts, last_read_id, read_inbox_max_id, last_ts
+		 FROM chats WHERE id = ?`, u.ID,
+	).Scan(&curName, &curHasAvatar, &curPinned, &curArchived, &curMuted, &curUnread, &curMention, &curLastReadTS, &curLastReadID, &curReadInboxMaxID, &curLastTS)
+	if err == nil {
+		exists = true
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+
+	if !exists {
+		name := u.Name
+		if name == "" {
+			name = u.ID
+		}
+		hasAvatar := 0
+		if u.HasAvatar != nil && *u.HasAvatar {
+			hasAvatar = 1
+		}
+		pinned, archived, muted := 0, 0, 0
+		if u.IsPinned != nil {
+			pinned = boolToInt(*u.IsPinned)
+		}
+		if u.IsArchived != nil {
+			archived = boolToInt(*u.IsArchived)
+		}
+		if u.IsMuted != nil {
+			muted = boolToInt(*u.IsMuted)
+		}
+		unread, mention := 0, 0
+		if u.UnreadCount != nil {
+			unread = *u.UnreadCount
+		}
+		if u.MentionCount != nil {
+			mention = *u.MentionCount
+		}
+		var lastReadTS int64
+		if u.LastReadTS != nil {
+			lastReadTS = *u.LastReadTS
+		}
+		lastReadID := ""
+		if u.LastReadID != nil {
+			lastReadID = *u.LastReadID
+		}
+		readInbox := 0
+		if u.ReadInboxMaxID != nil {
+			readInbox = *u.ReadInboxMaxID
+		}
+		var lastTS int64
+		if u.LastTS != nil {
+			lastTS = *u.LastTS
+		}
+		_, err = tx.Exec(
+			`INSERT INTO chats (id, network, name, is_group, has_avatar, is_pinned, is_archived, is_muted, unread_count, mention_count, last_ts, last_read_ts, last_read_id, read_inbox_max_id)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			u.ID, u.Network, name, boolToInt(u.IsGroup), hasAvatar, pinned, archived, muted, unread, mention, lastTS, lastReadTS, lastReadID, readInbox,
+		)
+		if err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
+
+	if u.Name != "" {
+		curName = u.Name
+	}
+	if u.HasAvatar != nil {
+		curHasAvatar = boolToInt(*u.HasAvatar)
+	}
+	if u.IsPinned != nil {
+		curPinned = boolToInt(*u.IsPinned)
+	}
+	if u.IsArchived != nil {
+		curArchived = boolToInt(*u.IsArchived)
+	}
+	if u.IsMuted != nil {
+		curMuted = boolToInt(*u.IsMuted)
+	}
+	if u.UnreadCount != nil {
+		curUnread = *u.UnreadCount
+	}
+	if u.MentionCount != nil {
+		curMention = *u.MentionCount
+	}
+	if u.LastReadTS != nil && *u.LastReadTS > curLastReadTS {
+		curLastReadTS = *u.LastReadTS
+	}
+	if u.LastReadID != nil && *u.LastReadID != "" {
+		curLastReadID = *u.LastReadID
+	}
+	if u.ReadInboxMaxID != nil && *u.ReadInboxMaxID > curReadInboxMaxID {
+		curReadInboxMaxID = *u.ReadInboxMaxID
+	}
+	if u.LastTS != nil && *u.LastTS > curLastTS {
+		curLastTS = *u.LastTS
+	}
+
+	_, err = tx.Exec(
+		`UPDATE chats SET name=?, is_group=?, has_avatar=?, is_pinned=?, is_archived=?, is_muted=?, unread_count=?, mention_count=?, last_read_ts=?, last_read_id=?, read_inbox_max_id=?, last_ts=?
+		 WHERE id=?`,
+		curName, boolToInt(u.IsGroup), curHasAvatar, curPinned, curArchived, curMuted, curUnread, curMention, curLastReadTS, curLastReadID, curReadInboxMaxID, curLastTS, u.ID,
+	)
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *Store) UpdateChatName(chatID, name string) (bool, error) {
+	if chatID == "" || name == "" {
+		return false, nil
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	res, err := s.db.Exec(`UPDATE chats SET name = ? WHERE id = ? AND name != ?`, name, chatID, name)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+func (s *Store) SetChatFlags(chatID string, pinned, archived, muted *bool) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	var curPinned, curArchived, curMuted int
+	err := s.db.QueryRow(`SELECT is_pinned, is_archived, is_muted FROM chats WHERE id = ?`, chatID).Scan(&curPinned, &curArchived, &curMuted)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("chat not found: %s", chatID)
+		}
+		return err
+	}
+	if pinned != nil {
+		curPinned = boolToInt(*pinned)
+	}
+	if archived != nil {
+		curArchived = boolToInt(*archived)
+	}
+	if muted != nil {
+		curMuted = boolToInt(*muted)
+	}
+	_, err = s.db.Exec(`UPDATE chats SET is_pinned=?, is_archived=?, is_muted=? WHERE id=?`, curPinned, curArchived, curMuted, chatID)
+	return err
+}
+
+func (s *Store) GetChat(chatID string) (Chat, bool, error) {
+	var c Chat
+	var isGroup, hasAvatar, isPinned, isArchived, isMuted int
+	err := s.db.QueryRow(
+		`SELECT id, network, name, is_group, has_avatar, is_pinned, is_archived, is_muted, unread_count, mention_count, last_preview, last_ts, last_message_id
+		 FROM chats WHERE id = ?`, chatID,
+	).Scan(
+		&c.ID, &c.Network, &c.Name, &isGroup, &hasAvatar, &isPinned, &isArchived, &isMuted,
+		&c.UnreadCount, &c.MentionCount, &c.LastPreview, &c.LastTS, &c.LastMessageID,
+	)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return Chat{}, false, nil
+		}
+		return Chat{}, false, err
+	}
+	c.IsGroup = isGroup != 0
+	c.HasAvatar = hasAvatar != 0
+	c.IsPinned = isPinned != 0
+	c.IsArchived = isArchived != 0
+	c.IsMuted = isMuted != 0
+	return c, true, nil
+}
+
+func (s *Store) ListChats() ([]Chat, error) {
+	rows, err := s.db.Query(
+		`SELECT id, network, name, is_group, has_avatar, is_pinned, is_archived, is_muted, unread_count, mention_count, last_preview, last_ts, last_message_id
+		 FROM chats ORDER BY is_pinned DESC, last_ts DESC, id ASC`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]Chat, 0)
+	for rows.Next() {
+		var c Chat
+		var isGroup, hasAvatar, isPinned, isArchived, isMuted int
+		if err := rows.Scan(
+			&c.ID, &c.Network, &c.Name, &isGroup, &hasAvatar, &isPinned, &isArchived, &isMuted,
+			&c.UnreadCount, &c.MentionCount, &c.LastPreview, &c.LastTS, &c.LastMessageID,
+		); err != nil {
+			return nil, err
+		}
+		c.IsGroup = isGroup != 0
+		c.HasAvatar = hasAvatar != 0
+		c.IsPinned = isPinned != 0
+		c.IsArchived = isArchived != 0
+		c.IsMuted = isMuted != 0
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetChatAvatar(chatID string) (path, mime, photoID string, hasAvatar bool, err error) {
+	var ha int
+	err = s.db.QueryRow(`SELECT avatar_path, avatar_mime, avatar_photo_id, has_avatar FROM chats WHERE id = ?`, chatID).
+		Scan(&path, &mime, &photoID, &ha)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", "", false, fmt.Errorf("chat not found: %s", chatID)
+	}
+	return path, mime, photoID, ha != 0, err
+}
+
+func (s *Store) SetChatAvatar(chatID, path, mime, photoID string, hasAvatar bool) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	_, err := s.db.Exec(
+		`UPDATE chats SET avatar_path=?, avatar_mime=?, avatar_photo_id=?, has_avatar=? WHERE id=?`,
+		path, mime, photoID, boolToInt(hasAvatar), chatID,
+	)
+	return err
+}
+
+func (s *Store) InvalidateChatAvatar(chatID string, hasAvatar bool) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	_, err := s.db.Exec(`UPDATE chats SET avatar_path='', avatar_mime='', has_avatar=? WHERE id=?`, boolToInt(hasAvatar), chatID)
+	return err
+}
+
+func (s *Store) MergeWAChat(oldLIDChatID, newPNChatID string) (bool, error) {
+	if oldLIDChatID == "" || newPNChatID == "" || oldLIDChatID == newPNChatID {
+		return false, nil
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var oldName string
+	var oldPinned, oldArchived, oldMuted, oldUnread, oldMention int
+	var oldLastReadTS int64
+	var oldLastReadID string
+	err = tx.QueryRow(
+		`SELECT name, is_pinned, is_archived, is_muted, unread_count, mention_count, last_read_ts, last_read_id
+		 FROM chats WHERE id = ?`, oldLIDChatID,
+	).Scan(&oldName, &oldPinned, &oldArchived, &oldMuted, &oldUnread, &oldMention, &oldLastReadTS, &oldLastReadID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+
+	var targetExists bool
+	var targetName string
+	var targetPinned, targetArchived, targetMuted, targetUnread, targetMention int
+	var targetLastReadTS int64
+	var targetLastReadID string
+	err = tx.QueryRow(
+		`SELECT name, is_pinned, is_archived, is_muted, unread_count, mention_count, last_read_ts, last_read_id
+		 FROM chats WHERE id = ?`, newPNChatID,
+	).Scan(&targetName, &targetPinned, &targetArchived, &targetMuted, &targetUnread, &targetMention, &targetLastReadTS, &targetLastReadID)
+	if err == nil {
+		targetExists = true
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return false, err
+	}
+
+	if !targetExists {
+		_, err = tx.Exec(
+			`INSERT INTO chats (id, network, name, is_group, has_avatar, is_pinned, is_archived, is_muted, unread_count, mention_count, last_read_ts, last_read_id)
+			 VALUES (?, 'whatsapp', ?, 0, 1, ?, ?, ?, ?, ?, ?, ?)`,
+			newPNChatID, oldName, oldPinned, oldArchived, oldMuted, oldUnread, oldMention, oldLastReadTS, oldLastReadID,
+		)
+		if err != nil {
+			return false, err
+		}
+	} else {
+		if targetName == "" || targetName == newPNChatID || strings.HasSuffix(targetName, "@lid") {
+			if oldName != "" && oldName != oldLIDChatID && !strings.HasSuffix(oldName, "@lid") {
+				targetName = oldName
+			}
+		}
+		if oldPinned != 0 {
+			targetPinned = 1
+		}
+		if oldArchived != 0 {
+			targetArchived = 1
+		}
+		if oldMuted != 0 {
+			targetMuted = 1
+		}
+		if oldLastReadTS > targetLastReadTS {
+			targetLastReadTS = oldLastReadTS
+			targetLastReadID = oldLastReadID
+		}
+		_, err = tx.Exec(
+			`UPDATE chats SET name=?, is_pinned=?, is_archived=?, is_muted=?, last_read_ts=?, last_read_id=? WHERE id=?`,
+			targetName, targetPinned, targetArchived, targetMuted, targetLastReadTS, targetLastReadID, newPNChatID,
+		)
+		if err != nil {
+			return false, err
+		}
+	}
+
+	if _, err = tx.Exec(
+		`INSERT OR IGNORE INTO messages (
+			chat_id, id, sender_id, sender_name, from_me, ts, sort_order, kind, text,
+			media_json, media_meta, media_path, media_mime, thumb_path, thumb_mime,
+			reply_to_json, edited, status, error, client_id, send_payload
+		) SELECT
+			?, id, sender_id, sender_name, from_me, ts, sort_order, kind, text,
+			media_json, media_meta, media_path, media_mime, thumb_path, thumb_mime,
+			reply_to_json, edited, status, error, client_id, send_payload
+		FROM messages WHERE chat_id = ?`, newPNChatID, oldLIDChatID,
+	); err != nil {
+		return false, err
+	}
+	if _, err = tx.Exec(`DELETE FROM messages WHERE chat_id = ?`, oldLIDChatID); err != nil {
+		return false, err
+	}
+
+	if _, err = tx.Exec(
+		`INSERT OR IGNORE INTO reactions (chat_id, message_id, sender_id, key, mine, count)
+		 SELECT ?, message_id, sender_id, key, mine, count FROM reactions WHERE chat_id = ?`,
+		newPNChatID, oldLIDChatID,
+	); err != nil {
+		return false, err
+	}
+	if _, err = tx.Exec(`DELETE FROM reactions WHERE chat_id = ?`, oldLIDChatID); err != nil {
+		return false, err
+	}
+
+	if _, err = tx.Exec(`DELETE FROM messages_fts WHERE chat_id IN (?, ?)`, oldLIDChatID, newPNChatID); err != nil {
+		return false, err
+	}
+	if _, err = tx.Exec(
+		`INSERT INTO messages_fts (chat_id, message_id, text)
+		 SELECT chat_id, id, text FROM messages WHERE chat_id = ? AND text != '' AND kind != 'deleted'`,
+		newPNChatID,
+	); err != nil {
+		return false, err
+	}
+
+	if _, err = tx.Exec(`DELETE FROM chats WHERE id = ?`, oldLIDChatID); err != nil {
+		return false, err
+	}
+
+	if err = s.refreshChatSummaryTx(tx, newPNChatID); err != nil {
+		return false, err
+	}
+	if err = s.recountWAUnreadTx(tx, newPNChatID); err != nil {
+		return false, err
+	}
+	if err = tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func marshalMediaJSON(m *MediaInfo) string {
+	if m == nil {
+		return ""
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+func marshalReplyToJSON(r *ReplyTo) string {
+	if r == nil || r.ID == "" {
+		return ""
+	}
+	b, err := json.Marshal(r)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+func upsertFTSTx(tx *sql.Tx, chatID, msgID, kind, text string) error {
+	if _, err := tx.Exec(`DELETE FROM messages_fts WHERE chat_id = ? AND message_id = ?`, chatID, msgID); err != nil {
+		return err
+	}
+	if kind != "deleted" && strings.TrimSpace(text) != "" {
+		if _, err := tx.Exec(`INSERT INTO messages_fts (chat_id, message_id, text) VALUES (?, ?, ?)`, chatID, msgID, text); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) refreshChatSummaryTx(tx *sql.Tx, chatID string) error {
+	var lastID, kind, text string
+	var lastTS int64
+	err := tx.QueryRow(
+		`SELECT id, kind, text, ts FROM messages WHERE chat_id = ? ORDER BY ts DESC, sort_order DESC, id DESC LIMIT 1`,
+		chatID,
+	).Scan(&lastID, &kind, &text, &lastTS)
+	if errors.Is(err, sql.ErrNoRows) {
+		_, err = tx.Exec(`UPDATE chats SET last_preview='', last_ts=0, last_message_id='' WHERE id=?`, chatID)
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	preview := BuildPreviewText(kind, text)
+	_, err = tx.Exec(`UPDATE chats SET last_preview=?, last_ts=?, last_message_id=? WHERE id=?`, preview, lastTS, lastID, chatID)
+	return err
+}
+
+func (s *Store) recountWAUnreadTx(tx *sql.Tx, chatID string) error {
+	var lastReadTS int64
+	err := tx.QueryRow(`SELECT last_read_ts FROM chats WHERE id = ?`, chatID).Scan(&lastReadTS)
+	if err != nil {
+		return err
+	}
+	var unread int
+	err = tx.QueryRow(
+		`SELECT COUNT(*) FROM messages WHERE chat_id = ? AND from_me = 0 AND kind != 'deleted' AND ts > ?`,
+		chatID, lastReadTS,
+	).Scan(&unread)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(`UPDATE chats SET unread_count = ? WHERE id = ?`, unread, chatID)
+	return err
+}
+
+func (s *Store) UpsertMessage(m StoredMessage, isLiveIncoming, isMentioned bool) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.Exec(
+		`INSERT OR IGNORE INTO chats (id, network, name, is_group, has_avatar) VALUES (?, ?, ?, 0, 0)`,
+		m.ChatID, networkFromChatID(m.ChatID), m.ChatID,
+	); err != nil {
+		return false, err
+	}
+
+	var existingStatus, existingClientID, existingMediaPath, existingMediaMime, existingThumbPath, existingThumbMime string
+	var existingEdited int
+	err = tx.QueryRow(
+		`SELECT status, client_id, media_path, media_mime, thumb_path, thumb_mime, edited FROM messages WHERE chat_id=? AND id=?`,
+		m.ChatID, m.ID,
+	).Scan(&existingStatus, &existingClientID, &existingMediaPath, &existingMediaMime, &existingThumbPath, &existingThumbMime, &existingEdited)
+	existed := err == nil
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, err
+	}
+
+	if existed {
+		if m.ClientID == "" {
+			m.ClientID = existingClientID
+		}
+		if m.MediaPath == "" {
+			m.MediaPath = existingMediaPath
+		}
+		if m.MediaMime == "" {
+			m.MediaMime = existingMediaMime
+		}
+		if m.ThumbPath == "" {
+			m.ThumbPath = existingThumbPath
+		}
+		if m.ThumbMime == "" {
+			m.ThumbMime = existingThumbMime
+		}
+		if existingEdited != 0 {
+			m.Edited = true
+		}
+		if statusRank(existingStatus) > statusRank(m.Status) {
+			m.Status = existingStatus
+		}
+	}
+
+	mediaJSON := marshalMediaJSON(m.Media)
+	replyJSON := marshalReplyToJSON(m.ReplyTo)
+
+	_, err = tx.Exec(
+		`INSERT INTO messages (
+			chat_id, id, sender_id, sender_name, from_me, ts, sort_order, kind, text,
+			media_json, media_meta, media_path, media_mime, thumb_path, thumb_mime,
+			reply_to_json, edited, status, error, client_id, send_payload
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(chat_id, id) DO UPDATE SET
+			sender_id=CASE WHEN excluded.sender_id != '' THEN excluded.sender_id ELSE messages.sender_id END,
+			sender_name=CASE WHEN excluded.sender_name != '' THEN excluded.sender_name ELSE messages.sender_name END,
+			from_me=excluded.from_me,
+			ts=excluded.ts,
+			sort_order=CASE WHEN excluded.sort_order != 0 THEN excluded.sort_order ELSE messages.sort_order END,
+			kind=excluded.kind,
+			text=excluded.text,
+			media_json=CASE WHEN excluded.media_json != '' THEN excluded.media_json ELSE messages.media_json END,
+			media_meta=CASE WHEN excluded.media_meta IS NOT NULL THEN excluded.media_meta ELSE messages.media_meta END,
+			media_path=CASE WHEN excluded.media_path != '' THEN excluded.media_path ELSE messages.media_path END,
+			media_mime=CASE WHEN excluded.media_mime != '' THEN excluded.media_mime ELSE messages.media_mime END,
+			thumb_path=CASE WHEN excluded.thumb_path != '' THEN excluded.thumb_path ELSE messages.thumb_path END,
+			thumb_mime=CASE WHEN excluded.thumb_mime != '' THEN excluded.thumb_mime ELSE messages.thumb_mime END,
+			reply_to_json=CASE WHEN excluded.reply_to_json != '' THEN excluded.reply_to_json ELSE messages.reply_to_json END,
+			edited=CASE WHEN excluded.edited != 0 THEN 1 ELSE messages.edited END,
+			status=excluded.status,
+			error=excluded.error,
+			client_id=excluded.client_id`,
+		m.ChatID, m.ID, m.SenderID, m.SenderName, boolToInt(m.FromMe), m.TS, m.SortOrder, m.Kind, m.Text,
+		mediaJSON, m.MediaMeta, m.MediaPath, m.MediaMime, m.ThumbPath, m.ThumbMime,
+		replyJSON, boolToInt(m.Edited), m.Status, m.Error, m.ClientID, m.SendPayload,
+	)
+	if err != nil {
+		return false, err
+	}
+
+	if err = upsertFTSTx(tx, m.ChatID, m.ID, m.Kind, m.Text); err != nil {
+		return false, err
+	}
+	if err = s.refreshChatSummaryTx(tx, m.ChatID); err != nil {
+		return false, err
+	}
+
+	if isLiveIncoming && !existed && !m.FromMe {
+		if strings.HasPrefix(m.ChatID, "wa:") {
+			if err = s.recountWAUnreadTx(tx, m.ChatID); err != nil {
+				return false, err
+			}
+		} else {
+			if _, err = tx.Exec(`UPDATE chats SET unread_count = unread_count + 1 WHERE id = ?`, m.ChatID); err != nil {
+				return false, err
+			}
+		}
+		if isMentioned {
+			if _, err = tx.Exec(`UPDATE chats SET mention_count = mention_count + 1 WHERE id = ?`, m.ChatID); err != nil {
+				return false, err
+			}
+		}
+	}
+
+	if err = tx.Commit(); err != nil {
+		return false, err
+	}
+	return !existed, nil
+}
+
+func statusRank(st string) int {
+	switch st {
+	case "failed":
+		return 1
+	case "pending":
+		return 2
+	case "sent":
+		return 3
+	case "delivered":
+		return 4
+	case "read":
+		return 5
+	default:
+		return 0
+	}
+}
+
+func networkFromChatID(chatID string) string {
+	if strings.HasPrefix(chatID, "wa:") {
+		return NetworkWhatsApp
+	}
+	if strings.HasPrefix(chatID, "tg:") {
+		return NetworkTelegram
+	}
+	return ""
+}
+
+func (s *Store) InsertPendingMessage(m StoredMessage) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.Exec(
+		`INSERT OR IGNORE INTO chats (id, network, name, is_group, has_avatar) VALUES (?, ?, ?, 0, 0)`,
+		m.ChatID, networkFromChatID(m.ChatID), m.ChatID,
+	); err != nil {
+		return err
+	}
+
+	mediaJSON := marshalMediaJSON(m.Media)
+	replyJSON := marshalReplyToJSON(m.ReplyTo)
+	_, err = tx.Exec(
+		`INSERT INTO messages (
+			chat_id, id, sender_id, sender_name, from_me, ts, sort_order, kind, text,
+			media_json, media_meta, media_path, media_mime, thumb_path, thumb_mime,
+			reply_to_json, edited, status, error, client_id, send_payload
+		) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'pending', '', ?, ?)
+		ON CONFLICT(chat_id, id) DO UPDATE SET
+			ts=excluded.ts, kind=excluded.kind, text=excluded.text, media_json=excluded.media_json,
+			media_path=excluded.media_path, media_mime=excluded.media_mime,
+			reply_to_json=excluded.reply_to_json, status='pending', error='', client_id=excluded.client_id, send_payload=excluded.send_payload`,
+		m.ChatID, m.ID, m.SenderID, m.SenderName, m.TS, m.SortOrder, m.Kind, m.Text,
+		mediaJSON, m.MediaMeta, m.MediaPath, m.MediaMime, m.ThumbPath, m.ThumbMime,
+		replyJSON, m.ClientID, m.SendPayload,
+	)
+	if err != nil {
+		return err
+	}
+	if err = upsertFTSTx(tx, m.ChatID, m.ID, m.Kind, m.Text); err != nil {
+		return err
+	}
+	if err = s.refreshChatSummaryTx(tx, m.ChatID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *Store) PromotePendingMessage(chatID, clientID, realID string, realTS, sortOrder int64) (string, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	pendingID := "pending:" + clientID
+	var curID, kind, text string
+	var curTS, curSort int64
+	err = tx.QueryRow(
+		`SELECT id, kind, text, ts, sort_order FROM messages WHERE chat_id = ? AND client_id = ? LIMIT 1`,
+		chatID, clientID,
+	).Scan(&curID, &kind, &text, &curTS, &curSort)
+	if errors.Is(err, sql.ErrNoRows) {
+		curID = pendingID
+	} else if err != nil {
+		return "", err
+	}
+
+	if realTS <= 0 {
+		realTS = curTS
+	}
+	if sortOrder == 0 {
+		sortOrder = curSort
+	}
+
+	var realExists bool
+	var realStatus string
+	err = tx.QueryRow(`SELECT status FROM messages WHERE chat_id = ? AND id = ?`, chatID, realID).Scan(&realStatus)
+	if err == nil {
+		realExists = true
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+
+	if realExists && curID != realID {
+		nextStatus := "sent"
+		if statusRank(realStatus) > statusRank(nextStatus) {
+			nextStatus = realStatus
+		}
+		if _, err = tx.Exec(
+			`UPDATE messages SET client_id=?, status=?, error='', send_payload='' WHERE chat_id=? AND id=?`,
+			clientID, nextStatus, chatID, realID,
+		); err != nil {
+			return "", err
+		}
+		if _, err = tx.Exec(`DELETE FROM messages WHERE chat_id=? AND id=?`, chatID, curID); err != nil {
+			return "", err
+		}
+		if _, err = tx.Exec(`DELETE FROM messages_fts WHERE chat_id=? AND message_id=?`, chatID, curID); err != nil {
+			return "", err
+		}
+	} else {
+		if _, err = tx.Exec(
+			`UPDATE messages SET id=?, ts=?, sort_order=?, status='sent', error='', send_payload='' WHERE chat_id=? AND id=?`,
+			realID, realTS, sortOrder, chatID, curID,
+		); err != nil {
+			return "", err
+		}
+		if _, err = tx.Exec(`DELETE FROM messages_fts WHERE chat_id=? AND message_id=?`, chatID, curID); err != nil {
+			return "", err
+		}
+		if err = upsertFTSTx(tx, chatID, realID, kind, text); err != nil {
+			return "", err
+		}
+	}
+
+	if err = s.refreshChatSummaryTx(tx, chatID); err != nil {
+		return "", err
+	}
+	if err = tx.Commit(); err != nil {
+		return "", err
+	}
+	return realID, nil
+}
+
+func (s *Store) MarkPendingFailed(chatID, clientID, errMsg string) (string, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	var id string
+	err := s.db.QueryRow(`SELECT id FROM messages WHERE chat_id = ? AND client_id = ? LIMIT 1`, chatID, clientID).Scan(&id)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", fmt.Errorf("pending message not found for client_id %s", clientID)
+		}
+		return "", err
+	}
+	_, err = s.db.Exec(`UPDATE messages SET status='failed', error=? WHERE chat_id=? AND id=?`, errMsg, chatID, id)
+	return id, err
+}
+
+func (s *Store) GetPendingByClientID(chatID, clientID string) (StoredMessage, bool, error) {
+	var m StoredMessage
+	var fromMe, edited int
+	var mediaJSON, replyJSON string
+	err := s.db.QueryRow(
+		`SELECT chat_id, id, sender_id, sender_name, from_me, ts, sort_order, kind, text,
+		 media_json, media_path, media_mime, thumb_path, thumb_mime, reply_to_json, edited, status, error, client_id, send_payload
+		 FROM messages WHERE chat_id = ? AND client_id = ? LIMIT 1`, chatID, clientID,
+	).Scan(
+		&m.ChatID, &m.ID, &m.SenderID, &m.SenderName, &fromMe, &m.TS, &m.SortOrder, &m.Kind, &m.Text,
+		&mediaJSON, &m.MediaPath, &m.MediaMime, &m.ThumbPath, &m.ThumbMime, &replyJSON, &edited, &m.Status, &m.Error, &m.ClientID, &m.SendPayload,
+	)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return StoredMessage{}, false, nil
+		}
+		return StoredMessage{}, false, err
+	}
+	m.FromMe = fromMe != 0
+	m.Edited = edited != 0
+	if mediaJSON != "" {
+		var mi MediaInfo
+		if json.Unmarshal([]byte(mediaJSON), &mi) == nil {
+			m.Media = &mi
+		}
+	}
+	if replyJSON != "" {
+		var rt ReplyTo
+		if json.Unmarshal([]byte(replyJSON), &rt) == nil {
+			m.ReplyTo = &rt
+		}
+	}
+	return m, true, nil
+}
+
+func (s *Store) ResetPendingForRetry(chatID, clientID string) (string, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	var id string
+	err := s.db.QueryRow(`SELECT id FROM messages WHERE chat_id = ? AND client_id = ? LIMIT 1`, chatID, clientID).Scan(&id)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", fmt.Errorf("pending message not found")
+		}
+		return "", err
+	}
+	_, err = s.db.Exec(`UPDATE messages SET status='pending', error='' WHERE chat_id=? AND id=?`, chatID, id)
+	return id, err
+}
+
+func (s *Store) CancelPending(chatID, clientID string) (string, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var id string
+	err = tx.QueryRow(`SELECT id FROM messages WHERE chat_id = ? AND client_id = ? LIMIT 1`, chatID, clientID).Scan(&id)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", fmt.Errorf("pending message not found")
+		}
+		return "", err
+	}
+	if _, err = tx.Exec(`DELETE FROM messages WHERE chat_id=? AND id=?`, chatID, id); err != nil {
+		return "", err
+	}
+	if _, err = tx.Exec(`DELETE FROM messages_fts WHERE chat_id=? AND message_id=?`, chatID, id); err != nil {
+		return "", err
+	}
+	if err = s.refreshChatSummaryTx(tx, chatID); err != nil {
+		return "", err
+	}
+	if err = tx.Commit(); err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
+func (s *Store) EditMessage(chatID, msgID, newText string) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var kind string
+	err = tx.QueryRow(`SELECT kind FROM messages WHERE chat_id=? AND id=?`, chatID, msgID).Scan(&kind)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if _, err = tx.Exec(`UPDATE messages SET text=?, edited=1 WHERE chat_id=? AND id=?`, newText, chatID, msgID); err != nil {
+		return false, err
+	}
+	if err = upsertFTSTx(tx, chatID, msgID, kind, newText); err != nil {
+		return false, err
+	}
+	if err = s.refreshChatSummaryTx(tx, chatID); err != nil {
+		return false, err
+	}
+	if err = tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func (s *Store) DeleteMessage(chatID, msgID string) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	res, err := tx.Exec(
+		`UPDATE messages SET kind='deleted', text='', media_json='', media_meta=NULL WHERE chat_id=? AND id=?`,
+		chatID, msgID,
+	)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return false, nil
+	}
+	if _, err = tx.Exec(`DELETE FROM messages_fts WHERE chat_id=? AND message_id=?`, chatID, msgID); err != nil {
+		return false, err
+	}
+	if _, err = tx.Exec(`DELETE FROM reactions WHERE chat_id=? AND message_id=?`, chatID, msgID); err != nil {
+		return false, err
+	}
+	if err = s.refreshChatSummaryTx(tx, chatID); err != nil {
+		return false, err
+	}
+	if err = tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func (s *Store) DeleteTGNonChannelMessages(msgIDs []int) (map[string][]string, error) {
+	if len(msgIDs) == 0 {
+		return nil, nil
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	affected := make(map[string][]string)
+	for _, mid := range msgIDs {
+		idStr := strconv.Itoa(mid)
+		rows, err := tx.Query(
+			`SELECT chat_id FROM messages WHERE (chat_id LIKE 'tg:user:%' OR chat_id LIKE 'tg:chat:%') AND id = ?`,
+			idStr,
+		)
+		if err != nil {
+			return nil, err
+		}
+		var chats []string
+		for rows.Next() {
+			var cid string
+			if err := rows.Scan(&cid); err != nil {
+				_ = rows.Close()
+				return nil, err
+			}
+			chats = append(chats, cid)
+		}
+		_ = rows.Close()
+
+		for _, cid := range chats {
+			if _, err := tx.Exec(`UPDATE messages SET kind='deleted', text='', media_json='', media_meta=NULL WHERE chat_id=? AND id=?`, cid, idStr); err != nil {
+				return nil, err
+			}
+			if _, err := tx.Exec(`DELETE FROM messages_fts WHERE chat_id=? AND message_id=?`, cid, idStr); err != nil {
+				return nil, err
+			}
+			if _, err := tx.Exec(`DELETE FROM reactions WHERE chat_id=? AND message_id=?`, cid, idStr); err != nil {
+				return nil, err
+			}
+			if err := s.refreshChatSummaryTx(tx, cid); err != nil {
+				return nil, err
+			}
+			affected[cid] = append(affected[cid], idStr)
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, err
+	}
+	return affected, nil
+}
+
+func (s *Store) UpdateWAReceipt(chatID string, msgIDs []string, status string) ([]string, error) {
+	if len(msgIDs) == 0 {
+		return nil, nil
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var updated []string
+	targetRank := statusRank(status)
+	for _, id := range msgIDs {
+		var cur string
+		err := tx.QueryRow(`SELECT status FROM messages WHERE chat_id=? AND id=? AND from_me=1`, chatID, id).Scan(&cur)
+		if err != nil {
+			continue
+		}
+		if statusRank(cur) < targetRank {
+			if _, err := tx.Exec(`UPDATE messages SET status=? WHERE chat_id=? AND id=?`, status, chatID, id); err != nil {
+				return nil, err
+			}
+			updated = append(updated, id)
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, err
+	}
+	return updated, nil
+}
+
+func (s *Store) MarkTGReadOutbox(chatID string, maxID int) ([]string, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.Exec(`UPDATE chats SET read_outbox_max_id = MAX(read_outbox_max_id, ?) WHERE id = ?`, maxID, chatID); err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(
+		`SELECT id FROM messages WHERE chat_id=? AND from_me=1 AND sort_order > 0 AND sort_order <= ? AND status IN ('', 'sent', 'delivered')`,
+		chatID, maxID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	_ = rows.Close()
+
+	if len(ids) > 0 {
+		if _, err := tx.Exec(
+			`UPDATE messages SET status='read' WHERE chat_id=? AND from_me=1 AND sort_order > 0 AND sort_order <= ? AND status IN ('', 'sent', 'delivered')`,
+			chatID, maxID,
+		); err != nil {
+			return nil, err
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, err
+	}
+	return ids, nil
+}
+
+func (s *Store) MarkTGReadInbox(chatID string, maxID int) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.Exec(`UPDATE chats SET read_inbox_max_id = MAX(read_inbox_max_id, ?) WHERE id = ?`, maxID, chatID); err != nil {
+		return err
+	}
+	var lastMsgID string
+	var lastSort int64
+	_ = tx.QueryRow(`SELECT id, sort_order FROM messages WHERE chat_id=? ORDER BY ts DESC, sort_order DESC, id DESC LIMIT 1`, chatID).Scan(&lastMsgID, &lastSort)
+	if int64(maxID) >= lastSort && lastSort > 0 {
+		_, err = tx.Exec(`UPDATE chats SET unread_count=0, mention_count=0, last_read_id=? WHERE id=?`, strconv.Itoa(maxID), chatID)
+	} else {
+		var unread int
+		_ = tx.QueryRow(`SELECT COUNT(*) FROM messages WHERE chat_id=? AND from_me=0 AND kind != 'deleted' AND sort_order > ?`, chatID, maxID).Scan(&unread)
+		_, err = tx.Exec(`UPDATE chats SET unread_count=?, mention_count=0, last_read_id=? WHERE id=?`, unread, strconv.Itoa(maxID), chatID)
+	}
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *Store) MarkChatRead(chatID, upToID string) (int64, []IncomingSenderMsg, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var prevReadTS int64
+	var lastTS int64
+	var lastMsgID string
+	err = tx.QueryRow(`SELECT last_read_ts, last_ts, last_message_id FROM chats WHERE id = ?`, chatID).Scan(&prevReadTS, &lastTS, &lastMsgID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, nil, fmt.Errorf("chat not found: %s", chatID)
+		}
+		return 0, nil, err
+	}
+
+	targetTS := lastTS
+	if upToID != "" {
+		var msgTS int64
+		if err := tx.QueryRow(`SELECT ts FROM messages WHERE chat_id=? AND id=?`, chatID, upToID).Scan(&msgTS); err == nil {
+			targetTS = msgTS
+		}
+	} else {
+		upToID = lastMsgID
+	}
+
+	rows, err := tx.Query(
+		`SELECT id, sender_id, ts FROM messages WHERE chat_id=? AND from_me=0 AND kind != 'deleted' AND ts > ? AND ts <= ? ORDER BY ts ASC`,
+		chatID, prevReadTS, targetTS,
+	)
+	if err != nil {
+		return 0, nil, err
+	}
+	var unreadMsgs []IncomingSenderMsg
+	for rows.Next() {
+		var im IncomingSenderMsg
+		if err := rows.Scan(&im.ID, &im.SenderID, &im.TS); err != nil {
+			_ = rows.Close()
+			return 0, nil, err
+		}
+		unreadMsgs = append(unreadMsgs, im)
+	}
+	_ = rows.Close()
+
+	newReadTS := prevReadTS
+	if targetTS > newReadTS {
+		newReadTS = targetTS
+	}
+	if upToID == "" || upToID == lastMsgID || targetTS >= lastTS {
+		if _, err := tx.Exec(`UPDATE chats SET unread_count=0, mention_count=0, last_read_ts=?, last_read_id=? WHERE id=?`, newReadTS, upToID, chatID); err != nil {
+			return 0, nil, err
+		}
+	} else {
+		if _, err := tx.Exec(`UPDATE chats SET mention_count=0, last_read_ts=?, last_read_id=? WHERE id=?`, newReadTS, upToID, chatID); err != nil {
+			return 0, nil, err
+		}
+		if err := s.recountWAUnreadTx(tx, chatID); err != nil {
+			return 0, nil, err
+		}
+	}
+
+	if err = tx.Commit(); err != nil {
+		return 0, nil, err
+	}
+	return newReadTS, unreadMsgs, nil
+}
+
+func (s *Store) SetWAReaction(chatID, msgID, senderID, key string, mine bool) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err = tx.Exec(`DELETE FROM reactions WHERE chat_id=? AND message_id=? AND sender_id=?`, chatID, msgID, senderID); err != nil {
+		return err
+	}
+	if key != "" {
+		if _, err = tx.Exec(
+			`INSERT INTO reactions (chat_id, message_id, sender_id, key, mine, count) VALUES (?, ?, ?, ?, ?, 1)`,
+			chatID, msgID, senderID, key, boolToInt(mine),
+		); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *Store) SetTGReactions(chatID, msgID string, rx []Reaction) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if err := setTGReactionsTx(tx, chatID, msgID, rx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func setTGReactionsTx(tx *sql.Tx, chatID, msgID string, rx []Reaction) error {
+	if _, err := tx.Exec(`DELETE FROM reactions WHERE chat_id=? AND message_id=? AND sender_id='__agg__'`, chatID, msgID); err != nil {
+		return err
+	}
+	for _, r := range rx {
+		if r.Key == "" || r.Count <= 0 {
+			continue
+		}
+		if _, err := tx.Exec(
+			`INSERT INTO reactions (chat_id, message_id, sender_id, key, mine, count) VALUES (?, ?, '__agg__', ?, ?, ?)`,
+			chatID, msgID, r.Key, boolToInt(r.Mine), r.Count,
+		); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) OptimisticTGReaction(chatID, msgID, key string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	rows, err := tx.Query(`SELECT key, count, mine FROM reactions WHERE chat_id=? AND message_id=? AND sender_id='__agg__'`, chatID, msgID)
+	if err != nil {
+		return err
+	}
+	var cur []Reaction
+	for rows.Next() {
+		var r Reaction
+		var mineInt int
+		if err := rows.Scan(&r.Key, &r.Count, &mineInt); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		r.Mine = mineInt != 0
+		cur = append(cur, r)
+	}
+	_ = rows.Close()
+
+	var next []Reaction
+	foundTarget := false
+	for _, r := range cur {
+		if r.Mine && r.Key != key {
+			r.Mine = false
+			r.Count--
+		} else if r.Key == key && key != "" {
+			foundTarget = true
+			if !r.Mine {
+				r.Mine = true
+				r.Count++
+			}
+		}
+		if r.Count > 0 {
+			next = append(next, r)
+		}
+	}
+	if key != "" && !foundTarget {
+		next = append(next, Reaction{Key: key, Count: 1, Mine: true})
+	}
+	if err := setTGReactionsTx(tx, chatID, msgID, next); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *Store) loadReactionsMap(chatID string, msgIDs []string) (map[string][]Reaction, error) {
+	result := make(map[string][]Reaction)
+	if len(msgIDs) == 0 {
+		return result, nil
+	}
+	placeholders := make([]string, len(msgIDs))
+	args := make([]any, 0, len(msgIDs)+1)
+	args = append(args, chatID)
+	for i, id := range msgIDs {
+		placeholders[i] = "?"
+		args = append(args, id)
+	}
+	query := fmt.Sprintf(
+		`SELECT message_id, key, SUM(count) AS cnt, MAX(mine) AS mine
+		 FROM reactions WHERE chat_id = ? AND message_id IN (%s)
+		 GROUP BY message_id, key ORDER BY cnt DESC, key ASC`,
+		strings.Join(placeholders, ","),
+	)
+	rows, err := s.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var mid, key string
+		var cnt, mine int
+		if err := rows.Scan(&mid, &key, &cnt, &mine); err != nil {
+			return nil, err
+		}
+		result[mid] = append(result[mid], Reaction{
+			Key:   key,
+			Count: cnt,
+			Mine:  mine != 0,
+		})
+	}
+	return result, rows.Err()
+}
+
+func scanMessageRow(scan func(dest ...any) error) (Message, error) {
+	var m Message
+	var fromMe, edited int
+	var mediaJSON, replyJSON string
+	err := scan(
+		&m.ID, &m.ChatID, &m.SenderID, &m.SenderName, &fromMe, &m.TS, &m.Kind, &m.Text,
+		&mediaJSON, &replyJSON, &edited, &m.Status, &m.Error, &m.ClientID,
+	)
+	if err != nil {
+		return Message{}, err
+	}
+	m.FromMe = fromMe != 0
+	m.Edited = edited != 0
+	if mediaJSON != "" {
+		var mi MediaInfo
+		if json.Unmarshal([]byte(mediaJSON), &mi) == nil {
+			m.Media = &mi
+		}
+	}
+	if replyJSON != "" {
+		var rt ReplyTo
+		if json.Unmarshal([]byte(replyJSON), &rt) == nil {
+			m.ReplyTo = &rt
+		}
+	}
+	return m, nil
+}
+
+func (s *Store) GetMessage(chatID, msgID string) (Message, bool, error) {
+	row := s.db.QueryRow(
+		`SELECT id, chat_id, sender_id, sender_name, from_me, ts, kind, text,
+		 media_json, reply_to_json, edited, status, error, client_id
+		 FROM messages WHERE chat_id = ? AND id = ?`, chatID, msgID,
+	)
+	m, err := scanMessageRow(row.Scan)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return Message{}, false, nil
+		}
+		return Message{}, false, err
+	}
+	rxMap, err := s.loadReactionsMap(chatID, []string{msgID})
+	if err != nil {
+		return Message{}, false, err
+	}
+	if rx := rxMap[msgID]; len(rx) > 0 {
+		m.Reactions = rx
+	}
+	return m, true, nil
+}
+
+func (s *Store) GetMessages(chatID, beforeID string, limit int) ([]Message, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 500 {
+		limit = 500
+	}
+
+	var rows *sql.Rows
+	var err error
+	if beforeID != "" {
+		var targetTS, targetSort int64
+		err = s.db.QueryRow(
+			`SELECT ts, sort_order FROM messages WHERE chat_id = ? AND id = ?`,
+			chatID, beforeID,
+		).Scan(&targetTS, &targetSort)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil, fmt.Errorf("before_id not found: %s", beforeID)
+			}
+			return nil, err
+		}
+		rows, err = s.db.Query(
+			`SELECT id, chat_id, sender_id, sender_name, from_me, ts, kind, text,
+			 media_json, reply_to_json, edited, status, error, client_id
+			 FROM messages
+			 WHERE chat_id = ? AND (
+				ts < ? OR
+				(ts = ? AND sort_order < ?) OR
+				(ts = ? AND sort_order = ? AND id < ?)
+			 )
+			 ORDER BY ts DESC, sort_order DESC, id DESC
+			 LIMIT ?`,
+			chatID, targetTS, targetTS, targetSort, targetTS, targetSort, beforeID, limit,
+		)
+	} else {
+		rows, err = s.db.Query(
+			`SELECT id, chat_id, sender_id, sender_name, from_me, ts, kind, text,
+			 media_json, reply_to_json, edited, status, error, client_id
+			 FROM messages
+			 WHERE chat_id = ?
+			 ORDER BY ts DESC, sort_order DESC, id DESC
+			 LIMIT ?`,
+			chatID, limit,
+		)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	desc := make([]Message, 0)
+	ids := make([]string, 0)
+	for rows.Next() {
+		m, err := scanMessageRow(rows.Scan)
+		if err != nil {
+			return nil, err
+		}
+		desc = append(desc, m)
+		ids = append(ids, m.ID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(desc) == 0 {
+		return []Message{}, nil
+	}
+
+	rxMap, err := s.loadReactionsMap(chatID, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Message, len(desc))
+	for i := range desc {
+		m := desc[len(desc)-1-i]
+		if rx := rxMap[m.ID]; len(rx) > 0 {
+			m.Reactions = rx
+		}
+		out[i] = m
+	}
+	return out, nil
+}
+
+func buildFTSQuery(text string) string {
+	fields := strings.Fields(text)
+	if len(fields) == 0 {
+		return ""
+	}
+	var parts []string
+	for _, f := range fields {
+		hasAlnum := false
+		for _, r := range f {
+			if unicode.IsLetter(r) || unicode.IsNumber(r) {
+				hasAlnum = true
+				break
+			}
+		}
+		if !hasAlnum {
+			continue
+		}
+		escaped := strings.ReplaceAll(f, `"`, `""`)
+		parts = append(parts, `"`+escaped+`"*`)
+	}
+	return strings.Join(parts, " ")
+}
+
+func (s *Store) SearchMessages(text string, limit int) ([]SearchHit, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	ftsQ := buildFTSQuery(text)
+	if ftsQ == "" {
+		return []SearchHit{}, nil
+	}
+
+	rows, err := s.db.Query(
+		`SELECT m.id, m.chat_id, m.sender_id, m.sender_name, m.from_me, m.ts, m.kind, m.text,
+		 m.media_json, m.reply_to_json, m.edited, m.status, m.error, m.client_id,
+		 COALESCE(c.name, m.chat_id), COALESCE(c.network, '')
+		 FROM messages_fts f
+		 JOIN messages m ON m.chat_id = f.chat_id AND m.id = f.message_id
+		 LEFT JOIN chats c ON c.id = m.chat_id
+		 WHERE messages_fts MATCH ?
+		 ORDER BY m.ts DESC, m.sort_order DESC, m.id DESC
+		 LIMIT ?`,
+		ftsQ, limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	hits := make([]SearchHit, 0)
+	byChat := make(map[string][]string)
+	for rows.Next() {
+		var m Message
+		var fromMe, edited int
+		var mediaJSON, replyJSON, chatName, network string
+		if err := rows.Scan(
+			&m.ID, &m.ChatID, &m.SenderID, &m.SenderName, &fromMe, &m.TS, &m.Kind, &m.Text,
+			&mediaJSON, &replyJSON, &edited, &m.Status, &m.Error, &m.ClientID,
+			&chatName, &network,
+		); err != nil {
+			return nil, err
+		}
+		m.FromMe = fromMe != 0
+		m.Edited = edited != 0
+		if mediaJSON != "" {
+			var mi MediaInfo
+			if json.Unmarshal([]byte(mediaJSON), &mi) == nil {
+				m.Media = &mi
+			}
+		}
+		if replyJSON != "" {
+			var rt ReplyTo
+			if json.Unmarshal([]byte(replyJSON), &rt) == nil {
+				m.ReplyTo = &rt
+			}
+		}
+		if network == "" {
+			network = networkFromChatID(m.ChatID)
+		}
+		hits = append(hits, SearchHit{
+			ChatID:   m.ChatID,
+			ChatName: chatName,
+			Network:  network,
+			Message:  m,
+		})
+		byChat[m.ChatID] = append(byChat[m.ChatID], m.ID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for chatID, ids := range byChat {
+		rxMap, err := s.loadReactionsMap(chatID, ids)
+		if err != nil {
+			return nil, err
+		}
+		for i := range hits {
+			if hits[i].ChatID == chatID {
+				if rx := rxMap[hits[i].Message.ID]; len(rx) > 0 {
+					hits[i].Message.Reactions = rx
+				}
+			}
+		}
+	}
+	return hits, nil
+}
+
+func (s *Store) GetMessageMediaMeta(chatID, msgID string) (StoredMediaMeta, bool, error) {
+	var out StoredMediaMeta
+	var mediaJSON string
+	err := s.db.QueryRow(
+		`SELECT chat_id, id, kind, media_json, media_meta, media_path, media_mime, thumb_path, thumb_mime
+		 FROM messages WHERE chat_id=? AND id=?`, chatID, msgID,
+	).Scan(&out.ChatID, &out.ID, &out.Kind, &mediaJSON, &out.MediaMeta, &out.MediaPath, &out.MediaMime, &out.ThumbPath, &out.ThumbMime)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return StoredMediaMeta{}, false, nil
+		}
+		return StoredMediaMeta{}, false, err
+	}
+	if mediaJSON != "" {
+		var mi MediaInfo
+		if json.Unmarshal([]byte(mediaJSON), &mi) == nil {
+			out.Media = &mi
+		}
+	}
+	return out, true, nil
+}
+
+func (s *Store) SaveMessageMediaCache(chatID, msgID string, isThumb bool, path, mime string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if isThumb {
+		_, err := s.db.Exec(`UPDATE messages SET thumb_path=?, thumb_mime=? WHERE chat_id=? AND id=?`, path, mime, chatID, msgID)
+		return err
+	}
+	_, err := s.db.Exec(`UPDATE messages SET media_path=?, media_mime=? WHERE chat_id=? AND id=?`, path, mime, chatID, msgID)
+	return err
+}
+
+func (s *Store) UpdateMessageMediaMeta(chatID, msgID string, meta []byte) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	_, err := s.db.Exec(`UPDATE messages SET media_meta=? WHERE chat_id=? AND id=?`, meta, chatID, msgID)
+	return err
+}
+
+func (s *Store) GetOldestMessageInfo(chatID, beforeID string) (id, senderID string, fromMe bool, ts int64, found bool, err error) {
+	var fm int
+	if beforeID != "" {
+		err = s.db.QueryRow(
+			`SELECT id, sender_id, from_me, ts FROM messages WHERE chat_id=? AND id=?`, chatID, beforeID,
+		).Scan(&id, &senderID, &fm, &ts)
+	} else {
+		err = s.db.QueryRow(
+			`SELECT id, sender_id, from_me, ts FROM messages WHERE chat_id=? ORDER BY ts ASC, sort_order ASC, id ASC LIMIT 1`, chatID,
+		).Scan(&id, &senderID, &fm, &ts)
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", false, 0, false, nil
+	}
+	if err != nil {
+		return "", "", false, 0, false, err
+	}
+	return id, senderID, fm != 0, ts, true, nil
+}
+
+func (s *Store) UpsertTGPeer(kind TGPeerKind, peerID, accessHash int64, name string, photoID int64, dcID int, isMin bool) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	var curHash, curPhoto int64
+	var curName string
+	var curDC int
+	err := s.db.QueryRow(
+		`SELECT access_hash, name, photo_id, dc_id FROM tg_peers WHERE kind=? AND peer_id=?`,
+		string(kind), peerID,
+	).Scan(&curHash, &curName, &curPhoto, &curDC)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+
+	if (!isMin && accessHash != 0) || curHash == 0 {
+		if accessHash != 0 {
+			curHash = accessHash
+		}
+	}
+	if name != "" && (!isMin || curName == "") {
+		curName = name
+	}
+	if !isMin {
+		curPhoto = photoID
+		if dcID != 0 {
+			curDC = dcID
+		}
+	} else if curPhoto == 0 && photoID != 0 {
+		curPhoto = photoID
+		if dcID != 0 {
+			curDC = dcID
+		}
+	}
+
+	_, err = s.db.Exec(
+		`INSERT INTO tg_peers (kind, peer_id, access_hash, name, photo_id, dc_id) VALUES (?, ?, ?, ?, ?, ?)
+		 ON CONFLICT(kind, peer_id) DO UPDATE SET
+			access_hash=excluded.access_hash,
+			name=excluded.name,
+			photo_id=excluded.photo_id,
+			dc_id=excluded.dc_id`,
+		string(kind), peerID, curHash, curName, curPhoto, curDC,
+	)
+	return err
+}
+
+func (s *Store) GetTGPeer(kind TGPeerKind, peerID int64) (accessHash int64, name string, photoID int64, dcID int, found bool, err error) {
+	err = s.db.QueryRow(
+		`SELECT access_hash, name, photo_id, dc_id FROM tg_peers WHERE kind=? AND peer_id=?`,
+		string(kind), peerID,
+	).Scan(&accessHash, &name, &photoID, &dcID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, "", 0, 0, false, nil
+	}
+	if err != nil {
+		return 0, "", 0, 0, false, err
+	}
+	return accessHash, name, photoID, dcID, true, nil
+}
+
+func (s *Store) ClearTGUpdateState() error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if _, err := s.db.Exec(`DELETE FROM tg_update_state`); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(`DELETE FROM tg_channel_pts`)
+	return err
+}
+
+var (
+	_ updates.StateStorage        = (*Store)(nil)
+	_ updates.ChannelAccessHasher = (*Store)(nil)
+	_ updates.UserAccessHasher    = (*Store)(nil)
+)
+
+func (s *Store) GetState(_ context.Context, userID int64) (updates.State, bool, error) {
+	var st updates.State
+	err := s.db.QueryRow(
+		`SELECT pts, qts, date, seq FROM tg_update_state WHERE user_id = ?`, userID,
+	).Scan(&st.Pts, &st.Qts, &st.Date, &st.Seq)
+	if errors.Is(err, sql.ErrNoRows) {
+		return updates.State{}, false, nil
+	}
+	if err != nil {
+		return updates.State{}, false, err
+	}
+	return st, true, nil
+}
+
+func (s *Store) SetState(_ context.Context, userID int64, state updates.State) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(
+		`INSERT INTO tg_update_state (user_id, pts, qts, date, seq) VALUES (?, ?, ?, ?, ?)
+		 ON CONFLICT(user_id) DO UPDATE SET pts=excluded.pts, qts=excluded.qts, date=excluded.date, seq=excluded.seq`,
+		userID, state.Pts, state.Qts, state.Date, state.Seq,
+	); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM tg_channel_pts WHERE user_id = ?`, userID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *Store) SetPts(_ context.Context, userID int64, pts int) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	res, err := s.db.Exec(`UPDATE tg_update_state SET pts = ? WHERE user_id = ?`, pts, userID)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return errors.New("user update state not found")
+	}
+	return nil
+}
+
+func (s *Store) SetQts(_ context.Context, userID int64, qts int) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	res, err := s.db.Exec(`UPDATE tg_update_state SET qts = ? WHERE user_id = ?`, qts, userID)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return errors.New("user update state not found")
+	}
+	return nil
+}
+
+func (s *Store) SetDate(_ context.Context, userID int64, date int) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	res, err := s.db.Exec(`UPDATE tg_update_state SET date = ? WHERE user_id = ?`, date, userID)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return errors.New("user update state not found")
+	}
+	return nil
+}
+
+func (s *Store) SetSeq(_ context.Context, userID int64, seq int) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	res, err := s.db.Exec(`UPDATE tg_update_state SET seq = ? WHERE user_id = ?`, seq, userID)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return errors.New("user update state not found")
+	}
+	return nil
+}
+
+func (s *Store) SetDateSeq(_ context.Context, userID int64, date, seq int) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	res, err := s.db.Exec(`UPDATE tg_update_state SET date = ?, seq = ? WHERE user_id = ?`, date, seq, userID)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return errors.New("user update state not found")
+	}
+	return nil
+}
+
+func (s *Store) GetChannelPts(_ context.Context, userID, channelID int64) (int, bool, error) {
+	var pts int
+	err := s.db.QueryRow(`SELECT pts FROM tg_channel_pts WHERE user_id = ? AND channel_id = ?`, userID, channelID).Scan(&pts)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	return pts, true, nil
+}
+
+func (s *Store) SetChannelPts(_ context.Context, userID, channelID int64, pts int) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	_, err := s.db.Exec(
+		`INSERT INTO tg_channel_pts (user_id, channel_id, pts) VALUES (?, ?, ?)
+		 ON CONFLICT(user_id, channel_id) DO UPDATE SET pts=excluded.pts`,
+		userID, channelID, pts,
+	)
+	return err
+}
+
+func (s *Store) ForEachChannels(ctx context.Context, userID int64, f func(ctx context.Context, channelID int64, pts int) error) error {
+	rows, err := s.db.Query(`SELECT channel_id, pts FROM tg_channel_pts WHERE user_id = ?`, userID)
+	if err != nil {
+		return err
+	}
+	type chPts struct {
+		id  int64
+		pts int
+	}
+	var list []chPts
+	for rows.Next() {
+		var item chPts
+		if err := rows.Scan(&item.id, &item.pts); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		list = append(list, item)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return err
+	}
+	_ = rows.Close()
+
+	sort.Slice(list, func(i, j int) bool { return list[i].id < list[j].id })
+	for _, item := range list {
+		if err := f(ctx, item.id, item.pts); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) GetTGOutboxMaxID(chatID string) int {
+	var outboxMax int
+	_ = s.db.QueryRow(`SELECT read_outbox_max_id FROM chats WHERE id = ?`, chatID).Scan(&outboxMax)
+	return outboxMax
+}
+
+func (s *Store) SetChannelAccessHash(_ context.Context, _, channelID, accessHash int64) error {
+	return s.UpsertTGPeer(TGPeerChannel, channelID, accessHash, "", 0, 0, false)
+}
+
+func (s *Store) GetChannelAccessHash(_ context.Context, _, channelID int64) (int64, bool, error) {
+	hash, _, _, _, found, err := s.GetTGPeer(TGPeerChannel, channelID)
+	if err != nil || !found || hash == 0 {
+		return 0, false, err
+	}
+	return hash, true, nil
+}
+
+func (s *Store) SetUserAccessHash(_ context.Context, _, targetUserID, accessHash int64) error {
+	return s.UpsertTGPeer(TGPeerUser, targetUserID, accessHash, "", 0, 0, false)
+}
+
+func (s *Store) GetUserAccessHash(_ context.Context, _, targetUserID int64) (int64, bool, error) {
+	hash, _, _, _, found, err := s.GetTGPeer(TGPeerUser, targetUserID)
+	if err != nil || !found || hash == 0 {
+		return 0, false, err
+	}
+	return hash, true, nil
+}

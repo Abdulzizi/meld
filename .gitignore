@@ -33,3 +33,4 @@ src-tauri/gen/android/app/src/main/jniLibs/
 
 # graft's local graph cache — regenerable, not committed (run `graft build`).
 /graft/
+.pnpm-store/
