@@ -114,3 +114,4 @@ Optional fields are omitted when empty. `text` is the caption for media.
 - WhatsApp: ingest `HistorySync` on linking, capped to 90 days. Ingest live messages, receipts, reactions, edits, revokes, and push names. Skip status broadcasts and newsletters.
 - Telegram: on connect, fetch dialogs (up to 300) and store the last 30 messages of each. Persist update state so messages received while the app was closed are recovered on the next start. Skip broadcast channels; keep groups and supergroups.
 - Unread: Telegram uses the server dialog count, kept current through read updates. WhatsApp counts incoming messages after the chat's last read marker.
+- Mentions: on startup, stored Telegram messages containing `@<id>` tokens are rewritten with cached peer names so older messages render mentions after an upgrade.

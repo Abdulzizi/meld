@@ -97,3 +97,56 @@ func TestApplyWAMentions(t *testing.T) {
 		t.Fatalf("applyWAMentions() jids = %v", jids)
 	}
 }
+
+func TestRepairTelegramMentions(t *testing.T) {
+	dir := t.TempDir()
+	store, err := OpenStore(dir)
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer store.Close()
+
+	if err := store.UpsertChatFromSync(ChatSyncUpdate{
+		ID:      "tg:user:222",
+		Network: NetworkTelegram,
+		Name:    "Project Group",
+	}); err != nil {
+		t.Fatalf("UpsertChatFromSync: %v", err)
+	}
+	if err := store.UpsertTGPeer(TGPeerUser, 269797078089820, 1, "Fachrizal", 0, 0, false); err != nil {
+		t.Fatalf("UpsertTGPeer 42: %v", err)
+	}
+	if err := store.UpsertTGPeer(TGPeerUser, 147429097734158, 1, "@fachri", 0, 0, false); err != nil {
+		t.Fatalf("UpsertTGPeer 43: %v", err)
+	}
+	if _, err := store.UpsertMessage(StoredMessage{
+		Message: Message{
+			ID:         "1",
+			ChatID:     "tg:user:222",
+			SenderID:   "222",
+			SenderName: "Sender",
+			TS:         1,
+			Kind:       "text",
+			Text:       "Peserta: @269797078089820 dan @147429097734158 plus @99999",
+		},
+		SortOrder: 1,
+	}, false, false); err != nil {
+		t.Fatalf("UpsertMessage: %v", err)
+	}
+
+	changed, err := store.RepairTelegramMentions()
+	if err != nil {
+		t.Fatalf("RepairTelegramMentions: %v", err)
+	}
+	if changed != 1 {
+		t.Fatalf("RepairTelegramMentions changed = %d, want 1", changed)
+	}
+	msg, ok, err := store.GetMessage("tg:user:222", "1")
+	if err != nil || !ok {
+		t.Fatalf("GetMessage: ok=%v err=%v", ok, err)
+	}
+	want := "Peserta: @Fachrizal dan @fachri plus @99999"
+	if msg.Text != want {
+		t.Fatalf("message text = %q, want %q", msg.Text, want)
+	}
+}

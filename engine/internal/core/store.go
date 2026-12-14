@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -1058,6 +1059,98 @@ func (s *Store) CancelPending(chatID, clientID string) (string, error) {
 		return "", err
 	}
 	return id, nil
+}
+
+var numericMentionPattern = regexp.MustCompile(`@(\d{5,})`)
+
+func (s *Store) RepairTelegramMentions() (int, error) {
+	rows, err := s.db.Query(`SELECT chat_id, id, kind, text FROM messages WHERE chat_id LIKE 'tg:%' AND text LIKE '%@%'`)
+	if err != nil {
+		return 0, err
+	}
+	type candidate struct {
+		chatID string
+		msgID  string
+		kind   string
+		text   string
+	}
+	candidates := make([]candidate, 0)
+	for rows.Next() {
+		var c candidate
+		if err := rows.Scan(&c.chatID, &c.msgID, &c.kind, &c.text); err != nil {
+			_ = rows.Close()
+			return 0, err
+		}
+		candidates = append(candidates, c)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return 0, err
+	}
+	_ = rows.Close()
+
+	type update struct {
+		chatID string
+		msgID  string
+		kind   string
+		text   string
+	}
+	updates := make([]update, 0)
+	chats := make(map[string]bool)
+	for _, c := range candidates {
+		replaced := s.resolveNumberMentions(c.text)
+		if replaced == c.text {
+			continue
+		}
+		updates = append(updates, update{chatID: c.chatID, msgID: c.msgID, kind: c.kind, text: replaced})
+		chats[c.chatID] = true
+	}
+	if len(updates) == 0 {
+		return 0, nil
+	}
+
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, u := range updates {
+		if _, err := tx.Exec(`UPDATE messages SET text=? WHERE chat_id=? AND id=?`, u.text, u.chatID, u.msgID); err != nil {
+			return 0, err
+		}
+		if err := upsertFTSTx(tx, u.chatID, u.msgID, u.kind, u.text); err != nil {
+			return 0, err
+		}
+	}
+	for chatID := range chats {
+		if err := s.refreshChatSummaryTx(tx, chatID); err != nil {
+			return 0, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return len(updates), nil
+}
+
+func (s *Store) resolveNumberMentions(text string) string {
+	return numericMentionPattern.ReplaceAllStringFunc(text, func(token string) string {
+		raw := strings.TrimPrefix(token, "@")
+		userID, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || userID == 0 {
+			return token
+		}
+		_, name, _, _, _, _ := s.GetTGPeer(TGPeerUser, userID)
+		if name == "" || name == raw {
+			return token
+		}
+		if strings.HasPrefix(name, "@") {
+			return name
+		}
+		return "@" + name
+	})
 }
 
 func (s *Store) EditMessage(chatID, msgID, newText string) (bool, error) {

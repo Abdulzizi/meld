@@ -70,6 +70,7 @@ func Start(configJSON string, onEvent EventFunc) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
+	_, _ = store.RepairTelegramMentions()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	e := &Engine{
