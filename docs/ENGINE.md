@@ -18,11 +18,12 @@ typedef void (*meld_event_cb)(const char* json);
 int   meld_engine_start(const char* config_json, meld_event_cb cb);
 int   meld_engine_command(const char* command_json);
 char* meld_engine_query(const char* query_json);
+char* meld_engine_last_error(void);
 void  meld_engine_free(char* p);
 void  meld_engine_stop(void);
 ```
 
-- `meld_engine_start`: `{"data_dir": "...", "tg_api_id": 0, "tg_api_hash": ""}`. Returns 0 on success.
+- `meld_engine_start`: `{"data_dir": "...", "tg_api_id": 0, "tg_api_hash": ""}`. Returns 0 on success. On failure the reason is available from `meld_engine_last_error` (heap string, free with `meld_engine_free`) so the app can show the real message instead of a numeric code.
 - `meld_engine_command`: fire-and-forget, returns 0 if accepted. Results arrive as events.
 - `meld_engine_query`: synchronous, reads the local store (some queries may hit the network, noted below). Always returns a heap string `{"ok":true,"data":...}` or `{"ok":false,"error":"..."}`. The caller must release it with `meld_engine_free`. Safe to call from any thread, concurrently.
 - Events: JSON objects passed to the callback from any thread. The string is only valid during the call.

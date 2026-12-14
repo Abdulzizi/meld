@@ -10,6 +10,7 @@ unsafe extern "C" {
     fn meld_engine_command(command_json: *const c_char) -> c_int;
     fn meld_engine_query(query_json: *const c_char) -> *mut c_char;
     fn meld_engine_free(p: *mut c_char);
+    fn meld_engine_last_error() -> *mut c_char;
     fn meld_engine_stop();
 }
 
@@ -63,7 +64,20 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
     if rc == 0 {
         Ok(())
     } else {
-        Err(format!("meld_engine_start failed with code {rc}"))
+        let detail = unsafe {
+            let ptr = meld_engine_last_error();
+            if ptr.is_null() {
+                String::new()
+            } else {
+                let guard = EnginePtr(ptr);
+                CStr::from_ptr(guard.0).to_string_lossy().into_owned()
+            }
+        };
+        if detail.trim().is_empty() {
+            Err(format!("meld_engine_start failed with code {rc}"))
+        } else {
+            Err(detail)
+        }
     }
 }
 

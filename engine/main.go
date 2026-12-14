@@ -24,17 +24,32 @@ import (
 )
 
 var (
-	engineMu     sync.Mutex
-	activeEngine *core.Engine
-	nextGen      atomic.Uint64
-	activeGen    atomic.Uint64
+	engineMu       sync.Mutex
+	activeEngine   *core.Engine
+	nextGen        atomic.Uint64
+	activeGen      atomic.Uint64
+	lastStartError string
 )
+
+func setLastStartError(msg string) {
+	engineMu.Lock()
+	lastStartError = msg
+	engineMu.Unlock()
+}
+
+func lastStartErrorText() string {
+	engineMu.Lock()
+	defer engineMu.Unlock()
+	return lastStartError
+}
 
 //export meld_engine_start
 func meld_engine_start(configJSON *C.char, cb C.meld_event_cb) C.int {
 	if configJSON == nil {
+		setLastStartError("config_json is null")
 		return 1
 	}
+	setLastStartError("")
 	cfgStr := C.GoString(configJSON)
 
 	engineMu.Lock()
@@ -59,6 +74,7 @@ func meld_engine_start(configJSON *C.char, cb C.meld_event_cb) C.int {
 	})
 	if err != nil {
 		activeGen.CompareAndSwap(gen, 0)
+		setLastStartError(err.Error())
 		return 1
 	}
 
@@ -121,6 +137,11 @@ func meld_engine_free(p *C.char) {
 	if p != nil {
 		C.free(unsafe.Pointer(p))
 	}
+}
+
+//export meld_engine_last_error
+func meld_engine_last_error() *C.char {
+	return C.CString(lastStartErrorText())
 }
 
 //export meld_engine_stop
