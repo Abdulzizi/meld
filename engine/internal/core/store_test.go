@@ -1025,3 +1025,33 @@ func TestCancelPendingOnlyMatchesUnsentRows(t *testing.T) {
 		}
 	}
 }
+
+func TestStoreGetMessagesPastFiveHundred(t *testing.T) {
+	st, err := OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer st.Close()
+
+	chatID := "wa:wa1:15550003333@s.whatsapp.net"
+	for i := 1; i <= 600; i++ {
+		if _, err := st.UpsertMessage(StoredMessage{
+			Message: Message{
+				ID:     fmt.Sprintf("m%d", i),
+				ChatID: chatID,
+				TS:     int64(i * 1000),
+				Kind:   "text",
+				Text:   fmt.Sprintf("msg %d", i),
+			},
+		}, false, false); err != nil {
+			t.Fatalf("insert m%d: %v", i, err)
+		}
+	}
+	msgs, err := st.GetMessages(chatID, "", 540)
+	if err != nil {
+		t.Fatalf("GetMessages: %v", err)
+	}
+	if len(msgs) != 540 {
+		t.Fatalf("GetMessages returned %d messages, want 540", len(msgs))
+	}
+}

@@ -2366,8 +2366,8 @@ func (s *Store) GetMessages(chatID, beforeID string, limit int) ([]Message, erro
 	if limit <= 0 {
 		limit = 50
 	}
-	if limit > 500 {
-		limit = 500
+	if limit > 20000 {
+		limit = 20000
 	}
 
 	var rows *sql.Rows

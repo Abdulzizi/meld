@@ -81,7 +81,8 @@ Rejected:
   - Files: `src-tauri/src/local/mod.rs`, `engine/internal/core/engine.go`, `engine/internal/core/store.go`, tests.
   - Verify: `cd engine && go test ./...` (new tests: duplicate error drops the row; cancel on a sent row is a no-op); `cargo test`.
   - Exit: no queued send loses its file or ends falsely failed.
-- [ ] **P4 Long history** — raise the `GetMessages` cap.
+- [x] **P4 Long history** — raise the `GetMessages` cap.
+  - Note: `go test ./...` and `cargo check` passed. Manual check remains: scroll a long chat past 500 messages.
   - Files: `engine/internal/core/store.go`, `engine/internal/core/store_test.go`.
   - Verify: `go test ./...` with a 600-message chat test; manual: scroll a long chat past 500.
   - Exit: older stored messages load on scroll.
