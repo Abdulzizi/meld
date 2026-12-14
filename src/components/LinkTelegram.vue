@@ -4,16 +4,19 @@ import { HugeiconsIcon } from "@hugeicons/vue";
 import AlertCircleIcon from "@hugeicons/core-free-icons/AlertCircleIcon";
 import CheckmarkCircle02Icon from "@hugeicons/core-free-icons/CheckmarkCircle02Icon";
 import RefreshIcon from "@hugeicons/core-free-icons/RefreshIcon";
+import QrCodeIcon from "@hugeicons/core-free-icons/QrCodeIcon";
 import ViewIcon from "@hugeicons/core-free-icons/ViewIcon";
 import ViewOffIcon from "@hugeicons/core-free-icons/ViewOffIcon";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import QrCode from "@/components/QrCode.vue";
 import type { EngineConnectionState } from "@/lib/ipc";
 
 const props = defineProps<{
   state: EngineConnectionState;
   accountId?: string;
   accountName?: string;
+  qrCode?: string;
   error?: string | null;
   busy?: boolean;
   allowCancel?: boolean;
@@ -23,6 +26,7 @@ const emit = defineEmits<{
   (e: "submit-phone", phone: string): void;
   (e: "submit-code", code: string): void;
   (e: "submit-password", password: string): void;
+  (e: "start-qr"): void;
   (e: "cancel"): void;
 }>();
 
@@ -31,6 +35,7 @@ const codeId = useId();
 const passwordId = useId();
 const errorId = useId();
 
+const mode = ref<"qr" | "phone">("qr");
 const phone = ref("");
 const code = ref("");
 const password = ref("");
@@ -138,48 +143,157 @@ function handlePasswordSubmit(): void {
       <span class="min-w-0 [overflow-wrap:anywhere]">{{ displayError }}</span>
     </div>
 
-    <form
-      v-if="state === 'logged_out'"
-      class="flex flex-col gap-3"
-      novalidate
-      @submit.prevent="handlePhoneSubmit"
-    >
-      <div class="flex flex-col gap-1.5">
-        <label :for="phoneId" class="text-[0.8125rem] font-medium text-foreground">
-          Phone number
-        </label>
-        <Input
-          :id="phoneId"
-          :model-value="phone"
-          type="tel"
-          autocomplete="tel"
-          placeholder="+[country code] [number]"
-          :disabled="busy"
-          :aria-describedby="displayError ? errorId : undefined"
-          required
-          @update:model-value="phone = toText($event); validationError = null"
-        />
-      </div>
-      <div class="flex items-center gap-2">
-        <Button
-          type="submit"
-          class="h-10 flex-1"
-          :disabled="busy || !phone.trim()"
+    <div v-if="state === 'logged_out'" class="flex flex-col gap-3">
+      <div
+        role="group"
+        aria-label="Linking method"
+        class="flex items-center gap-1 rounded-[10px] border border-border bg-sidebar p-1"
+      >
+        <button
+          type="button"
+          :aria-pressed="mode === 'qr'"
+          class="h-8 flex-1 rounded-[7px] text-[0.75rem] font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+          :class="
+            mode === 'qr'
+              ? 'bg-background text-foreground shadow-sm'
+              : 'text-muted-foreground hover:bg-row-hover hover:text-foreground'
+          "
+          @click="mode = 'qr'"
         >
-          {{ busy ? "Sending…" : "Send code" }}
-        </Button>
+          QR code
+        </button>
+        <button
+          type="button"
+          :aria-pressed="mode === 'phone'"
+          class="h-8 flex-1 rounded-[7px] text-[0.75rem] font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+          :class="
+            mode === 'phone'
+              ? 'bg-background text-foreground shadow-sm'
+              : 'text-muted-foreground hover:bg-row-hover hover:text-foreground'
+          "
+          @click="mode = 'phone'"
+        >
+          Phone number
+        </button>
+      </div>
+
+      <template v-if="mode === 'qr'">
+        <p class="text-[0.8125rem] leading-[1.45] text-muted-foreground">
+          Link this device by confirming a QR code from the Telegram app on your
+          phone.
+        </p>
         <Button
-          v-if="allowCancel"
+          type="button"
+          class="h-10 w-full gap-2"
+          :disabled="busy"
+          @click="emit('start-qr')"
+        >
+          <HugeiconsIcon
+            :icon="QrCodeIcon"
+            :size="16"
+            :stroke-width="1.85"
+            aria-hidden="true"
+          />
+          <span>Link with QR code</span>
+        </Button>
+      </template>
+
+      <form
+        v-else
+        class="flex flex-col gap-3"
+        novalidate
+        @submit.prevent="handlePhoneSubmit"
+      >
+        <div class="flex flex-col gap-1.5">
+          <label
+            :for="phoneId"
+            class="text-[0.8125rem] font-medium text-foreground"
+          >
+            Phone number
+          </label>
+          <Input
+            :id="phoneId"
+            :model-value="phone"
+            type="tel"
+            autocomplete="tel"
+            placeholder="+[country code] [number]"
+            :disabled="busy"
+            :aria-describedby="displayError ? errorId : undefined"
+            required
+            @update:model-value="phone = toText($event); validationError = null"
+          />
+        </div>
+        <div class="flex items-center gap-2">
+          <Button
+            type="submit"
+            class="h-10 flex-1"
+            :disabled="busy || !phone.trim()"
+          >
+            {{ busy ? "Sending…" : "Send code" }}
+          </Button>
+          <Button
+            v-if="allowCancel"
+            type="button"
+            variant="ghost"
+            class="h-10"
+            :disabled="busy"
+            @click="emit('cancel')"
+          >
+            Cancel
+          </Button>
+        </div>
+      </form>
+    </div>
+
+    <div
+      v-else-if="state === 'pairing'"
+      class="flex flex-col items-center gap-3 text-center"
+    >
+      <template v-if="qrCode">
+        <QrCode
+          :value="qrCode"
+          :size="240"
+          ecc="L"
+          label="Telegram pairing QR code"
+        />
+        <div class="space-y-1">
+          <p class="text-[0.8125rem] font-medium leading-[1.4] text-foreground">
+            Open Telegram &gt; Settings &gt; Devices &gt; Link Desktop Device
+          </p>
+          <p role="status" class="text-[0.75rem] text-muted-foreground">
+            QR code refreshes automatically.
+          </p>
+        </div>
+      </template>
+
+      <div
+        v-else
+        role="status"
+        class="flex min-h-[160px] flex-col items-center justify-center gap-2 text-[0.8125rem] text-muted-foreground"
+      >
+        <HugeiconsIcon
+          :icon="RefreshIcon"
+          :size="20"
+          :stroke-width="1.75"
+          class="motion-safe:animate-spin"
+          aria-hidden="true"
+        />
+        <span>Generating QR code…</span>
+      </div>
+
+      <div class="flex w-full items-center justify-center gap-2 pt-0.5">
+        <Button
           type="button"
           variant="ghost"
-          class="h-10"
+          size="sm"
+          class="h-8 text-[0.75rem]"
           :disabled="busy"
           @click="emit('cancel')"
         >
           Cancel
         </Button>
       </div>
-    </form>
+    </div>
 
     <div
       v-else-if="state === 'connecting'"
