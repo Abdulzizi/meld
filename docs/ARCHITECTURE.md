@@ -125,7 +125,7 @@ All persistent state lives inside Tauri's `app_data_dir()` (on macOS: `~/Library
   - WhatsApp status broadcasts and newsletters are skipped.
   - Telegram broadcast channels are always skipped in Phase 1. `telegram_channel_opt_in` and `telegram_sync_chats` are compatibility stubs for the Settings → Channels tab and only return a notice; real opt-in is tracked as `F2` in the roadmap.
 - **Voice notes:** Recorded natively via `tauri-plugin-audio-recorder` (WAV on macOS), transcoded in Rust (`voice.rs`, `ogg`, `rusty-opus`, `symphonia`) to OGG/Opus before handing to the engine's `send_media` with `voice: true`.
-- **On-demand media:** Media and avatars are fetched lazily when `fetch_media` is called, deduplicated per key in Go, and cached under `engine/media/` and `engine/avatars/`. Photo bubbles build a 1280 px preview from the full media in the webview (`src/lib/media.ts`) and fall back to the network thumbnail when the original cannot be fetched.
+- **On-demand media:** Media and avatars are fetched lazily when `fetch_media` is called, deduplicated per key in Go, and cached under `engine/media/` and `engine/avatars/`. Photo bubbles build a 1280 px preview from the full media in the webview (`src/lib/media.ts`) and fall back to the network thumbnail when the original cannot be fetched. The cache is capped at 2 GiB by message age (`MELD_MEDIA_CACHE_MB` overrides it), pruned at engine start and every 24 hours; `fetch_media` refuses a full file above 64 MiB with `media_too_large: <bytes>` while thumbnails still load.
 
 ## Rust ↔ Vue IPC
 
@@ -148,6 +148,8 @@ paginate_thread_back(room_id, root_event_id) -> boolean
 send_thread_text(room_id, root_event_id, body, formatted_body?)
 send_text(room_id, body, formatted_body?, reply_to?, mentions?)
 fetch_media(source, mode?, width?, height?, crop?) -> bytes
+cache_info() -> CacheInfo                     // { media_bytes, avatar_bytes, files }
+clear_media_cache() -> u64                    // bytes freed
 get_chat_members(room_id) -> ChatMember[]
 send_media(bytes, headers)
 send_reaction(room_id, event_id, key) -> boolean

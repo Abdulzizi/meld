@@ -33,6 +33,7 @@ use crate::{
 };
 
 const MAX_UPLOAD_BYTES: usize = 24 * 1024 * 1024;
+const MAX_INLINE_MEDIA_BYTES: u64 = 64 * 1024 * 1024;
 
 #[tauri::command]
 pub fn ping() -> &'static str {
@@ -432,12 +433,24 @@ pub async fn delete_message(room_id: String, event_id: String) -> Result<(), Str
     .await
 }
 
-async fn query_media_file(q: serde_json::Value) -> Result<Vec<u8>, String> {
+async fn query_media_file(
+    q: serde_json::Value,
+    max_bytes: Option<u64>,
+) -> Result<Vec<u8>, String> {
     let data = core_engine::query_async(q).await?;
     let info: EngineMediaPath =
         serde_json::from_value(data).map_err(|e| format!("invalid media payload: {e}"))?;
     if info.path.trim().is_empty() {
         return Err("media not available".to_owned());
+    }
+    if let Some(limit) = max_bytes {
+        let size = tokio::fs::metadata(&info.path)
+            .await
+            .map(|meta| meta.len())
+            .unwrap_or(0);
+        if size > limit {
+            return Err(format!("media_too_large: {size}"));
+        }
     }
     let bytes = tokio::fs::read(&info.path)
         .await
@@ -462,7 +475,7 @@ pub async fn fetch_media(
             query_media_file(json!({
                 "q": "avatar",
                 "chat_id": chat_id,
-            }))
+            }), None)
             .await?
         }
         MediaSourceTarget::Thumb { chat_id, msg_id } => {
@@ -471,7 +484,7 @@ pub async fn fetch_media(
                 "chat_id": chat_id,
                 "id": msg_id,
                 "thumbnail": true,
-            }))
+            }), None)
             .await?
         }
         MediaSourceTarget::Media { chat_id, msg_id } => {
@@ -481,27 +494,33 @@ pub async fn fetch_media(
                     "chat_id": chat_id,
                     "id": msg_id,
                     "thumbnail": true,
-                }))
+                }), None)
                 .await
                 {
                     Ok(data) => data,
                     Err(_) => {
-                        query_media_file(json!({
-                            "q": "media",
-                            "chat_id": chat_id,
-                            "id": msg_id,
-                            "thumbnail": false,
-                        }))
+                        query_media_file(
+                            json!({
+                                "q": "media",
+                                "chat_id": chat_id,
+                                "id": msg_id,
+                                "thumbnail": false,
+                            }),
+                            Some(MAX_INLINE_MEDIA_BYTES),
+                        )
                         .await?
                     }
                 }
             } else {
-                query_media_file(json!({
-                    "q": "media",
-                    "chat_id": chat_id,
-                    "id": msg_id,
-                    "thumbnail": false,
-                }))
+                query_media_file(
+                    json!({
+                        "q": "media",
+                        "chat_id": chat_id,
+                        "id": msg_id,
+                        "thumbnail": false,
+                    }),
+                    Some(MAX_INLINE_MEDIA_BYTES),
+                )
                 .await?
             }
         }
@@ -899,4 +918,32 @@ pub async fn save_folders(
     tokio::task::spawn_blocking(move || persist_folders(&data_dir, &folders))
         .await
         .map_err(|e| format!("folders save task failed: {e}"))?
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct CacheInfoPayload {
+    pub media_bytes: i64,
+    pub avatar_bytes: i64,
+    pub files: i64,
+}
+
+async fn engine_cache_info() -> Result<CacheInfoPayload, String> {
+    let data = core_engine::query_async(json!({ "q": "cache_info" })).await?;
+    serde_json::from_value(data).map_err(|e| format!("invalid cache payload: {e}"))
+}
+
+#[tauri::command]
+pub async fn cache_info() -> Result<CacheInfoPayload, String> {
+    engine_cache_info().await
+}
+
+#[tauri::command]
+pub async fn clear_media_cache() -> Result<u64, String> {
+    let before = engine_cache_info().await?;
+    core_engine::command_async(json!({ "cmd": "clear_media_cache" })).await?;
+    let after = engine_cache_info().await?;
+    let total = |info: &CacheInfoPayload| {
+        info.media_bytes.max(0) as u64 + info.avatar_bytes.max(0) as u64
+    };
+    Ok(total(&before).saturating_sub(total(&after)))
 }

@@ -39,6 +39,8 @@ pub fn run() {
             commands::edit_message,
             commands::delete_message,
             commands::fetch_media,
+            commands::cache_info,
+            commands::clear_media_cache,
             commands::send_media,
             commands::prepare_voice_recording,
             commands::discard_voice_note,

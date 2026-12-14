@@ -20,6 +20,7 @@ import {
   downloadMediaFile,
   formatFileSize,
   loadMediaUrl,
+  mediaTooLargeBytes,
 } from "@/lib/media";
 
 const GENERIC_IMAGE_NAME = /^(image|photo|img|picture|media)\.[a-z0-9]{2,5}$/i;
@@ -33,6 +34,17 @@ const emit = defineEmits<{
   (e: "close"): void;
   (e: "select", item: TimelineItem): void;
 }>();
+
+function mediaErrorMessage(err: unknown, fallback: string): string {
+  const bytes = mediaTooLargeBytes(err);
+  if (bytes) {
+    return `Too large to preview — ${formatFileSize(bytes)}`;
+  }
+  if (typeof err === "string" && err.trim()) {
+    return err;
+  }
+  return err instanceof Error && err.message ? err.message : fallback;
+}
 
 const fullUrl = ref<string | null>(null);
 const loading = ref(false);
@@ -143,8 +155,7 @@ function loadFull(): void {
     })
     .catch((err) => {
       if (token === loadToken) {
-        error.value =
-          err instanceof Error ? err.message : "Could not load full photo.";
+        error.value = mediaErrorMessage(err, "Could not load full photo.");
       }
     })
     .finally(() => {
@@ -163,8 +174,7 @@ async function handleDownload(): Promise<void> {
   try {
     await downloadMediaFile(media.source, downloadFilename.value, media.mime);
   } catch (err) {
-    error.value =
-      err instanceof Error ? err.message : "Could not download photo.";
+    error.value = mediaErrorMessage(err, "Could not download photo.");
   } finally {
     downloading.value = false;
   }

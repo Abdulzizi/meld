@@ -289,6 +289,20 @@ export function fetchMedia(
   });
 }
 
+export interface CacheInfo {
+  media_bytes: number;
+  avatar_bytes: number;
+  files: number;
+}
+
+export function cacheInfo(): Promise<CacheInfo> {
+  return invoke<CacheInfo>("cache_info");
+}
+
+export function clearMediaCache(): Promise<number> {
+  return invoke<number>("clear_media_cache");
+}
+
 export function sendMedia(payload: {
   roomId: string;
   bytes: Uint8Array;

@@ -18,6 +18,7 @@ import {
   getCachedPreviewUrl,
   loadMediaUrl,
   loadPreviewUrl,
+  mediaTooLargeBytes,
   shortMimeLabel,
 } from "@/lib/media";
 
@@ -51,9 +52,15 @@ const videoStickerFallback = ref(false);
 const stickerPaused = ref(false);
 const downloading = ref(false);
 const downloadError = ref(false);
+const oversizeBytes = ref<number | null>(null);
 
 let observer: IntersectionObserver | null = null;
 let tokenCounter = 0;
+
+const oversizeLabel = computed(() => {
+  const bytes = oversizeBytes.value;
+  return bytes ? `Too large to preview — ${formatFileSize(bytes)}` : "";
+});
 
 const reducedMotion = computed(
   () =>
@@ -522,6 +529,7 @@ function loadFullMedia(): void {
   }
   fullLoading.value = true;
   fullError.value = false;
+  oversizeBytes.value = null;
   const expectedSource = att.source;
   void loadMediaUrl(att.source, att.mime, { mode: "file" })
     .then((url) => {
@@ -529,8 +537,9 @@ function loadFullMedia(): void {
         fullUrl.value = url;
       }
     })
-    .catch(() => {
+    .catch((err) => {
       if (media.value?.source === expectedSource) {
+        oversizeBytes.value = mediaTooLargeBytes(err);
         fullError.value = true;
       }
     })
@@ -572,9 +581,11 @@ async function handleFileDownload(): Promise<void> {
   }
   downloading.value = true;
   downloadError.value = false;
+  oversizeBytes.value = null;
   try {
     await downloadMediaFile(att.source, displayFilename.value, att.mime);
-  } catch {
+  } catch (err) {
+    oversizeBytes.value = mediaTooLargeBytes(err);
     downloadError.value = true;
   } finally {
     downloading.value = false;
@@ -593,6 +604,7 @@ function resetState(): void {
   stickerPaused.value = reducedMotion.value;
   downloading.value = false;
   downloadError.value = false;
+  oversizeBytes.value = null;
   audioEl.value?.pause();
   audioPlaying.value = false;
   audioCurrentSec.value = 0;
@@ -912,7 +924,7 @@ watch(
               v-else-if="fullError"
               class="rounded-full bg-black/75 px-2.5 py-0.5 text-[0.75rem] font-medium"
             >
-              Failed to load. Tap to retry
+              {{ oversizeBytes ? oversizeLabel : "Failed to load. Tap to retry" }}
             </span>
           </button>
         </template>
@@ -1105,7 +1117,9 @@ watch(
               downloading
                 ? "Downloading…"
                 : downloadError
-                  ? "Download failed"
+                  ? oversizeBytes
+                    ? oversizeLabel
+                    : "Download failed"
                   : fileMetaLine
             }}
           </span>

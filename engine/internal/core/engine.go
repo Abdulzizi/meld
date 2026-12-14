@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -72,6 +73,7 @@ func Start(configJSON string, onEvent EventFunc) (*Engine, error) {
 	}
 	_, _ = store.RepairTelegramMentions()
 	_, _ = store.RepairWhatsAppMentions()
+	_, _ = store.PruneMediaCache(MediaCacheCapBytes())
 
 	ctx, cancel := context.WithCancel(context.Background())
 	e := &Engine{
@@ -84,6 +86,7 @@ func Start(configJSON string, onEvent EventFunc) (*Engine, error) {
 	}
 	e.batcher = newEventBatcher(e.emit, 100*time.Millisecond)
 	e.typing = newTypingTracker(e.emit, 6*time.Second)
+	e.startMediaCacheSweep()
 
 	wa, err := newWAManagerSet(ctx, cfg.DataDir, store, e.batcher, e.typing, e.emit)
 	if err != nil {
@@ -260,6 +263,9 @@ func (e *Engine) Command(commandJSON string) error {
 		})
 	case "retry":
 		return e.handleRetryCommand(cmd)
+	case "clear_media_cache":
+		_, err := e.store.ClearMediaCache()
+		return err
 	case "cancel":
 		id, err := e.store.CancelPending(cmd.ChatID, cmd.ClientID)
 		if err != nil {
@@ -484,6 +490,37 @@ func (e *Engine) launchSend(sender NetworkSender, parsed ParsedChatID, clientID 
 			}
 			e.batcher.markMessage(parsed.Raw, finalID)
 			e.batcher.markChat(parsed.Raw)
+		}
+	}()
+}
+
+const defaultMediaCacheCapBytes int64 = 2 << 30
+
+func MediaCacheCapBytes() int64 {
+	raw := strings.TrimSpace(os.Getenv("MELD_MEDIA_CACHE_MB"))
+	if raw == "" {
+		return defaultMediaCacheCapBytes
+	}
+	mb, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || mb <= 0 {
+		return defaultMediaCacheCapBytes
+	}
+	return mb << 20
+}
+
+func (e *Engine) startMediaCacheSweep() {
+	e.wg.Add(1)
+	go func() {
+		defer e.wg.Done()
+		ticker := time.NewTicker(24 * time.Hour)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-e.ctx.Done():
+				return
+			case <-ticker.C:
+				_, _ = e.store.PruneMediaCache(MediaCacheCapBytes())
+			}
 		}
 	}()
 }

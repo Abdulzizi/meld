@@ -111,10 +111,11 @@ Rejected: keep growing the newest-message window until a search hit appears. It 
   - Exit: a version-0 database opens as version 1 with a backup; a newer version and a corrupt database fail loudly.
   - Note: `quick_check` runs before any schema work, the backup is `VACUUM INTO backups/meld-v<from>-<utc>.db` pruned to three, and `ensureColumns` adds only missing columns for `chats` and `messages`. Tests cover fresh, legacy upgrade with data preserved, newer version refused, corrupt file refused, and backup pruning. Opening a real alpha `meld.db` copy stays manual.
 
-- [ ] **P3 Media cache cap** — prune, clear, size info, fetch cap.
+- [x] **P3 Media cache cap** — prune, clear, size info, fetch cap.
   - Files: `engine/internal/core/store.go`, `engine/internal/core/engine.go`, `src-tauri/src/commands/mod.rs`, `src-tauri/src/lib.rs`, `src/lib/ipc.ts`, `src/components/SettingsModal.vue`, `src/components/MediaMessage.vue`, `src/components/MediaLightbox.vue`, `docs/ARCHITECTURE.md`.
   - Verify: `cd engine && go test ./...`; `cargo check --manifest-path src-tauri/Cargo.toml`; `pnpm exec vue-tsc --noEmit`.
   - Exit: pruning holds the 2 GiB cap, Clear cache frees disk, and a 100 MB file shows the size error instead of loading.
+  - Note: cap is 2 GiB (`MELD_MEDIA_CACHE_MB` override), pruned at start and on a 24-hour ticker; `cache_info`/`clear_media_cache` are live in Settings → General → Storage with a confirm step and a freed-space toast. `fetch_media` refuses `mode: "file"` above 64 MiB with `media_too_large: <bytes>`; the bubble and lightbox render "Too large to preview — X MB". Store tests cover eviction order, missing files, clear-cache, and size info. The 100 MB end-to-end check needs a real oversized message and stays manual.
 
 - [ ] **P4 Offline queue and idempotent retries** — sentinel errors, retry loop, stable ids, resume.
   - Files: `engine/internal/core/engine.go`, `engine/internal/core/store.go`, `engine/internal/core/whatsapp.go`, `engine/internal/core/telegram.go`, `engine/internal/core/engine_test.go`.

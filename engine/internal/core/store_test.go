@@ -758,3 +758,124 @@ func TestStorePrunesBackups(t *testing.T) {
 		t.Fatalf("kept = %v, want %v", kept, want)
 	}
 }
+
+func writeCacheFile(t *testing.T, dir, name string, size int) string {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatalf("mkdir %s: %v", filepath.Dir(path), err)
+	}
+	if err := os.WriteFile(path, make([]byte, size), 0o600); err != nil {
+		t.Fatalf("write %s: %v", path, err)
+	}
+	return path
+}
+
+func insertCacheMessage(t *testing.T, st *Store, id string, ts int64, mediaPath, thumbPath string) {
+	t.Helper()
+	if _, err := st.db.Exec(
+		`INSERT INTO messages (chat_id, id, ts, kind, media_path, media_mime, thumb_path, thumb_mime)
+		 VALUES ('tg:user:1', ?, ?, 'video', ?, 'video/mp4', ?, 'image/jpeg')`,
+		id, ts, mediaPath, thumbPath,
+	); err != nil {
+		t.Fatalf("insert message %s: %v", id, err)
+	}
+}
+
+func TestStorePruneMediaCacheEvictsOldest(t *testing.T) {
+	st, err := OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+	mediaDir := filepath.Join(st.dataDir, "media")
+	oldPath := writeCacheFile(t, mediaDir, "old.mp4", 400)
+	midPath := writeCacheFile(t, mediaDir, "mid.mp4", 400)
+	newPath := writeCacheFile(t, mediaDir, "new.mp4", 400)
+	insertCacheMessage(t, st, "m1", 100, oldPath, "")
+	insertCacheMessage(t, st, "m2", 200, midPath, "")
+	insertCacheMessage(t, st, "m3", 300, newPath, "")
+
+	freed, err := st.PruneMediaCache(1000)
+	if err != nil {
+		t.Fatalf("prune: %v", err)
+	}
+	if freed != 400 {
+		t.Fatalf("freed = %d, want 400", freed)
+	}
+	if _, err := os.Stat(oldPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("oldest file still present (err=%v)", err)
+	}
+	for _, path := range []string{midPath, newPath} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("newer file %s removed: %v", path, err)
+		}
+	}
+	stored, ok, err := st.GetMessageMediaMeta("tg:user:1", "m1")
+	if err != nil || !ok || stored.MediaPath != "" || stored.MediaMime != "" {
+		t.Fatalf("oldest columns not cleared: %+v (ok=%v err=%v)", stored, ok, err)
+	}
+}
+
+func TestStorePruneMediaCacheClearsMissingFiles(t *testing.T) {
+	st, err := OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+	missing := filepath.Join(st.dataDir, "media", "gone.mp4")
+	insertCacheMessage(t, st, "gone", 100, missing, "")
+
+	if _, err := st.PruneMediaCache(1 << 30); err != nil {
+		t.Fatalf("prune: %v", err)
+	}
+	stored, ok, err := st.GetMessageMediaMeta("tg:user:1", "gone")
+	if err != nil || !ok || stored.MediaPath != "" {
+		t.Fatalf("missing file columns not cleared: %+v (ok=%v err=%v)", stored, ok, err)
+	}
+}
+
+func TestStoreClearMediaCache(t *testing.T) {
+	st, err := OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+	mediaPath := writeCacheFile(t, filepath.Join(st.dataDir, "media"), "a.jpg", 300)
+	thumbPath := writeCacheFile(t, filepath.Join(st.dataDir, "media"), "a_thumb.jpg", 100)
+	avatarPath := writeCacheFile(t, filepath.Join(st.dataDir, "avatars"), "b.jpg", 200)
+	insertCacheMessage(t, st, "m1", 100, mediaPath, thumbPath)
+	if _, err := st.db.Exec(
+		`INSERT INTO chats (id, network, avatar_path, avatar_mime) VALUES ('tg:user:1', 'telegram', ?, 'image/jpeg')`,
+		avatarPath,
+	); err != nil {
+		t.Fatalf("insert chat: %v", err)
+	}
+
+	before, err := st.CacheInfo()
+	if err != nil {
+		t.Fatalf("cache info: %v", err)
+	}
+	if before.MediaBytes != 400 || before.AvatarBytes != 200 || before.Files != 3 {
+		t.Fatalf("cache info before = %+v, want 400/200/3", before)
+	}
+	freed, err := st.ClearMediaCache()
+	if err != nil {
+		t.Fatalf("clear cache: %v", err)
+	}
+	if freed != 600 {
+		t.Fatalf("freed = %d, want 600", freed)
+	}
+	after, err := st.CacheInfo()
+	if err != nil || after != (CacheInfo{}) {
+		t.Fatalf("cache info after = %+v (err=%v), want zero", after, err)
+	}
+	stored, _, err := st.GetMessageMediaMeta("tg:user:1", "m1")
+	if err != nil || stored.MediaPath != "" || stored.ThumbPath != "" {
+		t.Fatalf("message cache columns not cleared: %+v (err=%v)", stored, err)
+	}
+	avatarPathNow, _, _, _, err := st.GetChatAvatar("tg:user:1")
+	if err != nil || avatarPathNow != "" {
+		t.Fatalf("avatar path not cleared: %q (err=%v)", avatarPathNow, err)
+	}
+}

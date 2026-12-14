@@ -360,3 +360,13 @@ export function readAudioDuration(file: File): Promise<number | undefined> {
     audio.src = url;
   });
 }
+
+export function mediaTooLargeBytes(err: unknown): number | null {
+  const message = err instanceof Error ? err.message : String(err ?? "");
+  const match = /media_too_large:\s*(\d+)/.exec(message);
+  if (!match) {
+    return null;
+  }
+  const bytes = Number(match[1]);
+  return Number.isFinite(bytes) && bytes > 0 ? bytes : null;
+}

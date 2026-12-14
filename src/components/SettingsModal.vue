@@ -35,7 +35,11 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { networkLabel } from "@/lib/format";
+import { formatFileSize } from "@/lib/media";
+import { showToast } from "@/lib/toast";
 import {
+  cacheInfo,
+  clearMediaCache as clearDiskMediaCache,
   telegramChannelOptIn,
   telegramSyncChats,
   type Folder,
@@ -71,6 +75,10 @@ const activeTab = ref<SettingsTab>("general");
 const appVersion = ref("");
 const accountsRef = ref<InstanceType<typeof AccountsModal> | null>(null);
 const confirmingSignOut = ref(false);
+const cacheBytes = ref<number | null>(null);
+const cacheFiles = ref(0);
+const confirmingClearCache = ref(false);
+const clearingCache = ref(false);
 
 const channelTarget = ref("");
 const channelFilter = ref("");
@@ -103,6 +111,41 @@ const themeOptions: ReadonlyArray<{
   { id: "light", label: "Light", icon: Sun02Icon },
   { id: "dark", label: "Dark", icon: Moon02Icon },
 ];
+
+const cacheLabel = computed(() => {
+  if (cacheBytes.value === null) {
+    return "Checking…";
+  }
+  return `${formatFileSize(cacheBytes.value)} in ${cacheFiles.value} ${cacheFiles.value === 1 ? "file" : "files"}`;
+});
+
+async function refreshCacheInfo(): Promise<void> {
+  try {
+    const info = await cacheInfo();
+    cacheBytes.value = Math.max(0, info.media_bytes) + Math.max(0, info.avatar_bytes);
+    cacheFiles.value = info.files;
+  } catch {
+    cacheBytes.value = 0;
+    cacheFiles.value = 0;
+  }
+}
+
+async function confirmClearCache(): Promise<void> {
+  if (clearingCache.value) {
+    return;
+  }
+  confirmingClearCache.value = false;
+  clearingCache.value = true;
+  try {
+    const freed = await clearDiskMediaCache();
+    showToast(`Freed ${formatFileSize(freed) || "0 B"}`);
+  } catch {
+    showToast("Could not clear the cache");
+  } finally {
+    clearingCache.value = false;
+    void refreshCacheInfo();
+  }
+}
 
 const shortcuts: ReadonlyArray<{ keys: string; label: string }> = [
   { keys: "Cmd / Ctrl + K", label: "Search messages across all chats" },
@@ -140,10 +183,12 @@ watch(
     if (isOpen) {
       activeTab.value = props.initialTab ?? "general";
       confirmingSignOut.value = false;
+      confirmingClearCache.value = false;
       channelNotice.value = null;
       channelError.value = null;
       editingFolderId.value = null;
       editFolderValue.value = "";
+      void refreshCacheInfo();
     } else {
       confirmingSignOut.value = false;
       editingFolderId.value = null;
@@ -347,6 +392,61 @@ function confirmSignOut(): void {
                 />
                 <span>{{ opt.label }}</span>
               </button>
+            </div>
+          </section>
+
+          <section class="space-y-2.5">
+            <h4 class="text-[0.8125rem] font-semibold text-foreground">
+              Storage
+            </h4>
+            <div class="rounded-[12px] border border-border bg-sidebar p-3.5 space-y-3">
+              <div class="flex items-center justify-between gap-2 text-[0.8125rem]">
+                <span class="text-muted-foreground">Media and avatar cache</span>
+                <span class="text-[0.75rem] font-medium text-foreground tabular-nums">
+                  {{ cacheLabel }}
+                </span>
+              </div>
+              <div class="flex items-center justify-end gap-2 border-t border-border pt-3">
+                <template v-if="confirmingClearCache">
+                  <span class="mr-auto text-[0.75rem] text-muted-foreground">
+                    Delete cached media and avatars? They re-download when viewed.
+                  </span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    :disabled="clearingCache"
+                    @click="confirmingClearCache = false"
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    size="sm"
+                    :disabled="clearingCache"
+                    @click="confirmClearCache"
+                  >
+                    Clear cache
+                  </Button>
+                </template>
+                <Button
+                  v-else
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  :disabled="clearingCache"
+                  @click="confirmingClearCache = true"
+                >
+                  <HugeiconsIcon
+                    :icon="Delete02Icon"
+                    :size="15"
+                    :stroke-width="1.75"
+                    aria-hidden="true"
+                  />
+                  <span>Clear cache</span>
+                </Button>
+              </div>
             </div>
           </section>
 

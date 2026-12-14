@@ -69,6 +69,7 @@ type StoredMediaMeta struct {
 
 type Store struct {
 	db      *sql.DB
+	dataDir string
 	writeMu sync.Mutex
 }
 
@@ -95,7 +96,7 @@ func OpenStore(dataDir string) (*Store, error) {
 	db.SetMaxOpenConns(4)
 	db.SetMaxIdleConns(4)
 
-	s := &Store{db: db}
+	s := &Store{db: db, dataDir: dataDir}
 	if err := s.checkIntegrity(); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -2812,4 +2813,194 @@ func (s *Store) GetUserAccessHash(_ context.Context, _, targetUserID int64) (int
 		return 0, false, err
 	}
 	return hash, true, nil
+}
+
+type CacheInfo struct {
+	MediaBytes  int64 `json:"media_bytes"`
+	AvatarBytes int64 `json:"avatar_bytes"`
+	Files       int   `json:"files"`
+}
+
+func (s *Store) CacheInfo() (CacheInfo, error) {
+	var info CacheInfo
+	for _, dir := range []string{"media", "avatars"} {
+		used, files, err := dirUsage(filepath.Join(s.dataDir, dir))
+		if err != nil {
+			return CacheInfo{}, err
+		}
+		info.Files += files
+		if dir == "media" {
+			info.MediaBytes = used
+		} else {
+			info.AvatarBytes = used
+		}
+	}
+	return info, nil
+}
+
+func dirUsage(dir string) (int64, int, error) {
+	var used int64
+	var files int
+	err := filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		info, ierr := entry.Info()
+		if ierr != nil {
+			if errors.Is(ierr, os.ErrNotExist) {
+				return nil
+			}
+			return ierr
+		}
+		used += info.Size()
+		files++
+		return nil
+	})
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return 0, 0, err
+	}
+	return used, files, nil
+}
+
+type mediaCacheEntry struct {
+	chatID  string
+	msgID   string
+	ts      int64
+	paths   []string
+	columns []string
+	size    int64
+	missing bool
+}
+
+func (s *Store) PruneMediaCache(capBytes int64) (int64, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	rows, err := s.db.Query(
+		`SELECT chat_id, id, ts, media_path, media_mime, thumb_path, thumb_mime FROM messages
+		 WHERE media_path != '' OR thumb_path != '' ORDER BY ts ASC, sort_order ASC, id ASC`,
+	)
+	if err != nil {
+		return 0, err
+	}
+	var entries []mediaCacheEntry
+	var total int64
+	for rows.Next() {
+		var e mediaCacheEntry
+		var mediaPath, mediaMime, thumbPath, thumbMime string
+		if err := rows.Scan(&e.chatID, &e.msgID, &e.ts, &mediaPath, &mediaMime, &thumbPath, &thumbMime); err != nil {
+			_ = rows.Close()
+			return 0, err
+		}
+		add := func(path, pathCol, mimeCol string) {
+			if path == "" {
+				return
+			}
+			e.paths = append(e.paths, path)
+			e.columns = append(e.columns, pathCol, mimeCol)
+			info, serr := os.Stat(path)
+			if serr != nil {
+				e.missing = true
+				return
+			}
+			e.size += info.Size()
+		}
+		add(mediaPath, "media_path", "media_mime")
+		add(thumbPath, "thumb_path", "thumb_mime")
+		if len(e.paths) > 0 {
+			entries = append(entries, e)
+			total += e.size
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return 0, err
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+
+	var freed int64
+	for _, e := range entries {
+		if total <= capBytes && !e.missing {
+			continue
+		}
+		if err := s.clearMediaColumns(e); err != nil {
+			return freed, err
+		}
+		for _, path := range e.paths {
+			info, serr := os.Stat(path)
+			if serr != nil {
+				continue
+			}
+			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return freed, err
+			}
+			freed += info.Size()
+		}
+		total -= e.size
+	}
+	return freed, nil
+}
+
+func (s *Store) clearMediaColumns(e mediaCacheEntry) error {
+	sets := make([]string, 0, len(e.columns))
+	for _, col := range e.columns {
+		sets = append(sets, col+"=''")
+	}
+	if len(sets) == 0 {
+		return nil
+	}
+	_, err := s.db.Exec(
+		`UPDATE messages SET `+strings.Join(sets, ", ")+` WHERE chat_id=? AND id=?`, e.chatID, e.msgID,
+	)
+	return err
+}
+
+func (s *Store) ClearMediaCache() (int64, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	var freed int64
+	for _, dir := range []string{"media", "avatars"} {
+		root := filepath.Join(s.dataDir, dir)
+		err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+			if err != nil {
+				if errors.Is(err, os.ErrNotExist) {
+					return nil
+				}
+				return err
+			}
+			if entry.IsDir() {
+				return nil
+			}
+			info, ierr := entry.Info()
+			if ierr != nil {
+				return nil
+			}
+			if rerr := os.Remove(path); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+				return rerr
+			}
+			freed += info.Size()
+			return nil
+		})
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return freed, err
+		}
+	}
+	for _, stmt := range []string{
+		`UPDATE messages SET media_path='', media_mime='' WHERE media_path != ''`,
+		`UPDATE messages SET thumb_path='', thumb_mime='' WHERE thumb_path != ''`,
+		`UPDATE chats SET avatar_path='', avatar_mime='' WHERE avatar_path != ''`,
+	} {
+		if _, err := s.db.Exec(stmt); err != nil {
+			return freed, err
+		}
+	}
+	return freed, nil
 }
