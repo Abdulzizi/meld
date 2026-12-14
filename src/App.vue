@@ -9,9 +9,10 @@ import SettingsModal, { type SettingsTab } from "@/components/SettingsModal.vue"
 import ThreadDrawer from "@/components/ThreadDrawer.vue";
 import { threadsEnabled } from "@/lib/features";
 import ToastHost from "@/components/ToastHost.vue";
+import { Button } from "@/components/ui/button";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { ViewFilter } from "@/lib/format";
-import type { RoomSummary, SearchHit } from "@/lib/ipc";
+import { exportDiagnostics, type RoomSummary, type SearchHit } from "@/lib/ipc";
 import {
   notifyNewMessages,
   resetNotifications,
@@ -87,7 +88,12 @@ const settingsTab = ref<SettingsTab>("general");
 const peekedRoom = ref<RoomSummary | null>(null);
 const showSearchModal = ref(false);
 const searchInitialQuery = ref("");
+const exportingDiagnostics = ref(false);
+const diagnosticsPath = ref("");
+const diagnosticsError = ref("");
+const copiedDataPath = ref(false);
 
+let copiedDataPathTimer: number | null = null;
 let cleanupBootstrap: (() => void) | null = null;
 let stopNotifications: (() => void) | null = null;
 let unmounted = false;
@@ -200,7 +206,44 @@ onUnmounted(() => {
   window.removeEventListener("keydown", onGlobalKeydown);
   cleanupBootstrap?.();
   cleanupBootstrap = null;
+  if (copiedDataPathTimer !== null) {
+    window.clearTimeout(copiedDataPathTimer);
+    copiedDataPathTimer = null;
+  }
 });
+
+async function handleExportDiagnostics(): Promise<void> {
+  if (exportingDiagnostics.value) {
+    return;
+  }
+  exportingDiagnostics.value = true;
+  diagnosticsError.value = "";
+  try {
+    diagnosticsPath.value = await exportDiagnostics();
+  } catch {
+    diagnosticsError.value = "Could not export diagnostics.";
+  } finally {
+    exportingDiagnostics.value = false;
+  }
+}
+
+async function copyDataPath(): Promise<void> {
+  if (!startupFailure.value) {
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(startupFailure.value.data_dir);
+    copiedDataPath.value = true;
+    if (copiedDataPathTimer !== null) {
+      window.clearTimeout(copiedDataPathTimer);
+    }
+    copiedDataPathTimer = window.setTimeout(() => {
+      copiedDataPath.value = false;
+      copiedDataPathTimer = null;
+    }, 2000);
+  } catch {
+  }
+}
 
 async function handleDeleteFolder(folderId: string): Promise<void> {
   if (
@@ -231,6 +274,38 @@ async function handleDeleteFolder(folderId: string): Promise<void> {
         </p>
         <p class="mt-1 font-mono text-[0.75rem] text-foreground [overflow-wrap:anywhere]">
           {{ startupFailure.data_dir }}
+        </p>
+        <div class="mt-4 flex flex-wrap items-center justify-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            :disabled="exportingDiagnostics"
+            @click="handleExportDiagnostics"
+          >
+            Export diagnostics
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            @click="copyDataPath"
+          >
+            {{ copiedDataPath ? "Copied" : "Copy data path" }}
+          </Button>
+        </div>
+        <p
+          v-if="diagnosticsPath"
+          class="mt-2 font-mono text-[0.6875rem] text-muted-foreground [overflow-wrap:anywhere]"
+        >
+          Saved to {{ diagnosticsPath }}
+        </p>
+        <p
+          v-else-if="diagnosticsError"
+          class="mt-2 text-[0.75rem] text-destructive"
+          role="status"
+        >
+          {{ diagnosticsError }}
         </p>
         <p class="mt-4 text-[0.8125rem] text-muted-foreground">
           Your messages are still on disk. Reopen Meld; if this repeats, copy

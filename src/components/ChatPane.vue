@@ -2627,6 +2627,25 @@ watch(
                                 />
                                 <span>Queued</span>
                               </span>
+                              <button
+                                v-else-if="
+                                  entry.item.send_state === 'sending' &&
+                                  entry.item.send_error &&
+                                  entry.item.local_echo_id
+                                "
+                                type="button"
+                                :title="entry.item.send_error"
+                                class="meld-fade-in inline-flex items-center gap-0.5 rounded-md px-1 py-0.5 font-medium hover:bg-row-hover focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+                                @click="emit('retry-send', entry.item.local_echo_id)"
+                              >
+                                <HugeiconsIcon
+                                  :icon="RefreshIcon"
+                                  :size="11"
+                                  :stroke-width="2"
+                                  aria-hidden="true"
+                                />
+                                <span>Retry now</span>
+                              </button>
                               <span
                                 v-else-if="entry.item.send_state === 'sending'"
                                 :title="entry.item.send_error || 'Sending'"
