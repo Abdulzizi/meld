@@ -71,6 +71,8 @@ type Engine struct {
 
 	wg        sync.WaitGroup
 	mu        sync.Mutex
+	sendMu    sync.Mutex
+	sendLoops map[string]chan struct{}
 	stopped   bool
 	logCloser io.Closer
 }
@@ -301,6 +303,7 @@ func (e *Engine) Command(commandJSON string) error {
 		}
 		e.batcher.markMessage(cmd.ChatID, id)
 		e.batcher.markChat(cmd.ChatID)
+		e.nudgeSendLoop(cmd.ChatID, cmd.ClientID)
 	}
 	return nil
 }
@@ -382,7 +385,7 @@ func (e *Engine) handleSendCommand(cmd Command) error {
 	e.batcher.markMessage(parsed.Raw, pendingID)
 	e.batcher.markChat(parsed.Raw)
 
-	e.launchSend(sender, parsed, cmd.ClientID, pl)
+	e.launchSend(sender, parsed, cmd.ClientID, pl, false)
 	return nil
 }
 
@@ -444,16 +447,12 @@ func (e *Engine) handleSendMediaCommand(cmd Command) error {
 	e.batcher.markMessage(parsed.Raw, pendingID)
 	e.batcher.markChat(parsed.Raw)
 
-	e.launchSend(sender, parsed, cmd.ClientID, pl)
+	e.launchSend(sender, parsed, cmd.ClientID, pl, false)
 	return nil
 }
 
 func (e *Engine) handleRetryCommand(cmd Command) error {
 	parsed, err := ParseChatID(cmd.ChatID)
-	if err != nil {
-		return err
-	}
-	sender, err := e.senderFor(parsed)
 	if err != nil {
 		return err
 	}
@@ -463,6 +462,13 @@ func (e *Engine) handleRetryCommand(cmd Command) error {
 	}
 	if !ok {
 		return fmt.Errorf("pending message not found for client_id %s", cmd.ClientID)
+	}
+	if e.nudgeSendLoop(parsed.Raw, cmd.ClientID) {
+		return nil
+	}
+	sender, err := e.senderFor(parsed)
+	if err != nil {
+		return err
 	}
 
 	var pl sendPayload
@@ -482,18 +488,69 @@ func (e *Engine) handleRetryCommand(cmd Command) error {
 		return err
 	}
 	e.batcher.markMessage(parsed.Raw, id)
-	e.launchSend(sender, parsed, cmd.ClientID, pl)
+	e.launchSend(sender, parsed, cmd.ClientID, pl, true)
 	return nil
 }
 
-func (e *Engine) launchSend(sender NetworkSender, parsed ParsedChatID, clientID string, pl sendPayload) {
+func sendLoopKey(chatID, clientID string) string {
+	return chatID + "\x00" + clientID
+}
+
+func (e *Engine) registerSendLoop(chatID, clientID string) (chan struct{}, bool) {
+	e.sendMu.Lock()
+	defer e.sendMu.Unlock()
+	key := sendLoopKey(chatID, clientID)
+	if _, exists := e.sendLoops[key]; exists {
+		return nil, false
+	}
+	if e.sendLoops == nil {
+		e.sendLoops = make(map[string]chan struct{})
+	}
+	nudge := make(chan struct{}, 1)
+	e.sendLoops[key] = nudge
+	return nudge, true
+}
+
+func (e *Engine) deregisterSendLoop(chatID, clientID string) {
+	e.sendMu.Lock()
+	delete(e.sendLoops, sendLoopKey(chatID, clientID))
+	e.sendMu.Unlock()
+}
+
+func (e *Engine) nudgeSendLoop(chatID, clientID string) bool {
+	e.sendMu.Lock()
+	nudge, active := e.sendLoops[sendLoopKey(chatID, clientID)]
+	e.sendMu.Unlock()
+	if !active {
+		return false
+	}
+	select {
+	case nudge <- struct{}{}:
+	default:
+	}
+	return true
+}
+
+func (e *Engine) launchSend(sender NetworkSender, parsed ParsedChatID, clientID string, pl sendPayload, allowStale bool) {
+	nudge, started := e.registerSendLoop(parsed.Raw, clientID)
+	if !started {
+		return
+	}
 	e.wg.Add(1)
 	go func() {
 		defer e.wg.Done()
+		defer e.deregisterSendLoop(parsed.Raw, clientID)
 		backoff := sendRetryInitialBackoff
 		for {
 			stored, ok, err := e.store.GetPendingByClientID(parsed.Raw, clientID)
 			if err != nil || !ok {
+				return
+			}
+			if !allowStale && stored.TS > 0 && stored.TS < time.Now().Add(-pendingSendMaxAge).UnixMilli() {
+				if id, ferr := e.store.MarkPendingFailed(parsed.Raw, clientID, "expired while offline"); ferr == nil && id != "" {
+					e.batcher.markMessage(parsed.Raw, id)
+					e.batcher.markChat(parsed.Raw)
+				}
 				return
 			}
 			if stored.SendPayload != "" {
@@ -526,10 +583,14 @@ func (e *Engine) launchSend(sender NetworkSender, parsed ParsedChatID, clientID 
 				if id, ferr := e.store.MarkPendingRetry(parsed.Raw, clientID, sendErr.Error()); ferr == nil && id != "" {
 					e.batcher.markMessage(parsed.Raw, id)
 				}
+				timer := time.NewTimer(backoff)
 				select {
 				case <-e.ctx.Done():
+					timer.Stop()
 					return
-				case <-time.After(backoff):
+				case <-timer.C:
+				case <-nudge:
+					timer.Stop()
 				}
 				if backoff < sendRetryMaxBackoff {
 					backoff *= 2
@@ -629,7 +690,7 @@ func (e *Engine) resumePendingSends() {
 				pl.ReplyTo = row.ReplyTo.ID
 			}
 		}
-		e.launchSend(sender, parsed, row.ClientID, pl)
+		e.launchSend(sender, parsed, row.ClientID, pl, false)
 	}
 }
 

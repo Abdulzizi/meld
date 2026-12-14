@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -511,4 +513,225 @@ func TestResumePendingSendsSkipsExpired(t *testing.T) {
 	if _, perr := strconv.ParseInt(netIDs[0], 10, 64); perr != nil {
 		t.Fatalf("telegram net id %q is not an int64", netIDs[0])
 	}
+}
+
+func TestQueryMediaRejectsOversizedDownload(t *testing.T) {
+	dir := t.TempDir()
+	eng, err := newTestEngine(dir, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("newTestEngine: %v", err)
+	}
+	defer eng.Stop()
+
+	thumbPath := filepath.Join(dir, "thumb.jpg")
+	if err := os.WriteFile(thumbPath, []byte("thumb"), 0o600); err != nil {
+		t.Fatalf("write thumb: %v", err)
+	}
+	bigSize := maxInlineMediaBytes + 1
+	msg := StoredMessage{
+		Message: Message{
+			ID:     "big-1",
+			ChatID: "tg:user:99",
+			TS:     time.Now().UnixMilli(),
+			Kind:   "video",
+			Media:  &MediaInfo{Mime: "video/mp4", Filename: "big.mp4", Size: bigSize},
+			Status: "sent",
+		},
+		ThumbPath: thumbPath,
+		ThumbMime: "image/jpeg",
+	}
+	if err := eng.store.InsertPendingMessage(msg); err != nil {
+		t.Fatalf("insert message: %v", err)
+	}
+
+	var resp QueryResponse
+	if err := json.Unmarshal([]byte(eng.Query(`{"q":"media","chat_id":"tg:user:99","id":"big-1"}`)), &resp); err != nil {
+		t.Fatalf("decode media response: %v", err)
+	}
+	if resp.OK {
+		t.Fatalf("expected oversized media to be refused, got %+v", resp)
+	}
+	if want := fmt.Sprintf("media_too_large: %d", bigSize); !strings.Contains(resp.Error, want) {
+		t.Fatalf("media error = %q, want it to contain %q", resp.Error, want)
+	}
+
+	var thumb struct {
+		OK    bool        `json:"ok"`
+		Data  MediaResult `json:"data"`
+		Error string      `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(eng.Query(`{"q":"media","chat_id":"tg:user:99","id":"big-1","thumbnail":true}`)), &thumb); err != nil {
+		t.Fatalf("decode thumbnail response: %v", err)
+	}
+	if !thumb.OK || thumb.Data.Path != thumbPath {
+		t.Fatalf("thumbnail query = %+v, want cached thumb %s", thumb, thumbPath)
+	}
+}
+
+func TestLaunchSendExpiresStalePendingRow(t *testing.T) {
+	fake := &fakeSender{}
+	eng, err := newTestEngine(t.TempDir(), fake, fake, nil)
+	if err != nil {
+		t.Fatalf("newTestEngine: %v", err)
+	}
+	defer eng.Stop()
+
+	chatID := "tg:user:88"
+	msg := StoredMessage{
+		Message: Message{
+			ID:         "pending:stale",
+			ChatID:     chatID,
+			TS:         time.Now().Add(-8 * 24 * time.Hour).UnixMilli(),
+			Kind:       "text",
+			Text:       "stale",
+			Status:     "pending",
+			ClientID:   "stale",
+			SenderName: "me",
+		},
+		SendPayload: `{"kind":"text","text":"stale"}`,
+	}
+	if err := eng.store.InsertPendingMessage(msg); err != nil {
+		t.Fatalf("insert pending: %v", err)
+	}
+	parsed, err := ParseChatID(chatID)
+	if err != nil {
+		t.Fatalf("parse chat id: %v", err)
+	}
+	eng.launchSend(fake, parsed, "stale", sendPayload{Kind: "text", Text: "stale"}, false)
+
+	waitFor(t, 2*time.Second, "stale row to fail", func() bool {
+		stored, ok, err := eng.store.GetPendingByClientID(chatID, "stale")
+		return err == nil && ok && stored.Status == "failed"
+	})
+	stored, ok, err := eng.store.GetPendingByClientID(chatID, "stale")
+	if err != nil || !ok {
+		t.Fatalf("stale row missing: ok=%v err=%v", ok, err)
+	}
+	if stored.Error != "expired while offline" {
+		t.Fatalf("stale row error = %q, want expired while offline", stored.Error)
+	}
+	fake.mu.Lock()
+	attempts := fake.attempts
+	fake.mu.Unlock()
+	if attempts != 0 {
+		t.Fatalf("sender attempts = %d, want 0", attempts)
+	}
+}
+
+func TestRetryNudgesActiveSendLoop(t *testing.T) {
+	old := sendRetryInitialBackoff
+	sendRetryInitialBackoff = 10 * time.Second
+	defer func() { sendRetryInitialBackoff = old }()
+
+	fake := &fakeSender{failErr: ErrNotConnected}
+	eng, err := newTestEngine(t.TempDir(), fake, fake, nil)
+	if err != nil {
+		t.Fatalf("newTestEngine: %v", err)
+	}
+	defer eng.Stop()
+
+	chatID := "tg:user:66"
+	if err := eng.Command(`{"cmd":"send","chat_id":"` + chatID + `","text":"nudge me","client_id":"nudge-1"}`); err != nil {
+		t.Fatalf("send command: %v", err)
+	}
+	waitFor(t, 2*time.Second, "first send attempt", func() bool {
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		return fake.attempts >= 1
+	})
+	if err := eng.Command(`{"cmd":"retry","chat_id":"` + chatID + `","client_id":"nudge-1"}`); err != nil {
+		t.Fatalf("retry command: %v", err)
+	}
+	waitFor(t, 300*time.Millisecond, "nudged send attempt", func() bool {
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		return fake.attempts >= 2
+	})
+}
+
+func TestRetryKeepsSingleSendLoop(t *testing.T) {
+	old := sendRetryInitialBackoff
+	sendRetryInitialBackoff = 10 * time.Second
+	defer func() { sendRetryInitialBackoff = old }()
+
+	fake := &fakeSender{failErr: ErrNotConnected}
+	eng, err := newTestEngine(t.TempDir(), fake, fake, nil)
+	if err != nil {
+		t.Fatalf("newTestEngine: %v", err)
+	}
+	defer eng.Stop()
+
+	chatID := "tg:user:65"
+	if err := eng.Command(`{"cmd":"send","chat_id":"` + chatID + `","text":"single loop","client_id":"loop-1"}`); err != nil {
+		t.Fatalf("send command: %v", err)
+	}
+	waitFor(t, 2*time.Second, "first send attempt", func() bool {
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		return fake.attempts >= 1
+	})
+	fake.mu.Lock()
+	before := fake.attempts
+	fake.mu.Unlock()
+
+	for i := 0; i < 6; i++ {
+		if err := eng.Command(`{"cmd":"retry","chat_id":"` + chatID + `","client_id":"loop-1"}`); err != nil {
+			t.Fatalf("retry command %d: %v", i, err)
+		}
+	}
+	time.Sleep(300 * time.Millisecond)
+
+	eng.sendMu.Lock()
+	loops := len(eng.sendLoops)
+	eng.sendMu.Unlock()
+	if loops != 1 {
+		t.Fatalf("active send loops = %d, want 1", loops)
+	}
+	fake.mu.Lock()
+	after := fake.attempts
+	fake.mu.Unlock()
+	if after-before > 6 {
+		t.Fatalf("attempts after retry burst = %d, want at most %d", after, before+6)
+	}
+	var rows int
+	if err := eng.store.db.QueryRow(`SELECT COUNT(*) FROM messages WHERE client_id = 'loop-1'`).Scan(&rows); err != nil {
+		t.Fatalf("count rows: %v", err)
+	}
+	if rows != 1 {
+		t.Fatalf("message rows for client_id = %d, want 1", rows)
+	}
+}
+
+func TestManualRetryBypassesStaleExpiry(t *testing.T) {
+	fake := &fakeSender{}
+	eng, err := newTestEngine(t.TempDir(), fake, fake, nil)
+	if err != nil {
+		t.Fatalf("newTestEngine: %v", err)
+	}
+	defer eng.Stop()
+
+	chatID := "tg:user:99"
+	msg := StoredMessage{
+		Message: Message{
+			ID:       "pending:old-failed",
+			ChatID:   chatID,
+			TS:       time.Now().Add(-10 * 24 * time.Hour).UnixMilli(),
+			Kind:     "text",
+			Text:     "retry me",
+			Status:   "failed",
+			ClientID: "old-failed",
+			Error:    "network timeout",
+		},
+		SendPayload: `{"kind":"text","text":"retry me"}`,
+	}
+	if err := eng.store.InsertPendingMessage(msg); err != nil {
+		t.Fatalf("insert failed row: %v", err)
+	}
+	if err := eng.Command(`{"cmd":"retry","chat_id":"` + chatID + `","client_id":"old-failed"}`); err != nil {
+		t.Fatalf("retry command: %v", err)
+	}
+	waitFor(t, 2*time.Second, "manual retry to send", func() bool {
+		stored, ok, err := eng.store.GetPendingByClientID(chatID, "old-failed")
+		return err == nil && ok && stored.Status == "sent"
+	})
 }

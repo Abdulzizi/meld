@@ -341,6 +341,8 @@ func (e *Engine) waAccount(parsed ParsedChatID) (*waManager, error) {
 	return e.wa.forAccount(parsed.WAAccount)
 }
 
+const maxInlineMediaBytes int64 = 64 << 20
+
 func (e *Engine) queryMedia(parsed ParsedChatID, msgID string, thumbnail bool) (string, string, error) {
 	key := fmt.Sprintf("media:%s:%s:%v", parsed.Raw, msgID, thumbnail)
 	return e.flight.do(key, func() (string, string, error) {
@@ -360,6 +362,9 @@ func (e *Engine) queryMedia(parsed ParsedChatID, msgID string, thumbnail bool) (
 			if _, serr := os.Stat(stored.MediaPath); serr == nil {
 				return stored.MediaPath, stored.MediaMime, nil
 			}
+		}
+		if !thumbnail && stored.Media != nil && stored.Media.Size > maxInlineMediaBytes {
+			return "", "", fmt.Errorf("media_too_large: %d", stored.Media.Size)
 		}
 		switch parsed.Network {
 		case NetworkWhatsApp:
