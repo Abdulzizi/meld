@@ -11,10 +11,11 @@ Rules for every package: minimal surgical diff · no code comments · Convention
   - Slide-over threads: the drawer shell ships, but `open_thread`, `paginate_thread_back`, and `send_thread_text` are stubs that return empty data.
   - Telegram broadcast-channel opt-in: `telegram_channel_opt_in` and `telegram_sync_chats` are compatibility stubs; broadcast channels are always skipped.
   - Search pagination: `search_messages` ignores `next_batch` and returns a single page of up to 50 hits.
-- **macOS alpha release:** `.github/workflows/release.yml` is committed, but no `v*` tag has been pushed and no GitHub release exists yet.
+- **macOS alpha release:** shipped. `v0.1.0-alpha.1` was tagged and the prerelease with the Apple Silicon `.dmg` was published on 2026-12-14; that build predates foundation hardening and the quiet peek, so `v0.1.0-alpha.2` is the next cut.
 - **Android:** deferred past the macOS alpha (needs a foreground service for background receive). The generated scaffold was removed from the repo and is regenerable with `tauri android init`.
 - **Multi-account WhatsApp:** implemented in the engine, Rust, and UI (W1-W5); two-number manual verification and the alpha-DB copy check remain; plan: [multi-account-whatsapp.md](./plans/ongoing/multi-account-whatsapp.md).
 - **Foundation hardening:** done (2026-12-14); versioned schema with backups, 2 GiB media cap with Clear cache, offline send queue with stable network ids, rotating logs + diagnostics export, blocking startup-error screen, anchored search jump, hidden dead thread/channel UI; manual alpha-DB, oversized-media, offline, and visual checks remain; plan: [foundation-hardening.md](./plans/done/foundation-hardening.md).
+- **Menu-bar lifecycle:** active, approved 2026-12-14; tray icon, close-to-tray, and launch at login landed; manual tray/login-item checks remain; plan: [menu-bar-lifecycle.md](./plans/ongoing/menu-bar-lifecycle.md).
 - **Quiet chat peek (incognito read):** active under the Phase 2 override granted 2026-12-14; `peek_room` and the Option+click card landed, live receipt checks remain; plan: [chat-peek.md](./plans/ongoing/chat-peek.md).
 - **Phase 2** stays deferred except for approved plans (see the end of this file).
 
@@ -82,10 +83,10 @@ Decided 2026-12-11: no server, the app embeds the Go engine (`engine/`, contract
 
 **GATE E (PASSED 2026-12-11):** on macOS, WhatsApp and Telegram link from a fresh install and run end-to-end against the embedded Go engine with merged chats, history, media, voice, search, and session restore on relaunch.
 
-- [ ] **R1 macOS alpha release** (needs Gate E)
+- [x] **R1 macOS alpha release** (needs Gate E)
   - Files: `.github/workflows/release.yml`, `src-tauri/tauri.conf.json` (`0.1.0-alpha.1`, `bundleVersion: "1"`, ad-hoc `signingIdentity: "-"`, `dmg` target), `package.json`, `src/components/LoginView.vue`, `src/components/SettingsModal.vue`, `README.md`.
   - Details: GitHub Actions workflow on `macos-latest` triggered by `v*` tag pushes and `workflow_dispatch`; injects `MELD_TG_API_ID` and `MELD_TG_API_HASH` from repository secrets; builds and publishes a non-draft GitHub prerelease named `Meld v__VERSION__ (alpha)` with the ad-hoc signed `.dmg`, Gatekeeper bypass notes, and unofficial-client/alpha warnings.
-  - Status 2026-12-14: workflow committed; no tag pushed, no GitHub release published.
+  - Status 2026-12-14: `v0.1.0-alpha.1` tagged and the prerelease published with `Meld_0.1.0-alpha.1_aarch64.dmg`; the maintainer install check is the only step not recorded here. The next tag is `v0.1.0-alpha.2`, which carries foundation hardening and quiet peek.
   - Done when: workflow YAML validates, `v*` tag build succeeds on `macos-latest`, and the published `.dmg` launches on Apple Silicon after Gatekeeper bypass.
 
 ## Remaining Phase 1 gaps

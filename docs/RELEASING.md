@@ -42,6 +42,10 @@ gh workflow run "Release macOS Alpha"
 gh run watch
 ```
 
+## Release notes for alpha.2 and later
+
+Every release from `v0.1.0-alpha.2` on carries the schema upgrade. `meld.db` moves to `user_version = 1` on first launch, writes a backup under `engine/backups/`, and **older builds cannot open the upgraded database**. Release notes must say so, and must mention the one-time data-path move from `org.meld.android` to `org.meld.app` for anyone who ran a pre-alpha dev build. Never ship a build without a successful backup path in the release notes smoke test.
+
 ## Verify the release
 
 1. `gh run list --workflow "Release macOS Alpha"` shows a successful run.
@@ -66,4 +70,5 @@ gh run watch
 
 - The README already points at the latest [Releases](https://github.com/Abdulzizi/meld/releases) page; no link update is needed.
 - Update any checked boxes in [ROADMAP.md](./ROADMAP.md) (R1) only after a tagged build installs and links both networks.
+- Close the release plan or roadmap package per [plans/README.md](./plans/README.md), then move the plan to `plans/done/`.
 - Announce the alpha with the Gatekeeper and account-risk warnings from the release body, not a bare download link.

@@ -1,6 +1,6 @@
 {
   "productName": "Meld",
-  "version": "0.1.0-alpha.1",
+  "version": "0.1.0-alpha.2",
   "identifier": "org.meld.app",
   "build": {
     "beforeDevCommand": "pnpm dev",
@@ -30,7 +30,7 @@
     "targets": ["app", "dmg"],
     "macOS": {
       "entitlements": "Entitlements.plist",
-      "bundleVersion": "1",
+      "bundleVersion": "2",
       "signingIdentity": "-"
     },
     "icon": [

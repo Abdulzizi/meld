@@ -24,6 +24,10 @@ jobs:
         working-directory: engine
         run: go test ./...
 
+      - name: Check Go formatting
+        working-directory: engine
+        run: test -z "$(gofmt -l .)"
+
   app:
     name: Rust and Vue checks
     runs-on: macos-latest
