@@ -635,6 +635,9 @@ func (t *tgManager) SendText(chatID, text, replyTo, _ string, mentions []Mention
 			if perr != nil || userID == 0 || m.Length <= 0 || m.Offset < 0 {
 				continue
 			}
+			if m.Offset+m.Length > utf16Length(text) {
+				continue
+			}
 			entities = append(entities, &tg.MessageEntityMentionName{
 				Offset: m.Offset,
 				Length: m.Length,
@@ -2036,6 +2039,18 @@ func utf16ToRuneIndex(runes []rune, units int) int {
 		}
 	}
 	return len(runes)
+}
+
+func utf16Length(s string) int {
+	count := 0
+	for _, r := range s {
+		if r > 0xffff {
+			count += 2
+		} else {
+			count++
+		}
+	}
+	return count
 }
 
 func (t *tgManager) stop() {
