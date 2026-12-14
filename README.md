@@ -1,62 +1,76 @@
+<p align="center">
+  <img src="./docs/assets/hero.png" alt="Meld — WhatsApp and Telegram in one private inbox, running entirely on your Mac" width="100%" />
+</p>
+
 # Meld
 
+<p>
+  <img alt="Platform: macOS Apple Silicon" src="https://img.shields.io/badge/platform-macOS%20Apple%20Silicon-1C1C1E?logo=apple&logoColor=white" />
+  <img alt="Status: early alpha" src="https://img.shields.io/badge/status-early%20alpha-D97706" />
+  <img alt="CI" src="https://github.com/Abdulzizi/meld/actions/workflows/ci.yml/badge.svg" />
+  <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-2EA44F" />
+  <img alt="Stack: Tauri, Rust, Go" src="https://img.shields.io/badge/stack-Tauri%20%C2%B7%20Rust%20%C2%B7%20Go-0A6CE0" />
+</p>
+
+Meld is a free, open-source macOS app that puts **WhatsApp** and **Telegram** in one merged inbox. It runs entirely on your Mac: no server, no relay, no cloud account, no subscription.
+
+Unlike webview wrappers, Meld talks to both networks directly through an embedded Go engine (`whatsmeow` and `gotd/td`) linked into a Tauri/Rust core. Chats, history, media, search, and sessions stay in a local SQLite database.
+
 > [!WARNING]
-> **Early Alpha — Fragile Release**
-> - Expect bugs, rough edges, and breaking changes between builds.
-> - Local database and session formats may change during alpha, requiring you to reset local app data and re-link your accounts.
-> - **Account restriction / ban risk:** WhatsApp and Telegram may restrict or ban accounts that use unofficial third-party clients (especially WhatsApp). Use Meld strictly with your own personal account and at your own risk.
+> **Early alpha, and unofficial clients carry account risk.**
+> - Expect bugs, rough edges, and breaking changes between builds. Local data and sessions may need a reset during alpha.
+> - WhatsApp and Telegram may restrict or ban accounts that use unofficial third-party clients (especially WhatsApp). Use Meld with your own personal account, at your own risk.
 
-Free, 0 USD-budget, open-source personal unified messaging app for macOS combining **WhatsApp** and **Telegram** in one merged feed. Everything runs directly on your Mac with no server, no relay, and no cloud account — built with Tauri v2, Vue 3, Rust, and an embedded Go engine (`whatsmeow`, `gotd/td`, and SQLite).
+## Features
 
-## Status
+- **One inbox** — WhatsApp and Telegram chats merged in a single two-pane window with network badges and filter pills.
+- **Real chat parity** — text, quote-replies, reactions, edits, deletes, images, video, files, voice notes, read receipts, and typing indicators.
+- **Local search** — SQLite FTS5 across every message on both networks.
+- **On-device by design** — messages, sessions, and media live in your app data directory; nothing is sent to a Meld server.
+- **Custom categories** — local folders, pin/mute/archive, unread filters.
+- **Native macOS feel** — Apple Messages-style layout, light and dark themes that follow the system.
 
-- **macOS (Apple Silicon):** Early alpha (`0.1.0-alpha.1`). Direct WhatsApp (QR) and Telegram (phone + code + 2FA) linking, merged chat list, history, text/replies/reactions/edits/deletes, media, voice notes, FTS5 search, categories, and session restore work end-to-end.
-- **Android:** Not available yet. Running the embedded Go engine reliably on Android requires a dedicated foreground service for background receive, which is deferred until after the macOS alpha.
+Android is planned after the macOS alpha and needs a foreground service for background receive; see [docs/ROADMAP.md](./docs/ROADMAP.md).
 
-## Installing on macOS (GitHub Releases)
+## Install (macOS, Apple Silicon)
 
-Releases are cut from `v*` tags by `.github/workflows/release.yml`. If no release is listed yet, build from source (see below).
+1. Download the latest `.dmg` from [Releases](https://github.com/Abdulzizi/meld/releases). If no release is listed yet, [build from source](#build-from-source).
+2. Open the `.dmg` and drag **Meld.app** into **Applications**.
+3. **Bypass Gatekeeper (required for ad-hoc signed builds).** Meld is distributed without a paid Apple Developer ID certificate, so macOS warns on first launch:
+   - Finder: right-click `Meld.app` → **Open** → **Open**. If macOS still blocks it, use **System Settings → Privacy & Security → Open Anyway**.
+   - Terminal: `xattr -cr /Applications/Meld.app`
+4. Launch Meld and link your accounts:
+   - **WhatsApp**: scan the QR code from **WhatsApp → Settings → Linked Devices → Link a Device**.
+   - **Telegram**: enter your phone number, the login code, and your 2FA password if enabled.
 
-1. Download the `.dmg` from [GitHub Releases](https://github.com/Abdulzizi/meld/releases).
-2. Open the `.dmg` and drag **Meld.app** to **Applications**.
-3. **Bypass macOS Gatekeeper (required for ad-hoc signed releases):**
-   Meld is distributed without a paid Apple Developer ID certificate, so macOS will warn that the app cannot be verified on first launch.
-   - Option A (Finder): Right-click `/Applications/Meld.app`, choose **Open**, and confirm **Open** (if macOS blocks it under Sequoia/Tahoe, open **System Settings → Privacy & Security** and click **Open Anyway**).
-   - Option B (Terminal):
-     ```sh
-     xattr -cr /Applications/Meld.app
-     ```
+Official releases ship with the Telegram API credentials baked in, so installing requires no API setup. Only local source builds need your own credentials (see below).
 
-## Linking accounts
+## Build from source
 
-1. Launch Meld. On first start you will see **Link WhatsApp** and **Link Telegram**.
-2. **WhatsApp:** Click to generate a QR code, then scan it from WhatsApp on your phone (**Settings → Linked Devices → Link a Device**).
-3. **Telegram:** Enter your phone number (with country code), submit the verification code sent to your Telegram app/SMS, and enter your 2FA password if enabled.
-4. You can add, check, or unlink accounts anytime from **Settings → Accounts**.
-
-Local data (SQLite history, WhatsApp device store, Telegram session, cached media/avatars) is stored on your Mac at `~/Library/Application Support/org.meld.android/`.
-
-## Building from source (macOS)
-
-Requires **Go 1.27+**, **Rust**, **Node.js**, **pnpm**, and **Xcode Command Line Tools**.
-
-Telegram requires your own API credentials (`api_id` and `api_hash`) from [https://my.telegram.org](https://my.telegram.org). Export them before building so Rust embeds them at compile time:
+Requires **Go 1.27+**, **Rust**, **Node.js 26+**, **pnpm**, and **Xcode Command Line Tools**.
 
 ```sh
-export MELD_TG_API_ID="12345678"
-export MELD_TG_API_HASH="your_api_hash_here"
-
+git clone https://github.com/Abdulzizi/meld.git
+cd meld
 pnpm install
 pnpm tauri dev
 ```
 
-To build a release `.app` and `.dmg`:
+Telegram needs an `api_id` and `api_hash` for local builds. Create them once at [my.telegram.org](https://my.telegram.org) → **API development tools**, then export them in the shell that runs the build:
+
+```sh
+export MELD_TG_API_ID="1234567"
+export MELD_TG_API_HASH="your_api_hash_here"
+pnpm tauri dev
+```
+
+To produce a release `.app` and `.dmg`:
 
 ```sh
 pnpm tauri build
 ```
 
-To run Go engine tests and Rust/UI checks:
+Verify the code:
 
 ```sh
 cd engine && go test ./...
@@ -64,15 +78,37 @@ cargo check --manifest-path src-tauri/Cargo.toml
 pnpm exec vue-tsc --noEmit
 ```
 
+## Troubleshooting
+
+| Symptom | Fix |
+| :--- | :--- |
+| “Meld is damaged and can’t be opened” | Ad-hoc signing triggers Gatekeeper: right-click → **Open**, or run `xattr -cr /Applications/Meld.app` |
+| Telegram says API credentials are required | You are running a local build without `MELD_TG_API_ID` / `MELD_TG_API_HASH`; export them and rebuild (`touch src-tauri/src/engine.rs && pnpm tauri dev`), or install an official release |
+| Telegram linking fails after a rebuild | Confirm the variables are in the same shell (`echo "$MELD_TG_API_ID"`) and force a recompile as above |
+| No release is available | Releases are cut from `v*` tags; build from source until one is published |
+| Vite says another dev process holds port 1420 | Stop the old `pnpm tauri dev` session, or find the owner with `lsof -nP -iTCP:1420 -sTCP:LISTEN` |
+
+## Privacy and security
+
+- **No Meld backend.** Protocol traffic goes straight from your Mac to WhatsApp and Telegram. No telemetry, analytics, or crash reporting.
+- **Local data** lives in `~/Library/Application Support/org.meld.android/` (engine database, device store, Telegram session, cached media and avatars).
+- **Secrets** are build-time only (`MELD_TG_API_ID`, `MELD_TG_API_HASH`) and never committed.
+- Found a security issue? Please follow [SECURITY.md](./SECURITY.md) instead of opening a public issue.
+
 ## Documentation
 
-- [BLUEPRINT.md](./BLUEPRINT.md) — product scope, locked decisions, Phase 2 backlog, risks.
-- [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) — repository layout, IPC contract, on-disk data paths, security boundaries.
-- [docs/ENGINE.md](./docs/ENGINE.md) — C ABI, queries, commands, events, and sync/storage rules for `engine/`.
-- [docs/RESEARCH.md](./docs/RESEARCH.md) — pinned Go/Rust/npm versions and platform notes.
-- [docs/ROADMAP.md](./docs/ROADMAP.md) — batched work packages, exit checks, and release status.
-- [DESIGN.md](./DESIGN.md) — visual and interaction specification.
-- [AGENTS.md](./AGENTS.md) — guide for coding agents (constraints, secret safety, commands).
+- [BLUEPRINT.md](./BLUEPRINT.md) — product scope, locked decisions, risks.
+- [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) — repository layout, IPC contract, data paths.
+- [docs/ENGINE.md](./docs/ENGINE.md) — C ABI, queries, commands, events for the Go engine.
+- [docs/ROADMAP.md](./docs/ROADMAP.md) — status, remaining Phase 1 gaps, release plan.
+- [docs/RESEARCH.md](./docs/RESEARCH.md) — pinned versions and platform notes.
+- [docs/RELEASING.md](./docs/RELEASING.md) — how maintainers cut a plug-and-play release.
+- [DESIGN.md](./DESIGN.md) — visual system and interaction spec (hero source: [design/meld-hero.figcraft](./design/meld-hero.figcraft)).
+- [AGENTS.md](./AGENTS.md) — coding-agent guide and repo rules.
+
+## Contributing
+
+Issues and pull requests are welcome. Keep changes small and on scope, run the checks above, and never commit credentials, `.env` files, or local engine data. Commits follow Conventional Commits with no AI attribution; see [AGENTS.md](./AGENTS.md).
 
 ## License
 
