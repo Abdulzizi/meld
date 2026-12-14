@@ -246,3 +246,15 @@ func TestEngineWAAccountRouting(t *testing.T) {
 		t.Fatalf("telegram send did not route: msg=%+v ok=%v err=%v", msg, ok, err)
 	}
 }
+
+func TestWANewClientRetriesInitialConnect(t *testing.T) {
+	set := newTestWASet(t, t.TempDir(), func(any) {})
+	w := set.manager("wa1")
+	if w == nil {
+		t.Fatal("default account missing")
+	}
+	cli := w.newClient(w.container.NewDevice())
+	if !cli.InitialAutoReconnect || !cli.EnableAutoReconnect {
+		t.Fatalf("initial=%v enable=%v", cli.InitialAutoReconnect, cli.EnableAutoReconnect)
+	}
+}

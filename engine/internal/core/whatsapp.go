@@ -344,6 +344,7 @@ func newWAManager(parentCtx context.Context, dataDir string, store *Store, batch
 func (w *waManager) newClient(device *waStore.Device) *whatsmeow.Client {
 	client := whatsmeow.NewClient(device, waLibLogger)
 	client.AddEventHandler(w.handleEvent)
+	client.InitialAutoReconnect = true
 	return client
 }
 
@@ -558,15 +559,12 @@ func (w *waManager) relink() {
 		old := w.client
 		w.mu.Unlock()
 
+		if old != nil && old.Store != nil && old.Store.ID != nil {
+			w.login()
+			return
+		}
 		if old != nil {
-			if old.Store != nil && old.Store.ID != nil {
-				if err := old.Logout(w.ctx); err != nil {
-					old.Disconnect()
-					_ = old.Store.Delete(w.ctx)
-				}
-			} else {
-				old.Disconnect()
-			}
+			old.Disconnect()
 		}
 
 		w.mu.Lock()

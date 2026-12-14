@@ -66,7 +66,8 @@ Rejected:
 
 ## Phases
 
-- [ ] **P1 WhatsApp reconnect** — `InitialAutoReconnect`, non-destructive `relink`.
+- [x] **P1 WhatsApp reconnect** — `InitialAutoReconnect`, non-destructive `relink`.
+  - Note: `go test ./...` passed. Manual check remains: Wi-Fi off, launch, Wi-Fi on, account connects; Link on a valid account reconnects with no QR.
   - Files: `engine/internal/core/whatsapp.go`, `engine/internal/core/whatsapp_test.go`.
   - Verify: `cd engine && go test ./...`; manual: Wi-Fi off, launch Meld, Wi-Fi on, account turns connected without restart.
   - Exit: Link on a still-valid account reconnects with no QR.
