@@ -2221,6 +2221,31 @@ func setTGReactionsTx(tx *sql.Tx, chatID, msgID string, rx []Reaction) error {
 	return nil
 }
 
+func (s *Store) OwnWAReaction(chatID, msgID, senderID string) string {
+	var key string
+	_ = s.db.QueryRow(`SELECT key FROM reactions WHERE chat_id=? AND message_id=? AND sender_id=?`, chatID, msgID, senderID).Scan(&key)
+	return key
+}
+
+func (s *Store) TGReactions(chatID, msgID string) ([]Reaction, error) {
+	rows, err := s.db.Query(`SELECT key, count, mine FROM reactions WHERE chat_id=? AND message_id=? AND sender_id='__agg__'`, chatID, msgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Reaction
+	for rows.Next() {
+		var r Reaction
+		var mine int
+		if err := rows.Scan(&r.Key, &r.Count, &mine); err != nil {
+			return nil, err
+		}
+		r.Mine = mine != 0
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) OptimisticTGReaction(chatID, msgID, key string) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()

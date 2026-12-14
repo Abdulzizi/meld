@@ -1084,3 +1084,42 @@ func TestStoreSenderLookupUsesIndex(t *testing.T) {
 		t.Fatalf("sender lookup plan = %q", plan)
 	}
 }
+
+func TestReactionRestore(t *testing.T) {
+	st, err := OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	if got := st.OwnWAReaction("wa:1", "m1", "me"); got != "" {
+		t.Fatalf("expected none, got %q", got)
+	}
+	_ = st.SetWAReaction("wa:1", "m1", "me", "A", true)
+	prev := st.OwnWAReaction("wa:1", "m1", "me")
+	_ = st.SetWAReaction("wa:1", "m1", "me", "B", true)
+	_ = st.SetWAReaction("wa:1", "m1", "me", prev, true)
+	if got := st.OwnWAReaction("wa:1", "m1", "me"); got != "A" {
+		t.Fatalf("expected A restored, got %q", got)
+	}
+	_ = st.SetWAReaction("wa:1", "m1", "me", "", true)
+	if got := st.OwnWAReaction("wa:1", "m1", "me"); got != "" {
+		t.Fatalf("expected removed, got %q", got)
+	}
+
+	_ = st.SetTGReactions("tg:1", "5", []Reaction{{Key: "A", Count: 2, Mine: true}, {Key: "B", Count: 1}})
+	prevTG, err := st.TGReactions("tg:1", "5")
+	if err != nil || len(prevTG) != 2 {
+		t.Fatalf("TGReactions: %+v %v", prevTG, err)
+	}
+	_ = st.OptimisticTGReaction("tg:1", "5", "B")
+	_ = st.SetTGReactions("tg:1", "5", prevTG)
+	got, _ := st.TGReactions("tg:1", "5")
+	mine := map[string]bool{}
+	for _, r := range got {
+		mine[r.Key] = r.Mine
+	}
+	if len(got) != 2 || !mine["A"] || mine["B"] {
+		t.Fatalf("TG restore wrong: %+v", got)
+	}
+}

@@ -997,10 +997,15 @@ func (w *waManager) React(chatID, msgID, key string) error {
 	if cli.Store != nil && cli.Store.ID != nil {
 		ownID = cli.Store.ID.ToNonAD().String()
 	}
+	prev := w.store.OwnWAReaction(canonicalID, msgID, ownID)
 	_ = w.store.SetWAReaction(canonicalID, msgID, ownID, key, true)
 	w.batcher.markMessage(canonicalID, msgID)
 
 	_, err = cli.SendMessage(w.ctx, jid, cli.BuildReaction(jid, senderJID, msgID, key))
+	if err != nil {
+		_ = w.store.SetWAReaction(canonicalID, msgID, ownID, prev, true)
+		w.batcher.markMessage(canonicalID, msgID)
+	}
 	return err
 }
 

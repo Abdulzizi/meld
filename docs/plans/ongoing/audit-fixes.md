@@ -101,7 +101,8 @@ Rejected:
   - Files: `engine/internal/core/whatsapp.go`, `src-tauri/src/diagnostics.rs`, tests.
   - Verify: `go test ./...`, `cargo test`; manual: exported diagnostics contain `~/` and no username.
   - Exit: no view-once media on disk or in peek.
-- [ ] **P8 Reaction rollback** — restore previous reaction on failure.
+- [x] **P8 Reaction rollback** — restore previous reaction on failure.
+  - Note: `go test ./...` and `cargo check` passed; a store-level test covers the restore logic. The `React` network-failure branches have no unit test (need a live client). Manual check remains: react while offline, the reaction disappears after the error.
   - Files: `engine/internal/core/whatsapp.go`, `engine/internal/core/telegram.go`, `engine/internal/core/store.go`, tests.
   - Verify: `go test ./...`; manual: react while offline, reaction disappears after the error.
   - Exit: local reactions match what the network accepted.

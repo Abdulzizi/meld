@@ -958,6 +958,7 @@ func (t *tgManager) React(chatID, msgIDStr, key string) error {
 	if err != nil {
 		return fmt.Errorf("invalid telegram message id %q", msgIDStr)
 	}
+	prev, _ := t.store.TGReactions(chatID, msgIDStr)
 	_ = t.store.OptimisticTGReaction(chatID, msgIDStr, key)
 	t.batcher.markMessage(chatID, msgIDStr)
 
@@ -970,6 +971,10 @@ func (t *tgManager) React(chatID, msgIDStr, key string) error {
 		MsgID:    msgID,
 		Reaction: rx,
 	})
+	if err != nil {
+		_ = t.store.SetTGReactions(chatID, msgIDStr, prev)
+		t.batcher.markMessage(chatID, msgIDStr)
+	}
 	return err
 }
 
