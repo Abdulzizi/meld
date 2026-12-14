@@ -13,7 +13,7 @@ import (
 )
 
 type NetworkSender interface {
-	SendText(chatID, text, replyTo, clientID string) (realID string, tsMS int64, sortOrder int64, err error)
+	SendText(chatID, text, replyTo, clientID string, mentions []Mention) (realID string, tsMS int64, sortOrder int64, err error)
 	SendMedia(chatID, path, mime, caption string, voice bool, durationMS int64, replyTo, clientID string) (realID string, tsMS int64, sortOrder int64, cachedPath string, err error)
 	React(chatID, msgID, key string) error
 	Edit(chatID, msgID, text string) error
@@ -24,14 +24,15 @@ type NetworkSender interface {
 }
 
 type sendPayload struct {
-	Kind       string `json:"kind"`
-	Text       string `json:"text,omitempty"`
-	ReplyTo    string `json:"reply_to,omitempty"`
-	Path       string `json:"path,omitempty"`
-	Mime       string `json:"mime,omitempty"`
-	Caption    string `json:"caption,omitempty"`
-	Voice      bool   `json:"voice,omitempty"`
-	DurationMS int64  `json:"duration_ms,omitempty"`
+	Kind       string    `json:"kind"`
+	Text       string    `json:"text,omitempty"`
+	ReplyTo    string    `json:"reply_to,omitempty"`
+	Path       string    `json:"path,omitempty"`
+	Mime       string    `json:"mime,omitempty"`
+	Caption    string    `json:"caption,omitempty"`
+	Voice      bool      `json:"voice,omitempty"`
+	DurationMS int64     `json:"duration_ms,omitempty"`
+	Mentions   []Mention `json:"mentions,omitempty"`
 }
 
 type Engine struct {
@@ -300,9 +301,10 @@ func (e *Engine) handleSendCommand(cmd Command) error {
 	selfID, selfName := e.selfIdentity(parsed.Network)
 	pendingID := "pending:" + cmd.ClientID
 	pl := sendPayload{
-		Kind:    "text",
-		Text:    cmd.Text,
-		ReplyTo: cmd.ReplyTo,
+		Kind:     "text",
+		Text:     cmd.Text,
+		ReplyTo:  cmd.ReplyTo,
+		Mentions: cmd.Mentions,
 	}
 	plBytes, _ := json.Marshal(pl)
 
@@ -443,7 +445,7 @@ func (e *Engine) launchSend(sender NetworkSender, network, chatID, clientID stri
 		if pl.Kind == "media" {
 			realID, tsMS, sortOrder, cachedPath, err = sender.SendMedia(chatID, pl.Path, pl.Mime, pl.Caption, pl.Voice, pl.DurationMS, pl.ReplyTo, clientID)
 		} else {
-			realID, tsMS, sortOrder, err = sender.SendText(chatID, pl.Text, pl.ReplyTo, clientID)
+			realID, tsMS, sortOrder, err = sender.SendText(chatID, pl.Text, pl.ReplyTo, clientID, pl.Mentions)
 		}
 
 		if err != nil {

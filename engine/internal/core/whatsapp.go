@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -46,6 +47,9 @@ type waManager struct {
 	stopped     bool
 	groupNames  map[string]string
 	wg          sync.WaitGroup
+
+	membersMu    sync.Mutex
+	membersCache map[string]memberCacheEntry
 }
 
 func newWAManager(parentCtx context.Context, dataDir string, store *Store, batcher *eventBatcher, typing *typingTracker, emit func(any)) (*waManager, error) {
@@ -67,16 +71,17 @@ func newWAManager(parentCtx context.Context, dataDir string, store *Store, batch
 	}
 
 	w := &waManager{
-		ctx:        ctx,
-		cancel:     cancel,
-		dataDir:    dataDir,
-		store:      store,
-		batcher:    batcher,
-		typing:     typing,
-		emit:       emit,
-		container:  container,
-		state:      "logged_out",
-		groupNames: make(map[string]string),
+		ctx:          ctx,
+		cancel:       cancel,
+		dataDir:      dataDir,
+		store:        store,
+		batcher:      batcher,
+		typing:       typing,
+		emit:         emit,
+		container:    container,
+		state:        "logged_out",
+		groupNames:   make(map[string]string),
+		membersCache: make(map[string]memberCacheEntry),
 	}
 	client := whatsmeow.NewClient(device, waLog.Noop)
 	client.AddEventHandler(w.handleEvent)
@@ -414,7 +419,44 @@ func (w *waManager) buildReplyContextInfo(chatID, replyToID string) *waE2E.Conte
 	return ci
 }
 
-func (w *waManager) SendText(chatID, text, replyTo, clientID string) (string, int64, int64, error) {
+func applyWAMentions(text string, mentions []Mention) (string, []string) {
+	if len(mentions) == 0 {
+		return text, nil
+	}
+	type replacement struct {
+		start int
+		end   int
+		text  string
+	}
+	runes := []rune(text)
+	repls := make([]replacement, 0, len(mentions))
+	jids := make([]string, 0, len(mentions))
+	seen := make(map[string]bool, len(mentions))
+	for _, mention := range mentions {
+		jid, err := types.ParseJID(strings.TrimSpace(mention.ID))
+		if err != nil || jid.User == "" || mention.Length <= 0 || mention.Offset < 0 {
+			continue
+		}
+		start := utf16ToRuneIndex(runes, mention.Offset)
+		end := utf16ToRuneIndex(runes, mention.Offset+mention.Length)
+		if start < 0 || end > len(runes) || start >= end {
+			continue
+		}
+		repls = append(repls, replacement{start: start, end: end, text: "@" + jid.User})
+		normalized := jid.ToNonAD().String()
+		if !seen[normalized] {
+			seen[normalized] = true
+			jids = append(jids, normalized)
+		}
+	}
+	sort.Slice(repls, func(i, j int) bool { return repls[i].start > repls[j].start })
+	for _, r := range repls {
+		runes = append(runes[:r.start], append([]rune(r.text), runes[r.end:]...)...)
+	}
+	return string(runes), jids
+}
+
+func (w *waManager) SendText(chatID, text, replyTo, clientID string, mentions []Mention) (string, int64, int64, error) {
 	cli, err := w.connectedClient()
 	if err != nil {
 		return "", 0, 0, err
@@ -423,17 +465,25 @@ func (w *waManager) SendText(chatID, text, replyTo, clientID string) (string, in
 	if err != nil {
 		return "", 0, 0, err
 	}
+	networkText, mentionedJIDs := applyWAMentions(text, mentions)
+	ci := w.buildReplyContextInfo(canonicalID, replyTo)
+	if len(mentionedJIDs) > 0 {
+		if ci == nil {
+			ci = &waE2E.ContextInfo{}
+		}
+		ci.MentionedJID = mentionedJIDs
+	}
 	var msg *waE2E.Message
-	if ci := w.buildReplyContextInfo(canonicalID, replyTo); ci != nil {
+	if ci != nil {
 		msg = &waE2E.Message{
 			ExtendedTextMessage: &waE2E.ExtendedTextMessage{
-				Text:        proto.String(text),
+				Text:        proto.String(networkText),
 				ContextInfo: ci,
 			},
 		}
 	} else {
 		msg = &waE2E.Message{
-			Conversation: proto.String(text),
+			Conversation: proto.String(networkText),
 		}
 	}
 	resp, err := cli.SendMessage(w.ctx, jid, msg)
@@ -1232,6 +1282,112 @@ func (w *waManager) handleHistorySync(evt *events.HistorySync) {
 	}
 }
 
+func (w *waManager) chatMembers(chatID string, limit int) ([]Member, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 100
+	}
+	w.membersMu.Lock()
+	if entry, ok := w.membersCache[chatID]; ok && time.Since(entry.at) < 5*time.Minute {
+		members := append([]Member(nil), entry.members...)
+		w.membersMu.Unlock()
+		return members, nil
+	}
+	w.membersMu.Unlock()
+
+	cli, err := w.connectedClient()
+	if err != nil {
+		return nil, err
+	}
+	parsed, err := ParseChatID(chatID)
+	if err != nil {
+		return nil, err
+	}
+	jid := parsed.WAJID
+	members := make([]Member, 0)
+
+	if jid.Server == types.GroupServer {
+		info, gerr := cli.GetGroupInfo(w.ctx, jid)
+		if gerr != nil {
+			return nil, gerr
+		}
+		if info == nil {
+			return nil, errors.New("group info unavailable")
+		}
+		for _, p := range info.Participants {
+			participantJID := p.JID.ToNonAD()
+			if participantJID.IsEmpty() && !p.PhoneNumber.IsEmpty() {
+				participantJID = p.PhoneNumber.ToNonAD()
+			}
+			if participantJID.IsEmpty() || participantJID == cli.Store.ID.ToNonAD() {
+				continue
+			}
+			lookupJID := participantJID
+			if !p.PhoneNumber.IsEmpty() {
+				lookupJID = p.PhoneNumber.ToNonAD()
+			}
+			name := w.waMentionName(cli, lookupJID)
+			if name == "" {
+				name = strings.TrimSpace(p.DisplayName)
+			}
+			if name == "" {
+				name = participantJID.User
+			}
+			members = append(members, Member{
+				ID:   participantJID.String(),
+				Name: name,
+			})
+		}
+	} else {
+		name := w.waMentionName(cli, jid)
+		if name == "" {
+			name = jid.User
+		}
+		members = append(members, Member{ID: jid.ToNonAD().String(), Name: name})
+	}
+
+	sort.Slice(members, func(i, j int) bool {
+		return strings.ToLower(members[i].Name) < strings.ToLower(members[j].Name)
+	})
+	if len(members) > limit {
+		members = members[:limit]
+	}
+	w.membersMu.Lock()
+	w.membersCache[chatID] = memberCacheEntry{members: members, at: time.Now()}
+	w.membersMu.Unlock()
+	return members, nil
+}
+
+func (w *waManager) resolveWAMentions(cli *whatsmeow.Client, text string, ctxInfo *waE2E.ContextInfo) string {
+	if text == "" || ctxInfo == nil || cli == nil || cli.Store == nil {
+		return text
+	}
+	for _, raw := range ctxInfo.GetMentionedJID() {
+		jid, err := types.ParseJID(raw)
+		if err != nil || jid.User == "" {
+			continue
+		}
+		name := w.waMentionName(cli, jid)
+		if name == "" {
+			continue
+		}
+		text = strings.ReplaceAll(text, "@"+jid.User, "@"+name)
+	}
+	return text
+}
+
+func (w *waManager) waMentionName(cli *whatsmeow.Client, jid types.JID) string {
+	info, err := cli.Store.Contacts.GetContact(w.ctx, jid.ToNonAD())
+	if err != nil {
+		return ""
+	}
+	for _, name := range []string{info.FullName, info.PushName, info.BusinessName, info.FirstName} {
+		if trimmed := strings.TrimSpace(name); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
+}
+
 func (w *waManager) handleMessage(evt *events.Message, isLive bool, sortOrder int64) {
 	if evt == nil || evt.Message == nil {
 		return
@@ -1281,7 +1437,8 @@ func (w *waManager) handleMessage(evt *events.Message, isLive bool, sortOrder in
 		case waE2E.ProtocolMessage_MESSAGE_EDIT:
 			targetID := pm.GetKey().GetID()
 			if targetID != "" && pm.GetEditedMessage() != nil {
-				_, newText, _, _, _ := extractWAMessageContent(pm.GetEditedMessage())
+				_, newText, _, editCtx, _ := extractWAMessageContent(pm.GetEditedMessage())
+				newText = w.resolveWAMentions(cli, newText, editCtx)
 				if changed, _ := w.store.EditMessage(chatID, targetID, newText); changed {
 					w.batcher.markMessage(chatID, targetID)
 					w.batcher.markChat(chatID)
@@ -1300,6 +1457,7 @@ func (w *waManager) handleMessage(evt *events.Message, isLive bool, sortOrder in
 	}
 
 	kind, text, mediaInfo, ctxInfo, storeMediaMeta := extractWAMessageContent(evt.Message)
+	text = w.resolveWAMentions(cli, text, ctxInfo)
 	if evt.IsEdit || evt.Info.Edit == types.EditAttributeMessageEdit {
 		if changed, _ := w.store.EditMessage(chatID, evt.Info.ID, text); changed {
 			w.batcher.markMessage(chatID, evt.Info.ID)

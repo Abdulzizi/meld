@@ -15,7 +15,7 @@ type fakeSender struct {
 	sent    []string
 }
 
-func (f *fakeSender) SendText(chatID, text, replyTo, clientID string) (string, int64, int64, error) {
+func (f *fakeSender) SendText(chatID, text, replyTo, clientID string, mentions []Mention) (string, int64, int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.failErr != nil {
@@ -54,6 +54,7 @@ func TestParseCommandValidation(t *testing.T) {
 		`{"cmd":"tg_password","password":"secret"}`,
 		`{"cmd":"tg_logout"}`,
 		`{"cmd":"send","chat_id":"wa:123@s.whatsapp.net","text":"hi","client_id":"c1"}`,
+		`{"cmd":"send","chat_id":"tg:user:1","text":"@Sari hi","client_id":"c3","mentions":[{"id":"1","offset":0,"length":5}]}`,
 		`{"cmd":"send","network":"whatsapp","chat_id":"123@s.whatsapp.net","text":"hi"}`,
 		`{"cmd":"send","network":"telegram","chat_id":"user:1:2","text":"hi"}`,
 		`{"cmd":"send_media","chat_id":"tg:user:1","path":"/tmp/a.ogg","mime":"audio/ogg","voice":true,"duration_ms":1200,"client_id":"c2"}`,

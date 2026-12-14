@@ -205,6 +205,31 @@ func (e *Engine) Query(queryJSON string) (res string) {
 		}
 		return encodeQueryOK(chat)
 
+	case "members":
+		parsed, err := ParseChatID(q.ChatID)
+		if err != nil {
+			return encodeQueryError(err.Error())
+		}
+		var members []Member
+		switch parsed.Network {
+		case NetworkTelegram:
+			if e.tg == nil {
+				return encodeQueryError("telegram not initialized")
+			}
+			members, err = e.tg.chatMembers(parsed.Raw, q.Limit)
+		case NetworkWhatsApp:
+			if e.wa == nil {
+				return encodeQueryError("whatsapp not initialized")
+			}
+			members, err = e.wa.chatMembers(parsed.Raw, q.Limit)
+		default:
+			return encodeQueryError("unsupported network")
+		}
+		if err != nil {
+			return encodeQueryError(err.Error())
+		}
+		return encodeQueryOK(members)
+
 	case "messages":
 		parsed, err := ParseChatID(q.ChatID)
 		if err != nil {

@@ -53,6 +53,18 @@ type Reaction struct {
 	Mine  bool   `json:"mine"`
 }
 
+type Mention struct {
+	ID     string `json:"id"`
+	Offset int    `json:"offset"`
+	Length int    `json:"length"`
+}
+
+type Member struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Username string `json:"username,omitempty"`
+}
+
 type Message struct {
 	ID         string     `json:"id"`
 	ChatID     string     `json:"chat_id"`
@@ -133,6 +145,8 @@ type Command struct {
 	Pinned     *bool  `json:"pinned,omitempty"`
 	Archived   *bool  `json:"archived,omitempty"`
 	Muted      *bool  `json:"muted,omitempty"`
+
+	Mentions []Mention `json:"mentions,omitempty"`
 
 	LegacyTGAccessHash int64 `json:"-"`
 }

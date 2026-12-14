@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -98,6 +99,14 @@ type tgManager struct {
 	stopped           bool
 	broadcastChannels map[int64]bool
 	wg                sync.WaitGroup
+
+	membersMu    sync.Mutex
+	membersCache map[string]memberCacheEntry
+}
+
+type memberCacheEntry struct {
+	members []Member
+	at      time.Time
 }
 
 func newTGManager(parentCtx context.Context, dataDir string, apiID int, apiHash string, store *Store, batcher *eventBatcher, typing *typingTracker, emit func(any)) *tgManager {
@@ -115,6 +124,7 @@ func newTGManager(parentCtx context.Context, dataDir string, apiID int, apiHash 
 		sessionPath:       filepath.Join(dataDir, "telegram.session"),
 		state:             "logged_out",
 		broadcastChannels: make(map[int64]bool),
+		membersCache:      make(map[string]memberCacheEntry),
 	}
 	_ = store.SetAccount(NetworkTelegram, "logged_out", "", "")
 
@@ -440,7 +450,167 @@ func (t *tgManager) resolveInputPeer(chatID string) (tg.InputPeerClass, ParsedCh
 	}
 }
 
-func (t *tgManager) SendText(chatID, text, replyTo, _ string) (string, int64, int64, error) {
+type participantUserIDer interface {
+	GetUserID() int64
+}
+
+func tgUsersByID(users []tg.UserClass) map[int64]*tg.User {
+	out := make(map[int64]*tg.User, len(users))
+	for _, uc := range users {
+		if u, ok := uc.(*tg.User); ok && u != nil {
+			out[u.ID] = u
+		}
+	}
+	return out
+}
+
+func participantUserID(p any) int64 {
+	if getter, ok := p.(participantUserIDer); ok {
+		return getter.GetUserID()
+	}
+	return 0
+}
+
+func (t *tgManager) cacheMembers(chatID string, members []Member) {
+	t.membersMu.Lock()
+	t.membersCache[chatID] = memberCacheEntry{members: members, at: time.Now()}
+	t.membersMu.Unlock()
+}
+
+func (t *tgManager) fetchUsers(cli *telegram.Client, ids []int64) map[int64]*tg.User {
+	inputs := make([]tg.InputUserClass, 0, len(ids))
+	for _, id := range ids {
+		accessHash, _, _, _, _, _ := t.store.GetTGPeer(TGPeerUser, id)
+		if accessHash == 0 {
+			continue
+		}
+		inputs = append(inputs, &tg.InputUser{UserID: id, AccessHash: accessHash})
+	}
+	if len(inputs) == 0 {
+		return nil
+	}
+	res, err := cli.API().UsersGetUsers(t.ctx, inputs)
+	if err != nil {
+		return nil
+	}
+	return tgUsersByID(res)
+}
+
+func (t *tgManager) chatMembers(chatID string, limit int) ([]Member, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 100
+	}
+	t.membersMu.Lock()
+	if entry, ok := t.membersCache[chatID]; ok && time.Since(entry.at) < 5*time.Minute {
+		members := append([]Member(nil), entry.members...)
+		t.membersMu.Unlock()
+		return members, nil
+	}
+	t.membersMu.Unlock()
+
+	cli, selfID, err := t.connectedClient()
+	if err != nil {
+		return nil, err
+	}
+	_, parsed, err := t.resolveInputPeer(chatID)
+	if err != nil {
+		return nil, err
+	}
+	if parsed.TGKind == TGPeerUser {
+		_, name, _, _, _, _ := t.store.GetTGPeer(TGPeerUser, parsed.TGPeerID)
+		if name == "" {
+			name = strconv.FormatInt(parsed.TGPeerID, 10)
+		}
+		members := []Member{{ID: strconv.FormatInt(parsed.TGPeerID, 10), Name: name}}
+		t.cacheMembers(chatID, members)
+		return members, nil
+	}
+
+	var users map[int64]*tg.User
+	order := make([]int64, 0)
+
+	switch parsed.TGKind {
+	case TGPeerChat:
+		full, qerr := cli.API().MessagesGetFullChat(t.ctx, parsed.TGPeerID)
+		if qerr != nil {
+			return nil, qerr
+		}
+		users = tgUsersByID(full.Users)
+		if cf, ok := full.FullChat.(*tg.ChatFull); ok && cf != nil {
+			if cp, ok := cf.Participants.(*tg.ChatParticipants); ok && cp != nil {
+				for _, p := range cp.Participants {
+					if uid := participantUserID(p); uid != 0 {
+						order = append(order, uid)
+					}
+				}
+			}
+		}
+		missing := make([]int64, 0)
+		for _, id := range order {
+			if users[id] == nil {
+				missing = append(missing, id)
+			}
+		}
+		for id, u := range t.fetchUsers(cli, missing) {
+			users[id] = u
+		}
+	case TGPeerChannel:
+		accessHash, _, _, _, _, qerr := t.store.GetTGPeer(TGPeerChannel, parsed.TGPeerID)
+		if qerr != nil {
+			return nil, qerr
+		}
+		res, qerr := cli.API().ChannelsGetParticipants(t.ctx, &tg.ChannelsGetParticipantsRequest{
+			Channel: &tg.InputChannel{ChannelID: parsed.TGPeerID, AccessHash: accessHash},
+			Filter:  &tg.ChannelParticipantsSearch{},
+			Offset:  0,
+			Limit:   limit,
+			Hash:    0,
+		})
+		if qerr != nil {
+			return nil, qerr
+		}
+		cp, ok := res.(*tg.ChannelsChannelParticipants)
+		if !ok {
+			return nil, errors.New("unexpected participants response")
+		}
+		users = tgUsersByID(cp.Users)
+		for _, p := range cp.Participants {
+			if uid := participantUserID(p); uid != 0 {
+				order = append(order, uid)
+			}
+		}
+	default:
+		return nil, errors.New("unsupported telegram chat")
+	}
+
+	members := make([]Member, 0, len(order))
+	seen := make(map[int64]bool, len(order))
+	for _, id := range order {
+		if id == selfID || seen[id] {
+			continue
+		}
+		u := users[id]
+		if u == nil || u.Deleted {
+			continue
+		}
+		seen[id] = true
+		members = append(members, Member{
+			ID:       strconv.FormatInt(id, 10),
+			Name:     formatTGUser(u),
+			Username: u.Username,
+		})
+	}
+	sort.Slice(members, func(i, j int) bool {
+		return strings.ToLower(members[i].Name) < strings.ToLower(members[j].Name)
+	})
+	if len(members) > limit {
+		members = members[:limit]
+	}
+	t.cacheMembers(chatID, members)
+	return members, nil
+}
+
+func (t *tgManager) SendText(chatID, text, replyTo, _ string, mentions []Mention) (string, int64, int64, error) {
 	cli, _, err := t.connectedClient()
 	if err != nil {
 		return "", 0, 0, err
@@ -457,6 +627,23 @@ func (t *tgManager) SendText(chatID, text, replyTo, _ string) (string, int64, in
 		Peer:     peer,
 		Message:  text,
 		RandomID: rnd,
+	}
+	if len(mentions) > 0 {
+		entities := make([]tg.MessageEntityClass, 0, len(mentions))
+		for _, m := range mentions {
+			userID, perr := strconv.ParseInt(strings.TrimSpace(m.ID), 10, 64)
+			if perr != nil || userID == 0 || m.Length <= 0 || m.Offset < 0 {
+				continue
+			}
+			entities = append(entities, &tg.MessageEntityMentionName{
+				Offset: m.Offset,
+				Length: m.Length,
+				UserID: userID,
+			})
+		}
+		if len(entities) > 0 {
+			req.Entities = entities
+		}
 	}
 	if replyTo != "" {
 		if replyID, perr := strconv.Atoi(replyTo); perr == nil && replyID > 0 {
@@ -1093,6 +1280,7 @@ func (t *tgManager) handleMessage(e tg.Entities, msgClass tg.MessageClass, isLiv
 
 	senderID, senderName := t.resolveSender(m, chatName)
 	kind, text, mediaInfo, metaBytes := extractTGMessageContent(m)
+	text = t.resolveTGMentions(text, m.Entities, e.Users)
 
 	var replyTo *ReplyTo
 	if rh, ok := m.ReplyTo.(*tg.MessageReplyHeader); ok && rh != nil && rh.ReplyToMsgID > 0 {
@@ -1734,6 +1922,120 @@ func formatTGUser(u *tg.User) string {
 		return "+" + strings.TrimPrefix(u.Phone, "+")
 	}
 	return strconv.FormatInt(u.ID, 10)
+}
+
+type mentionReplacement struct {
+	start int
+	end   int
+	text  string
+}
+
+func (t *tgManager) resolveTGMentions(text string, entities []tg.MessageEntityClass, users map[int64]*tg.User) string {
+	if text == "" || len(entities) == 0 {
+		return text
+	}
+	runes := []rune(text)
+	repls := make([]mentionReplacement, 0, len(entities))
+	for _, entity := range entities {
+		userID := tgMentionUserID(entity)
+		if userID == 0 {
+			continue
+		}
+		offset, length := tgMentionSpan(entity)
+		if length <= 0 || offset < 0 {
+			continue
+		}
+		start := utf16ToRuneIndex(runes, offset)
+		end := utf16ToRuneIndex(runes, offset+length)
+		if start < 0 || end > len(runes) || start >= end {
+			continue
+		}
+		name := t.mentionDisplayName(userID, users)
+		if name == "" {
+			continue
+		}
+		repls = append(repls, mentionReplacement{start: start, end: end, text: name})
+	}
+	if len(repls) == 0 {
+		return text
+	}
+	sort.Slice(repls, func(i, j int) bool { return repls[i].start > repls[j].start })
+	for _, r := range repls {
+		runes = append(runes[:r.start], append([]rune(r.text), runes[r.end:]...)...)
+	}
+	return string(runes)
+}
+
+func (t *tgManager) mentionDisplayName(userID int64, users map[int64]*tg.User) string {
+	if u := users[userID]; u != nil {
+		if u.Username != "" {
+			return "@" + u.Username
+		}
+		name := formatTGUser(u)
+		if name != "" && name != strconv.FormatInt(userID, 10) {
+			return "@" + name
+		}
+	}
+	if t.store != nil {
+		if _, name, _, _, _, _ := t.store.GetTGPeer(TGPeerUser, userID); name != "" && name != strconv.FormatInt(userID, 10) {
+			return "@" + name
+		}
+	}
+	return ""
+}
+
+func tgMentionUserID(entity tg.MessageEntityClass) int64 {
+	switch e := entity.(type) {
+	case *tg.MessageEntityMentionName:
+		if e != nil {
+			return e.UserID
+		}
+	case *tg.MessageEntityTextURL:
+		if e == nil || !strings.HasPrefix(e.URL, "tg://user?id=") {
+			return 0
+		}
+		raw := strings.TrimPrefix(e.URL, "tg://user?id=")
+		if idx := strings.IndexAny(raw, "&#?"); idx >= 0 {
+			raw = raw[:idx]
+		}
+		userID, err := strconv.ParseInt(raw, 10, 64)
+		if err == nil {
+			return userID
+		}
+	}
+	return 0
+}
+
+func tgMentionSpan(entity tg.MessageEntityClass) (int, int) {
+	switch e := entity.(type) {
+	case *tg.MessageEntityMentionName:
+		if e != nil {
+			return e.Offset, e.Length
+		}
+	case *tg.MessageEntityTextURL:
+		if e != nil {
+			return e.Offset, e.Length
+		}
+	}
+	return 0, 0
+}
+
+func utf16ToRuneIndex(runes []rune, units int) int {
+	if units <= 0 {
+		return 0
+	}
+	count := 0
+	for i, r := range runes {
+		if count >= units {
+			return i
+		}
+		if r > 0xffff {
+			count += 2
+		} else {
+			count++
+		}
+	}
+	return len(runes)
 }
 
 func (t *tgManager) stop() {
