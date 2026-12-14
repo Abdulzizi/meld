@@ -2102,14 +2102,6 @@ func (t *tgManager) resolveTGMentions(text string, entities []tg.MessageEntityCl
 	return applyMentionReplacements(runes, repls)
 }
 
-func appendTGTextLinks(text string, entities []tg.MessageEntityClass) string {
-	if text == "" || len(entities) == 0 {
-		return text
-	}
-	runes := []rune(text)
-	return applyMentionReplacements(runes, tgTextLinkReplacements(runes, entities))
-}
-
 func tgTextLinkReplacements(runes []rune, entities []tg.MessageEntityClass) []mentionReplacement {
 	var repls []mentionReplacement
 	for _, entity := range entities {

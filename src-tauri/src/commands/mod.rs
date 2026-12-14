@@ -48,7 +48,7 @@ fn is_openable_url(url: &str) -> bool {
 }
 
 #[tauri::command]
-pub fn open_external(url: String) -> Result<(), String> {
+pub async fn open_external(url: String) -> Result<(), String> {
     if !is_openable_url(&url) {
         return Err("unsupported link".into());
     }

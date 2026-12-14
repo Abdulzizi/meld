@@ -217,7 +217,7 @@ func TestCleanWAName(t *testing.T) {
 	}
 }
 
-func TestAppendTGTextLinks(t *testing.T) {
+func TestResolveTGMentionsAppendsTextLinks(t *testing.T) {
 	link := func(text, span, url string) *tg.MessageEntityTextURL {
 		idx := strings.Index(text, span)
 		return &tg.MessageEntityTextURL{Offset: utf16Length(text[:idx]), Length: utf16Length(span), URL: url}
@@ -245,7 +245,7 @@ func TestAppendTGTextLinks(t *testing.T) {
 		}, "a 😀 one (https://1.io) two (https://2.io)"},
 	}
 	for _, tc := range cases {
-		if got := appendTGTextLinks(tc.text, tc.entities(tc.text)); got != tc.want {
+		if got := (&tgManager{}).resolveTGMentions(tc.text, tc.entities(tc.text), nil); got != tc.want {
 			t.Fatalf("%s: got %q, want %q", tc.name, got, tc.want)
 		}
 	}
