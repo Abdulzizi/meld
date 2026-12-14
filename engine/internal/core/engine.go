@@ -595,6 +595,13 @@ func (e *Engine) launchSend(sender NetworkSender, parsed ParsedChatID, clientID 
 				if e.ctx.Err() != nil {
 					return
 				}
+				if tgerr.Is(sendErr, "RANDOM_ID_DUPLICATE") {
+					if id, cerr := e.store.CancelPending(parsed.Raw, clientID); cerr == nil {
+						e.batcher.markMessage(parsed.Raw, id)
+						e.batcher.markChat(parsed.Raw)
+					}
+					return
+				}
 				if !isRetryableSendError(sendErr) {
 					e.failPending(parsed, clientID, sendErr)
 					return

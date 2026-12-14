@@ -1683,7 +1683,7 @@ func (s *Store) CancelPending(chatID, clientID string) (string, error) {
 	defer func() { _ = tx.Rollback() }()
 
 	var id string
-	err = tx.QueryRow(`SELECT id FROM messages WHERE chat_id = ? AND client_id = ? LIMIT 1`, chatID, clientID).Scan(&id)
+	err = tx.QueryRow(`SELECT id FROM messages WHERE chat_id = ? AND client_id = ? AND status IN ('pending','failed') LIMIT 1`, chatID, clientID).Scan(&id)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", fmt.Errorf("pending message not found")

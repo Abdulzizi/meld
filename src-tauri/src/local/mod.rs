@@ -279,7 +279,7 @@ pub fn cleanup_stale_files(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
-    let max_age = Duration::from_secs(7200);
+    let max_age = Duration::from_secs(8 * 24 * 60 * 60);
     for entry in entries.flatten() {
         let path = entry.path();
         if let Ok(meta) = entry.metadata()

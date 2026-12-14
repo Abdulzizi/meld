@@ -768,3 +768,40 @@ func TestRetryAfterSendDoesNotResend(t *testing.T) {
 		t.Fatalf("row after rejected retry = %+v (ok=%v err=%v)", stored, ok, err)
 	}
 }
+
+func TestLaunchSendDropsPendingRowOnRandomIDDuplicate(t *testing.T) {
+	fake := &fakeSender{failErr: tgerr.New(400, "RANDOM_ID_DUPLICATE")}
+	eng, err := newTestEngine(t.TempDir(), fake, fake, nil)
+	if err != nil {
+		t.Fatalf("newTestEngine: %v", err)
+	}
+	defer eng.Stop()
+
+	chatID := "tg:user:77"
+	msg := StoredMessage{
+		Message: Message{
+			ID:         "pending:dup",
+			ChatID:     chatID,
+			TS:         time.Now().UnixMilli(),
+			Kind:       "text",
+			Text:       "dup",
+			Status:     "pending",
+			ClientID:   "dup",
+			SenderName: "me",
+		},
+		SendPayload: `{"kind":"text","text":"dup"}`,
+	}
+	if err := eng.store.InsertPendingMessage(msg); err != nil {
+		t.Fatalf("insert pending: %v", err)
+	}
+	parsed, err := ParseChatID(chatID)
+	if err != nil {
+		t.Fatalf("parse chat id: %v", err)
+	}
+	eng.launchSend(fake, parsed, "dup", sendPayload{Kind: "text", Text: "dup"}, false)
+
+	waitFor(t, 2*time.Second, "duplicate row to be dropped", func() bool {
+		_, ok, err := eng.store.GetPendingByClientID(chatID, "dup")
+		return err == nil && !ok
+	})
+}

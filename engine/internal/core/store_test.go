@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gotd/td/telegram/updates"
 	"go.mau.fi/whatsmeow/types"
@@ -975,5 +976,52 @@ func TestStorePruneBackupsOrdersByTimestamp(t *testing.T) {
 	}
 	if strings.Join(kept, ",") != strings.Join(want, ",") {
 		t.Fatalf("kept = %v, want %v", kept, want)
+	}
+}
+
+func TestCancelPendingOnlyMatchesUnsentRows(t *testing.T) {
+	s, err := OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer s.Close()
+
+	chatID := "tg:user:55"
+	insert := func(id, clientID, status string) {
+		t.Helper()
+		msg := StoredMessage{Message: Message{
+			ID: id, ChatID: chatID, TS: time.Now().UnixMilli(), Kind: "text",
+			Text: id, Status: status, ClientID: clientID, SenderName: "me",
+		}}
+		if err := s.InsertPendingMessage(msg); err != nil {
+			t.Fatalf("insert %s: %v", id, err)
+		}
+	}
+	insert("sent-tmp", "c-sent", "pending")
+	insert("pending-1", "c-pending", "pending")
+	insert("failed-1", "c-failed", "pending")
+	sentID, err := s.PromotePendingMessage(chatID, "c-sent", "sent-1", time.Now().UnixMilli(), 1)
+	if err != nil {
+		t.Fatalf("promote: %v", err)
+	}
+	if _, err := s.MarkPendingFailed(chatID, "c-failed", "boom"); err != nil {
+		t.Fatalf("mark failed: %v", err)
+	}
+
+	if _, err := s.CancelPending(chatID, "c-sent"); err == nil {
+		t.Fatal("cancel on a sent row should report not found")
+	}
+	if _, ok, err := s.GetMessage(chatID, sentID); err != nil || !ok {
+		t.Fatalf("sent row must stay: ok=%v err=%v", ok, err)
+	}
+	for _, clientID := range []string{"c-pending", "c-failed"} {
+		if _, err := s.CancelPending(chatID, clientID); err != nil {
+			t.Fatalf("cancel %s: %v", clientID, err)
+		}
+	}
+	for _, id := range []string{"pending-1", "failed-1"} {
+		if _, ok, err := s.GetMessage(chatID, id); err != nil || ok {
+			t.Fatalf("%s should be deleted: ok=%v err=%v", id, ok, err)
+		}
 	}
 }

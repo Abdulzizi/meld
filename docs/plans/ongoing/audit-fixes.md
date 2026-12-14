@@ -76,7 +76,8 @@ Rejected:
   - Files: `src-tauri/src/commands/mod.rs`, `src-tauri/src/lib.rs`, `src/lib/ipc.ts`, `src/App.vue`, `docs/ARCHITECTURE.md`.
   - Verify: `cargo test --manifest-path src-tauri/Cargo.toml`, `pnpm exec vue-tsc --noEmit`; manual: message link and Settings "Bug reports" open in the default browser; `javascript:` and `file:` are rejected.
   - Exit: every link opens or is refused.
-- [ ] **P3 Send queue correctness** — 8-day staged files, `RANDOM_ID_DUPLICATE`, `CancelPending` guard.
+- [x] **P3 Send queue correctness** — 8-day staged files, `RANDOM_ID_DUPLICATE`, `CancelPending` guard.
+  - Note: `go test ./...`, `cargo test` and `cargo check` passed. Manual checks remain: a media send queued 3 hours earlier still delivers its file; Discard on a sent message leaves it untouched.
   - Files: `src-tauri/src/local/mod.rs`, `engine/internal/core/engine.go`, `engine/internal/core/store.go`, tests.
   - Verify: `cd engine && go test ./...` (new tests: duplicate error drops the row; cancel on a sent row is a no-op); `cargo test`.
   - Exit: no queued send loses its file or ends falsely failed.
