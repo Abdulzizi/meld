@@ -38,6 +38,30 @@ pub fn human_bytes(bytes: u64) -> String {
     }
 }
 
+pub fn redact_sensitive(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut run = String::new();
+    for ch in text.chars() {
+        if ch.is_ascii_digit() {
+            run.push(ch);
+            continue;
+        }
+        flush_digit_run(&mut out, &mut run);
+        out.push(ch);
+    }
+    flush_digit_run(&mut out, &mut run);
+    out
+}
+
+fn flush_digit_run(out: &mut String, run: &mut String) {
+    if run.len() >= 6 {
+        out.push_str("<redacted>");
+    } else {
+        out.push_str(run);
+    }
+    run.clear();
+}
+
 pub fn format_diagnostics(input: &DiagnosticsInput) -> String {
     let mut out = String::new();
     out.push_str("Meld diagnostics\n");
@@ -54,10 +78,10 @@ pub fn format_diagnostics(input: &DiagnosticsInput) -> String {
     out.push_str(&format!("Accounts: {}\n", input.accounts));
     out.push_str(&format!(
         "Last error: {}\n",
-        input.last_error.as_deref().unwrap_or("none")
+        redact_sensitive(input.last_error.as_deref().unwrap_or("none"))
     ));
     out.push_str("\nLog tail:\n");
-    out.push_str(&input.log_tail);
+    out.push_str(&redact_sensitive(&input.log_tail));
     if !input.log_tail.ends_with('\n') {
         out.push('\n');
     }
@@ -177,6 +201,16 @@ mod tests {
         let tail = read_log_tail(&path, 9);
         assert_eq!(tail, "new line\n");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn redacts_long_digit_runs() {
+        assert_eq!(
+            redact_sensitive("failed for 15551234567@s.whatsapp.net"),
+            "failed for <redacted>@s.whatsapp.net"
+        );
+        assert_eq!(redact_sensitive("code 1 at 12:34"), "code 1 at 12:34");
+        assert_eq!(redact_sensitive("id 123456"), "id <redacted>");
     }
 
     #[test]

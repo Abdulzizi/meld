@@ -104,7 +104,7 @@ Go Engine (engine/)
 
 ## On-disk data locations
 
-All persistent state lives inside Tauri's `app_data_dir()` (on macOS: `~/Library/Application Support/org.meld.app/`):
+All persistent state lives inside Tauri's `app_data_dir()` (on macOS: `~/Library/Application Support/org.meld.app/`). On first launch after the bundle-id change, the app renames the old `org.meld.android/engine` folder and `folders.json` into the new location so alpha data is not orphaned:
 
 | Path (relative to `app_data_dir`) | Owner | Contents |
 | :--- | :--- | :--- |

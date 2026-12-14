@@ -215,6 +215,60 @@ pub fn extract_id_bounds(msgs: &[EngineMessage]) -> (Option<String>, Option<Stri
     (oldest, latest)
 }
 
+pub fn migrate_legacy_data_dir(data_dir: &Path, legacy_identifier: &str) -> Result<bool, String> {
+    let Some(parent) = data_dir.parent() else {
+        return Ok(false);
+    };
+    let legacy = parent.join(legacy_identifier);
+    if !legacy.is_dir() {
+        return Ok(false);
+    }
+    let legacy_engine = legacy.join("engine");
+    let target_engine = data_dir.join("engine");
+    if target_engine.join("meld.db").exists() {
+        return Ok(false);
+    }
+    let mut moved = false;
+    if legacy_engine.is_dir() {
+        if target_engine.is_dir() {
+            let empty = std::fs::read_dir(&target_engine)
+                .map(|mut entries| entries.next().is_none())
+                .unwrap_or(false);
+            if !empty {
+                return Err(format!(
+                    "{} already has files",
+                    target_engine.display()
+                ));
+            }
+            std::fs::remove_dir(&target_engine)
+                .map_err(|e| format!("clear {}: {e}", target_engine.display()))?;
+        }
+        std::fs::create_dir_all(data_dir).map_err(|e| format!("create {}: {e}", data_dir.display()))?;
+        std::fs::rename(&legacy_engine, &target_engine).map_err(|e| {
+            format!(
+                "move {} to {}: {e}",
+                legacy_engine.display(),
+                target_engine.display()
+            )
+        })?;
+        moved = true;
+    }
+    let legacy_folders = legacy.join("folders.json");
+    let target_folders = data_dir.join("folders.json");
+    if legacy_folders.is_file() && !target_folders.exists() {
+        std::fs::create_dir_all(data_dir).map_err(|e| format!("create {}: {e}", data_dir.display()))?;
+        std::fs::rename(&legacy_folders, &target_folders).map_err(|e| {
+            format!(
+                "move {} to {}: {e}",
+                legacy_folders.display(),
+                target_folders.display()
+            )
+        })?;
+        moved = true;
+    }
+    Ok(moved)
+}
+
 pub fn upload_tmp_dir(data_dir: &Path) -> Result<PathBuf, String> {
     let dir = data_dir.join("upload_tmp");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -386,7 +440,7 @@ pub fn spawn_event_worker(app: &AppHandle) {
                     let guard = state.open_room.lock().await;
                     guard
                         .as_ref()
-                        .filter(|o| changed_message_chats.contains(&o.room_id))
+                        .filter(|o| changed_message_chats.contains(&o.room_id) && !o.anchored)
                         .map(|o| (o.room_id.clone(), o.limit, o.generation))
                 };
 
@@ -432,7 +486,9 @@ pub fn spawn_event_worker(app: &AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::{extract_id_bounds, scope_legacy_wa_room, EngineMessage, LocalState};
+    use super::{
+        extract_id_bounds, migrate_legacy_data_dir, scope_legacy_wa_room, EngineMessage, LocalState,
+    };
     use std::path::PathBuf;
 
     fn msg(id: &str, status: &str) -> EngineMessage {
@@ -466,6 +522,25 @@ mod tests {
         let (oldest, latest) = extract_id_bounds(&msgs);
         assert_eq!(oldest.as_deref(), Some("41"));
         assert_eq!(latest.as_deref(), Some("42"));
+    }
+
+    #[test]
+    fn migrates_legacy_data_dir_once() {
+        let root = std::env::temp_dir().join(format!("meld-migrate-{}", std::process::id()));
+        let legacy = root.join("org.meld.android");
+        let target = root.join("org.meld.app");
+        std::fs::create_dir_all(legacy.join("engine")).unwrap();
+        std::fs::write(legacy.join("engine").join("meld.db"), b"db").unwrap();
+        std::fs::write(legacy.join("folders.json"), b"[]").unwrap();
+
+        assert!(migrate_legacy_data_dir(&target, "org.meld.android").unwrap());
+        assert_eq!(
+            std::fs::read(target.join("engine").join("meld.db")).unwrap(),
+            b"db"
+        );
+        assert!(target.join("folders.json").is_file());
+        assert!(!migrate_legacy_data_dir(&target, "org.meld.android").unwrap());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

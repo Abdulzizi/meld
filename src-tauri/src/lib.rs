@@ -28,7 +28,14 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
-            app.manage(local::LocalState::new(data_dir));
+            app.manage(local::LocalState::new(data_dir.clone()));
+            if let Err(err) = local::migrate_legacy_data_dir(&data_dir, "org.meld.android") {
+                let state = app.state::<local::LocalState>();
+                state.set_startup_error(format!(
+                    "Could not move your data from the old Meld folder: {err}"
+                ));
+                return Ok(());
+            }
             local::spawn_event_worker(app.handle());
             if let Err(err) = engine::start(app.handle()) {
                 eprintln!("engine start failed: {err}");
