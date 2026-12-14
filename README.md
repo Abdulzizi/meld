@@ -43,7 +43,7 @@ Android is planned after the macOS alpha and needs a foreground service for back
    - Terminal: `xattr -cr /Applications/Meld.app`
 4. Launch Meld and link your accounts:
    - **WhatsApp**: scan the QR code from **WhatsApp → Settings → Linked Devices → Link a Device**.
-   - **Telegram**: enter your phone number, the login code, and your 2FA password if enabled.
+   - **Telegram**: scan the QR code from **Telegram → Settings → Devices → Link Desktop Device**, or switch to phone number and enter the login code plus your 2FA password if enabled.
 
 Official releases ship with the Telegram API credentials baked in, so installing requires no API setup. Only local source builds need your own credentials (see below).
 

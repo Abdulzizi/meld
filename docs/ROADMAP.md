@@ -6,7 +6,7 @@ Rules for every package: minimal surgical diff · no code comments · Convention
 
 ## Current status (verified 2026-12-14)
 
-- **On-device engine shipped** (Batch 7, E0-E4): WhatsApp QR + Telegram phone/code/2FA linking, merged chat list, history, text/replies/reactions/edits/deletes, media, voice notes, FTS5 search, categories, and session restore. **Gate E passed 2026-12-11.**
+- **On-device engine shipped** (Batch 7, E0-E4): WhatsApp QR + Telegram QR/phone/code/2FA linking, merged chat list, history, text/replies/reactions/edits/deletes, media, voice notes, FTS5 search, categories, and session restore. **Gate E passed 2026-12-11.**
 - **Remaining Phase 1 gaps:**
   - Slide-over threads: the drawer shell ships, but `open_thread`, `paginate_thread_back`, and `send_thread_text` are stubs that return empty data.
   - Telegram broadcast-channel opt-in: `telegram_channel_opt_in` and `telegram_sync_chats` are compatibility stubs; broadcast channels are always skipped.
@@ -68,7 +68,8 @@ Decided 2026-12-11: no server, the app embeds the Go engine (`engine/`, contract
   - Done when: `rooms_snapshot`, `open_room`, `paginate_back`, send/reply/react/edit/delete, media fetch/send, voice notes, `mark_read`, typing, pin/archive/mute, search and folders all run on the engine, with unchanged names and DTOs. `cargo build` links.
 - [x] **E3 Onboarding + accounts UI** (needs E2)
   - Files: `src/components/LoginView.vue`, `LinkWhatsApp.vue`, `LinkTelegram.vue`, `AccountsModal.vue`, `src/stores/session.ts`.
-  - Done when: first launch shows "Link WhatsApp" (QR) and "Link Telegram" (phone, code, 2FA) instead of a server login. Accounts can be added and removed from settings.
+  - Done when: first launch shows "Link WhatsApp" (QR) and "Link Telegram" (QR, phone, code, 2FA) instead of a server login. Accounts can be added and removed from settings.
+  - Note: Telegram QR linking added 2026-12-14 (`tg_qr_login` + `tg_qr`, shared `QrCode.vue`); the phone/code/2FA path is unchanged.
 - [x] **E4 Remove server stack + rewrite docs** (needs E3)
   - Files: `src-tauri/src/core/`, `provision/`, legacy deps in `Cargo.toml`, `server/`, `BLUEPRINT.md`, `docs/ARCHITECTURE.md`, `docs/RESEARCH.md`, `docs/ROADMAP.md`, `AGENTS.md`, `README.md`, `DESIGN.md`.
   - Done when: `cargo build` passes without old server SDKs; the docs describe the on-device design.

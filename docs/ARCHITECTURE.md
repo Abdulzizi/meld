@@ -40,7 +40,7 @@ meld/
 │   ├── App.vue                2-pane shell
 │   ├── assets/main.css        Tailwind v4 theme tokens
 │   ├── components/            RoomList, ChatPane, LoginView, LinkWhatsApp, LinkTelegram,
-│   │                          SettingsModal, AccountsModal, SearchModal, ThreadDrawer,
+│   │                          QrCode, SettingsModal, AccountsModal, SearchModal, ThreadDrawer,
 │   │                          MediaMessage, MediaLightbox, ToastHost, ui/*
 │   ├── lib/                   ipc.ts (typed invoke/listen), media.ts (blob cache + photo
 │   │                          preview downscaling), engineAccounts.ts, notifications.ts,
@@ -176,7 +176,7 @@ timeline_items    { room_id, items: TimelineItem[] }
 thread_items      { room_id, root_event_id, items: TimelineItem[] }   (listened for, not emitted yet)
 sync_state        { state: "running" | "offline" | "error", detail? }
 typing_update     { room_id, users: TypingUser[] }
-engine_event      { type: "wa_qr" | "wa_state" | "tg_state" | "message" | "error", ... }
+engine_event      { type: "wa_qr" | "tg_qr" | "wa_state" | "tg_state" | "message" | "error", ... }
 ```
 
 ## Known gaps (verified 2026-12-14)

@@ -17,7 +17,7 @@ Free, 0 USD-budget personal unified chat app for macOS (`WhatsApp` + `Telegram` 
 
 | Area | Decision |
 | :--- | :--- |
-| **Model & Budget** | Personal open-source tool, 0 USD/mo forever: install the app, link WhatsApp (QR) and Telegram (phone/code/2FA), done; no server, no multi-tenant cloud, no billing |
+| **Model & Budget** | Personal open-source tool, 0 USD/mo forever: install the app, link WhatsApp (QR) and Telegram (QR or phone/code/2FA), done; no server, no multi-tenant cloud, no billing |
 | **Phase 1 Platforms** | macOS now; Android later (needs a foreground service for background receive; not built yet) |
 | **Core Model** | Two-way chat, merged message feed across apps stored locally on-device |
 | **Backend** | Embedded Go engine (`engine/`) linked into the Rust core as a C static library (`whatsmeow` + `gotd/td` + `modernc.org/sqlite`); no external server |
@@ -32,7 +32,7 @@ Free, 0 USD-budget personal unified chat app for macOS (`WhatsApp` + `Telegram` 
 | **Client Stack** | Tauri v2 + Vue 3 / TypeScript UI + Rust (`src-tauri`) + embedded Go engine (`engine/`) |
 | **Android Push** | Deferred with Android; it requires an Android foreground service for background receive (not built yet), and there is no server push gateway |
 | **History & Offline** | 90-day WhatsApp initial history sync, up to 300 Telegram dialogs + update-state recovery across restarts, lazy on-demand media cache, local pending send queue + retry |
-| **Account Linking** | Direct in-app onboarding (`LinkWhatsApp` QR pairing, `LinkTelegram` phone/code/2FA) and Settings → Accounts |
+| **Account Linking** | Direct in-app onboarding (`LinkWhatsApp` QR pairing, `LinkTelegram` QR or phone/code/2FA) and Settings → Accounts |
 | **Hosting (0 USD)** | None. Everything runs on the user's machine; 0 USD/mo forever |
 | **Distribution (0 USD)** | GitHub Releases via free GitHub Actions (ad-hoc signed macOS `.dmg` with Gatekeeper bypass; Android later). No paid Apple Developer or Play Store accounts |
 
@@ -56,7 +56,7 @@ Free, 0 USD-budget personal unified chat app for macOS (`WhatsApp` + `Telegram` 
 
 ## Phase 1 Build Milestones
 
-- [x] **On-device engine & macOS app (Batch 7: E0-E4):** Embedded Go engine (`whatsmeow` + `gotd/td` + SQLite), Rust FFI + local state mapper, direct WhatsApp QR + Telegram phone/code/2FA onboarding, 2-pane UI with virtualized timeline, replies, reactions, edits/deletes, media, voice notes, FTS5 search, categories, and session restore.
+- [x] **On-device engine & macOS app (Batch 7: E0-E4):** Embedded Go engine (`whatsmeow` + `gotd/td` + SQLite), Rust FFI + local state mapper, direct WhatsApp QR + Telegram QR or phone/code/2FA onboarding, 2-pane UI with virtualized timeline, replies, reactions, edits/deletes, media, voice notes, FTS5 search, categories, and session restore.
   - *Verify:* Link WhatsApp and Telegram from a fresh install on macOS and confirm merged chat list, history, round-trip messaging, search, and restart recovery.
 - [ ] **Remaining Phase 1 parity:** Slide-over thread data (`F1`), Telegram broadcast-channel opt-in or removal of the Channels tab (`F2`), and search pagination (`F3`). Tracked in `docs/ROADMAP.md`.
 - [ ] **macOS alpha release (Batch 7: R1):** Automated `.github/workflows/release.yml` building an ad-hoc signed Apple Silicon `.dmg` prerelease on tag push (`v*`) or manual dispatch, with clear alpha, Gatekeeper, and unofficial-client warnings in the app and README. Workflow committed; no tagged release published yet.

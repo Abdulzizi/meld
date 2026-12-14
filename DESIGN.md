@@ -121,7 +121,7 @@ All UI icons come from `@hugeicons/vue` + `@hugeicons/core-free-icons`.
 | Scroll to bottom | `ArrowDown01Icon` | Floating pill when user scrolls up in timeline |
 | Sign out | `Logout01Icon` | Sidebar utility menu |
 | Close / Clear | `Cancel01Icon` | Modal dismiss, clear search input |
-| Account linking | `Link01Icon` / `QrCodeIcon` | WhatsApp QR and Telegram phone/code/2FA onboarding |
+| Account linking | `Link01Icon` / `QrCodeIcon` | WhatsApp QR and Telegram QR or phone/code/2FA onboarding |
 | Reply / React / Edit / Delete | `ArrowTurnBackwardIcon`, `SmileIcon`, `PencilEdit01Icon`, `Delete02Icon` | Timeline message actions |
 | Attachments / Voice | `Attachment01Icon`, `Mic01Icon`, `PlayIcon`, `PauseIcon` | Composer & media cards |
 
