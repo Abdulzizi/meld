@@ -24,6 +24,7 @@ const {
   folders,
   syncState,
   booting,
+  startupFailure,
   submitting,
   error,
   selectedRoomId,
@@ -198,7 +199,31 @@ async function handleDeleteFolder(folderId: string): Promise<void> {
 <template>
   <TooltipProvider :delay-duration="350">
     <main
-      v-if="booting"
+      v-if="startupFailure"
+      class="min-h-[100dvh] bg-sidebar grid place-items-center p-6 safe-top safe-bottom safe-x"
+    >
+      <div class="max-w-md text-center" role="alert">
+        <h1 class="text-[1.0625rem] font-semibold tracking-[-0.02em] text-foreground">
+          Meld couldn't start
+        </h1>
+        <p class="mt-2 text-[0.875rem] text-destructive [overflow-wrap:anywhere]">
+          {{ startupFailure.message }}
+        </p>
+        <p class="mt-3 text-[0.75rem] text-muted-foreground">
+          Data folder
+        </p>
+        <p class="mt-1 font-mono text-[0.75rem] text-foreground [overflow-wrap:anywhere]">
+          {{ startupFailure.data_dir }}
+        </p>
+        <p class="mt-4 text-[0.8125rem] text-muted-foreground">
+          Your messages are still on disk. Reopen Meld; if this repeats, copy
+          that folder somewhere safe before reinstalling.
+        </p>
+      </div>
+    </main>
+
+    <main
+      v-else-if="booting"
       class="min-h-[100dvh] bg-sidebar grid place-items-center p-6 safe-top safe-bottom safe-x"
     >
       <div class="text-center" role="status" aria-live="polite">

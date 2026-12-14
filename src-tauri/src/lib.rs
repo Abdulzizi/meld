@@ -1,4 +1,5 @@
 mod commands;
+mod diagnostics;
 mod dto;
 mod engine;
 mod local;
@@ -17,6 +18,8 @@ pub fn run() {
             local::spawn_event_worker(app.handle());
             if let Err(err) = engine::start(app.handle()) {
                 eprintln!("engine start failed: {err}");
+                let state = app.state::<local::LocalState>();
+                state.set_startup_error(err);
             }
             Ok(())
         })
@@ -59,6 +62,8 @@ pub fn run() {
             commands::save_folders,
             commands::engine_command,
             commands::engine_accounts,
+            commands::startup_error,
+            commands::export_diagnostics,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

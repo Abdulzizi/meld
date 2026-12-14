@@ -31,12 +31,14 @@ import {
   setRoomMuted,
   setAppForeground,
   setRoomPinned,
+  startupError as ipcStartupError,
   setTyping as ipcSetTyping,
   type Folder,
   type MentionRange,
   type RoomCapabilities,
   type RoomSummary,
   type Session,
+  type StartupFailure,
   type SyncStateEvent,
   type TimelineItem,
   type TypingUser,
@@ -86,6 +88,7 @@ const rooms = ref<RoomSummary[]>([]);
 const folders = ref<Folder[]>([]);
 const syncState = ref<SyncStateEvent>({ state: "offline" });
 const booting = ref(true);
+const startupFailure = ref<StartupFailure | null>(null);
 const submitting = ref(false);
 const error = ref<string | null>(null);
 
@@ -204,6 +207,11 @@ function bootstrap(): () => void {
     booting.value = true;
     error.value = null;
     try {
+      startupFailure.value = await ipcStartupError();
+      if (startupFailure.value) {
+        booting.value = false;
+        return;
+      }
       const [
         unlistenRooms,
         unlistenSync,
@@ -895,6 +903,7 @@ export function useSessionStore() {
     folders,
     syncState,
     booting,
+    startupFailure,
     submitting,
     error,
     selectedRoomId,

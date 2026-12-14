@@ -289,6 +289,19 @@ export function fetchMedia(
   });
 }
 
+export interface StartupFailure {
+  message: string;
+  data_dir: string;
+}
+
+export function startupError(): Promise<StartupFailure | null> {
+  return invoke<StartupFailure | null>("startup_error");
+}
+
+export function exportDiagnostics(): Promise<string> {
+  return invoke<string>("export_diagnostics");
+}
+
 export interface CacheInfo {
   media_bytes: number;
   avatar_bytes: number;

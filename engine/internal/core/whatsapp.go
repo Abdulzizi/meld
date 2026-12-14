@@ -22,7 +22,6 @@ import (
 	"go.mau.fi/whatsmeow/store/sqlstore"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
-	waLog "go.mau.fi/whatsmeow/util/log"
 	"google.golang.org/protobuf/proto"
 	_ "modernc.org/sqlite"
 )
@@ -75,7 +74,7 @@ func newWAManagerSet(parentCtx context.Context, dataDir string, store *Store, ba
 
 	dbPath := filepath.Join(dataDir, "whatsapp.db")
 	dsn := fmt.Sprintf("file:%s?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)", filepath.ToSlash(dbPath))
-	container, err := sqlstore.New(ctx, "sqlite", dsn, waLog.Noop)
+	container, err := sqlstore.New(ctx, "sqlite", dsn, waLibLogger)
 	if err != nil {
 		cancel()
 		return nil, fmt.Errorf("open whatsapp store: %w", err)
@@ -343,7 +342,7 @@ func newWAManager(parentCtx context.Context, dataDir string, store *Store, batch
 }
 
 func (w *waManager) newClient(device *waStore.Device) *whatsmeow.Client {
-	client := whatsmeow.NewClient(device, waLog.Noop)
+	client := whatsmeow.NewClient(device, waLibLogger)
 	client.AddEventHandler(w.handleEvent)
 	return client
 }

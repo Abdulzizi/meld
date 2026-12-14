@@ -60,8 +60,15 @@ fn wa_slug(raw: &str) -> &str {
     }
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct StartupFailure {
+    pub message: String,
+    pub data_dir: String,
+}
+
 pub struct LocalState {
     pub data_dir: PathBuf,
+    startup_error: std::sync::Mutex<Option<StartupFailure>>,
     pub open_room: Mutex<Option<OpenRoomState>>,
     pub room_gen: AtomicU64,
     pub client_seq: AtomicU64,
@@ -74,6 +81,7 @@ impl LocalState {
     pub fn new(data_dir: PathBuf) -> Self {
         let (messages_seq, _) = watch::channel(0u64);
         Self {
+            startup_error: std::sync::Mutex::new(None),
             data_dir,
             open_room: Mutex::new(None),
             room_gen: AtomicU64::new(0),
@@ -82,6 +90,22 @@ impl LocalState {
             conn_state: Mutex::new(ConnectionStates::default()),
             messages_seq,
         }
+    }
+
+    pub fn set_startup_error(&self, message: String) {
+        if let Ok(mut slot) = self.startup_error.lock() {
+            *slot = Some(StartupFailure {
+                message,
+                data_dir: self.data_dir.to_string_lossy().into_owned(),
+            });
+        }
+    }
+
+    pub fn startup_failure(&self) -> Option<StartupFailure> {
+        self.startup_error
+            .lock()
+            .ok()
+            .and_then(|slot| slot.clone())
     }
 
     pub fn next_client_id(&self) -> String {
@@ -389,7 +413,18 @@ pub fn spawn_event_worker(app: &AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::scope_legacy_wa_room;
+    use super::{scope_legacy_wa_room, LocalState};
+    use std::path::PathBuf;
+
+    #[test]
+    fn stores_startup_error_round_trip() {
+        let state = LocalState::new(PathBuf::from("/tmp/meld-state"));
+        assert!(state.startup_failure().is_none());
+        state.set_startup_error("database was created by a newer Meld".to_owned());
+        let failure = state.startup_failure().expect("startup failure");
+        assert_eq!(failure.message, "database was created by a newer Meld");
+        assert_eq!(failure.data_dir, "/tmp/meld-state");
+    }
 
     #[test]
     fn scopes_legacy_whatsapp_room_ids_only() {

@@ -947,3 +947,85 @@ pub async fn clear_media_cache() -> Result<u64, String> {
     };
     Ok(total(&before).saturating_sub(total(&after)))
 }
+
+#[tauri::command]
+pub async fn startup_error(
+    state: State<'_, LocalState>,
+) -> Result<Option<crate::local::StartupFailure>, String> {
+    Ok(state.startup_failure())
+}
+
+#[derive(serde::Deserialize, Default)]
+struct EngineDiagnostics {
+    #[serde(default)]
+    schema_version: i64,
+    #[serde(default)]
+    chats: i64,
+    #[serde(default)]
+    messages: i64,
+    #[serde(default)]
+    pending: i64,
+}
+
+fn file_size(path: &Path) -> u64 {
+    std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0)
+}
+
+#[tauri::command]
+pub async fn export_diagnostics(
+    app: AppHandle,
+    state: State<'_, LocalState>,
+) -> Result<String, String> {
+    let data = core_engine::query_async(json!({ "q": "diagnostics" })).await?;
+    let info: EngineDiagnostics = serde_json::from_value(data).unwrap_or_default();
+    let engine_dir = state.data_dir.join("engine");
+    let sync = state.sync_state_event().await;
+    let accounts = {
+        let conn = state.conn_state.lock().await;
+        let mut parts: Vec<String> = conn
+            .wa
+            .iter()
+            .map(|(slug, value)| format!("whatsapp {slug}={value}"))
+            .collect();
+        if !conn.tg_state.is_empty() {
+            parts.push(format!("telegram={}", conn.tg_state));
+        }
+        if parts.is_empty() {
+            "none linked".to_owned()
+        } else {
+            parts.join("; ")
+        }
+    };
+    let last_error = sync.detail.clone();
+    let input = crate::diagnostics::DiagnosticsInput {
+        version: app.package_info().version.to_string(),
+        os: std::env::consts::OS.to_owned(),
+        arch: std::env::consts::ARCH.to_owned(),
+        data_dir: state.data_dir.to_string_lossy().into_owned(),
+        database_bytes: file_size(&engine_dir.join("meld.db")),
+        log_bytes: file_size(&engine_dir.join("logs").join("meld.log")),
+        schema_version: info.schema_version,
+        chats: info.chats,
+        messages: info.messages,
+        pending: info.pending,
+        sync_state: sync.state.clone(),
+        accounts,
+        last_error,
+        log_tail: crate::diagnostics::read_log_tail(
+            &engine_dir.join("logs").join("meld.log"),
+            64 * 1024,
+        ),
+    };
+    let text = crate::diagnostics::format_diagnostics(&input);
+    let downloads = app
+        .path()
+        .download_dir()
+        .map_err(|e| format!("download directory unavailable: {e}"))?;
+    std::fs::create_dir_all(&downloads).map_err(|e| e.to_string())?;
+    let stamp = crate::diagnostics::utc_stamp(SystemTime::now());
+    let path = downloads.join(format!("Meld Diagnostics {stamp}.txt"));
+    tokio::fs::write(&path, text)
+        .await
+        .map_err(|e| format!("write diagnostics: {e}"))?;
+    Ok(path.to_string_lossy().into_owned())
+}

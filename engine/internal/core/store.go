@@ -2862,6 +2862,35 @@ func (s *Store) GetUserAccessHash(_ context.Context, _, targetUserID int64) (int
 	return hash, true, nil
 }
 
+type DiagnosticsInfo struct {
+	SchemaVersion int `json:"schema_version"`
+	Chats         int `json:"chats"`
+	Messages      int `json:"messages"`
+	Pending       int `json:"pending"`
+}
+
+func (s *Store) Diagnostics() (DiagnosticsInfo, error) {
+	info := DiagnosticsInfo{}
+	version, err := s.userVersion()
+	if err != nil {
+		return info, err
+	}
+	info.SchemaVersion = version
+	for _, row := range []struct {
+		query string
+		dest  *int
+	}{
+		{`SELECT COUNT(*) FROM chats`, &info.Chats},
+		{`SELECT COUNT(*) FROM messages`, &info.Messages},
+		{`SELECT COUNT(*) FROM messages WHERE status = 'pending' AND client_id != ''`, &info.Pending},
+	} {
+		if err := s.db.QueryRow(row.query).Scan(row.dest); err != nil {
+			return info, err
+		}
+	}
+	return info, nil
+}
+
 type CacheInfo struct {
 	MediaBytes  int64 `json:"media_bytes"`
 	AvatarBytes int64 `json:"avatar_bytes"`

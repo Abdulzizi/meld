@@ -100,7 +100,7 @@ Go Engine (engine/)
    `go build -buildmode=c-archive -o $OUT_DIR/libmeldengine.a .` with `CGO_ENABLED=1` and `GOOS`/`GOARCH` matched to the Cargo target.
 2. On macOS, `build.rs` links `libmeldengine.a` statically alongside `CoreFoundation`, `Security`, and `resolv`.
 3. `src-tauri/src/engine.rs` reads `option_env!("MELD_TG_API_ID")` and `option_env!("MELD_TG_API_HASH")` at compile time and passes them into `meld_engine_start` on app launch.
-4. `src-tauri/src/lib.rs` initializes `LocalState`, spawns the async event worker (`local::spawn_event_worker`), starts the Go engine, and calls `engine::stop()` on `tauri::RunEvent::Exit`.
+4. `src-tauri/src/lib.rs` initializes `LocalState`, spawns the async event worker (`local::spawn_event_worker`), starts the Go engine, and calls `engine::stop()` on `tauri::RunEvent::Exit`. A failed start is stored in `LocalState.startup_error`; the UI reads it through `startup_error()` before session restore and shows a blocking screen instead of the login view.
 
 ## On-disk data locations
 
@@ -113,6 +113,7 @@ All persistent state lives inside Tauri's `app_data_dir()` (on macOS: `~/Library
 | `engine/telegram.session` | Go engine (`gotd/td`) | Serialized Telegram MTProto auth key and session state |
 | `engine/media/` | Go engine (`downloadFlight`) | On-demand downloaded attachments and thumbnails (keyed by content hash) |
 | `engine/avatars/` | Go engine (`downloadFlight`) | Cached chat avatars downloaded on first request |
+| `engine/logs/meld.log` | Go engine (`logging.go`) | Rotating text log (5 MB, `meld.log.1`, `meld.log.2`) with library warnings; no message text, media names, JIDs, or keys |
 | `folders.json` | Rust (`local/mod.rs`) | User-created sidebar categories (`Folder[]`) |
 
 ## Network & chat semantics
@@ -148,6 +149,8 @@ paginate_thread_back(room_id, root_event_id) -> boolean
 send_thread_text(room_id, root_event_id, body, formatted_body?)
 send_text(room_id, body, formatted_body?, reply_to?, mentions?)
 fetch_media(source, mode?, width?, height?, crop?) -> bytes
+startup_error() -> StartupFailure | null     // { message, data_dir }
+export_diagnostics() -> string                // file path written to Downloads
 cache_info() -> CacheInfo                     // { media_bytes, avatar_bytes, files }
 clear_media_cache() -> u64                    // bytes freed
 get_chat_members(room_id) -> ChatMember[]

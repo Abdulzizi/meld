@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/gotd/log/logslog"
 	"github.com/gotd/td/session"
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/telegram/auth"
@@ -344,6 +345,7 @@ func (t *tgManager) startClient(mode tgRunMode, phone string) {
 	client := telegram.NewClient(t.apiID, t.apiHash, telegram.Options{
 		SessionStorage: &session.FileStorage{Path: t.sessionPath},
 		UpdateHandler:  router,
+		Logger:         logslog.New(tgLibLogger),
 	})
 
 	t.client = client

@@ -40,6 +40,7 @@ import { showToast } from "@/lib/toast";
 import {
   cacheInfo,
   clearMediaCache as clearDiskMediaCache,
+  exportDiagnostics,
   telegramChannelOptIn,
   telegramSyncChats,
   type Folder,
@@ -79,6 +80,7 @@ const cacheBytes = ref<number | null>(null);
 const cacheFiles = ref(0);
 const confirmingClearCache = ref(false);
 const clearingCache = ref(false);
+const exportingDiagnostics = ref(false);
 
 const channelTarget = ref("");
 const channelFilter = ref("");
@@ -127,6 +129,21 @@ async function refreshCacheInfo(): Promise<void> {
   } catch {
     cacheBytes.value = 0;
     cacheFiles.value = 0;
+  }
+}
+
+async function handleExportDiagnostics(): Promise<void> {
+  if (exportingDiagnostics.value) {
+    return;
+  }
+  exportingDiagnostics.value = true;
+  try {
+    const path = await exportDiagnostics();
+    showToast(`Saved ${path}`);
+  } catch {
+    showToast("Could not export diagnostics");
+  } finally {
+    exportingDiagnostics.value = false;
   }
 }
 
@@ -445,6 +462,39 @@ function confirmSignOut(): void {
                     aria-hidden="true"
                   />
                   <span>Clear cache</span>
+                </Button>
+              </div>
+            </div>
+          </section>
+
+          <section class="space-y-2.5">
+            <h4 class="text-[0.8125rem] font-semibold text-foreground">
+              Diagnostics
+            </h4>
+            <div class="rounded-[12px] border border-border bg-sidebar p-3.5 space-y-3">
+              <div class="text-[0.8125rem]">
+                <p class="text-foreground">Export diagnostics</p>
+                <p class="mt-0.5 text-[0.75rem] text-muted-foreground">
+                  Version, accounts, storage sizes, and the log tail. No message
+                  text, media names, or session keys.
+                </p>
+              </div>
+              <div class="flex items-center justify-end gap-2 border-t border-border pt-3">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  :disabled="exportingDiagnostics"
+                  @click="handleExportDiagnostics"
+                >
+                  <HugeiconsIcon
+                    :icon="RefreshIcon"
+                    :size="15"
+                    :stroke-width="1.75"
+                    :class="exportingDiagnostics ? 'motion-safe:animate-spin' : undefined"
+                    aria-hidden="true"
+                  />
+                  <span>Export diagnostics</span>
                 </Button>
               </div>
             </div>

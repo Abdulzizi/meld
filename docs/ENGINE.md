@@ -83,6 +83,7 @@ Optional fields are omitted when empty. `text` is the caption for media.
 | `{"q":"media","chat_id","id","thumbnail"?}` | `{"path","mime"}`: downloads on first call (network, may block), then cached under `data_dir/media/` |
 | `{"q":"avatar","chat_id"}` | `{"path","mime"}` or `{"path":""}` when there is none: downloads on first call, cached under `data_dir/avatars/` |
 | `{"q":"cache_info"}` | `{"media_bytes","avatar_bytes","files"}` for the media and avatar directories |
+| `{"q":"diagnostics"}` | `{"schema_version","chats","messages","pending"}` for the diagnostics export |
 
 ## Commands
 
@@ -112,6 +113,12 @@ Optional fields are omitted when empty. `text` is the caption for media.
 | `messages_changed` | `{"chat_id","ids":[...]}`: messages inserted or updated (new, edit, delete, reaction, status, history). Rust re-queries them for the open chat and emits `timeline_items` |
 | `message` | a new incoming live message (full `Message` plus `chat_name`), used for notifications only |
 | `typing` | `{"chat_id","users":[{"id","name"}]}` |
+
+## Logging
+
+- `data_dir/logs/meld.log`, `slog` text format, 5 MB per file with two rotated backups (`meld.log.1`, `meld.log.2`). Default level Info; `MELD_LOG_LEVEL=debug` enables verbose app and library logs.
+- whatsmeow and gotd write through adapters at Warn by default. Meld never logs message text, media file names, JIDs, or keys; the whatsmeow adapter masks runs of six or more digits.
+- Engine start failures stay fatal: the caller surfaces the error and the app shows a blocking startup screen.
 
 ## Sync and storage rules
 

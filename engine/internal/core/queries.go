@@ -266,6 +266,13 @@ func (e *Engine) Query(queryJSON string) (res string) {
 		}
 		return encodeQueryOK(msg)
 
+	case "diagnostics":
+		info, err := e.store.Diagnostics()
+		if err != nil {
+			return encodeQueryError(err.Error())
+		}
+		return encodeQueryOK(info)
+
 	case "cache_info":
 		info, err := e.store.CacheInfo()
 		if err != nil {

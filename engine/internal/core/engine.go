@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
@@ -67,9 +69,10 @@ type Engine struct {
 	waSender NetworkSender
 	tgSender NetworkSender
 
-	wg      sync.WaitGroup
-	mu      sync.Mutex
-	stopped bool
+	wg        sync.WaitGroup
+	mu        sync.Mutex
+	stopped   bool
+	logCloser io.Closer
 }
 
 func Start(configJSON string, onEvent EventFunc) (*Engine, error) {
@@ -83,8 +86,15 @@ func Start(configJSON string, onEvent EventFunc) (*Engine, error) {
 	_ = os.MkdirAll(filepath.Join(cfg.DataDir, "media"), 0o700)
 	_ = os.MkdirAll(filepath.Join(cfg.DataDir, "avatars"), 0o700)
 
+	logs, logErr := setupLogging(cfg.DataDir)
+	if logErr == nil {
+		slog.Info("engine starting", "data_dir", cfg.DataDir)
+	}
 	store, err := OpenStore(cfg.DataDir)
 	if err != nil {
+		if logs != nil {
+			_ = logs.Close()
+		}
 		return nil, err
 	}
 	_, _ = store.RepairTelegramMentions()
@@ -93,12 +103,13 @@ func Start(configJSON string, onEvent EventFunc) (*Engine, error) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	e := &Engine{
-		ctx:     ctx,
-		cancel:  cancel,
-		dataDir: cfg.DataDir,
-		store:   store,
-		flight:  newDownloadFlight(),
-		onEvent: onEvent,
+		ctx:       ctx,
+		cancel:    cancel,
+		dataDir:   cfg.DataDir,
+		store:     store,
+		flight:    newDownloadFlight(),
+		onEvent:   onEvent,
+		logCloser: logs,
 	}
 	e.batcher = newEventBatcher(e.emit, 100*time.Millisecond)
 	e.typing = newTypingTracker(e.emit, 6*time.Second)
@@ -694,5 +705,9 @@ func (e *Engine) Stop() {
 	}
 	if e.store != nil {
 		_ = e.store.Close()
+	}
+	if e.logCloser != nil {
+		_ = e.logCloser.Close()
+		e.logCloser = nil
 	}
 }
