@@ -37,6 +37,7 @@ import { Input } from "@/components/ui/input";
 import { networkLabel } from "@/lib/format";
 import { formatFileSize } from "@/lib/media";
 import { showToast } from "@/lib/toast";
+import { telegramChannelsEnabled } from "@/lib/features";
 import {
   cacheInfo,
   clearMediaCache as clearDiskMediaCache,
@@ -93,7 +94,7 @@ const newCategoryName = ref("");
 const editingFolderId = ref<string | null>(null);
 const editFolderValue = ref("");
 
-const navItems: ReadonlyArray<{
+const allNavItems: ReadonlyArray<{
   id: SettingsTab;
   label: string;
   icon: IconSvgObject;
@@ -103,6 +104,12 @@ const navItems: ReadonlyArray<{
   { id: "channels", label: "Channels", icon: HashtagIcon },
   { id: "categories", label: "Categories", icon: Folder01Icon },
 ];
+
+const navItems = computed(() =>
+  allNavItems.filter(
+    (item) => item.id !== "channels" || telegramChannelsEnabled,
+  ),
+);
 
 const themeOptions: ReadonlyArray<{
   id: ThemePreference;
@@ -624,7 +631,7 @@ function confirmSignOut(): void {
         </div>
 
         <div
-          v-else-if="activeTab === 'channels'"
+          v-else-if="activeTab === 'channels' && telegramChannelsEnabled"
           class="flex-1 space-y-5 overflow-y-auto p-5 pr-10 sm:p-6 sm:pr-12"
         >
           <div>

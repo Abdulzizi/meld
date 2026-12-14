@@ -6,6 +6,7 @@ import RoomList from "@/components/RoomList.vue";
 import SearchModal from "@/components/SearchModal.vue";
 import SettingsModal, { type SettingsTab } from "@/components/SettingsModal.vue";
 import ThreadDrawer from "@/components/ThreadDrawer.vue";
+import { threadsEnabled } from "@/lib/features";
 import ToastHost from "@/components/ToastHost.vue";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { ViewFilter } from "@/lib/format";
@@ -329,6 +330,7 @@ async function handleDeleteFolder(folderId: string): Promise<void> {
         />
 
         <ThreadDrawer
+          v-if="threadsEnabled"
           :root-item="activeThreadRoot"
           :items="threadItems"
           :capabilities="roomCapabilities"

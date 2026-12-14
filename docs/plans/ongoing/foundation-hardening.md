@@ -135,10 +135,11 @@ Rejected: keep growing the newest-message window until a search hit appears. It 
   - Exit: a hit older than 240 messages opens with a highlight and "Jump to latest"; no silent failure.
   - Note: `q:"around"` returns half the window on each side of the hit; `open_room_around` marks `OpenRoomState.anchored` and leaves `latest_raw_id` empty so `mark_read` still falls back to the chat's last message. `paginate_back` returns `true` for anchored rooms, and the timeline hides load-older, stops auto-pagination, and shows the "Showing a search result" banner with "Jump to latest". `focusRoomEvent` is gone. Go tests cover first/middle/last and unknown ids; `extract_id_bounds` tests the pending-edge bounds. The visual jump stays manual.
 
-- [ ] **P7 Hide dead thread and channel UI** — feature flags, remove entry points.
+- [x] **P7 Hide dead thread and channel UI** — feature flags, remove entry points.
   - Files: `src/lib/features.ts` (new), `src/components/ChatPane.vue`, `src/components/SettingsModal.vue`, `src/App.vue`.
   - Verify: `pnpm exec vue-tsc --noEmit`; manual UI pass.
   - Exit: no clickable empty thread drawer or inert Channels tab remains.
+  - Note: `threadsEnabled = false` removes the three "Reply in thread" menu items, the thread summary chip (and its virtual-row height), and the `ThreadDrawer` mount; `telegramChannelsEnabled = false` removes the Channels nav item and section. Stubs and drawer code stay for F1/F2. `vue-tsc` passes; the visual pass stays manual.
 
 ## Acceptance criteria
 

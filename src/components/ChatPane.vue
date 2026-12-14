@@ -74,6 +74,7 @@ import {
   inferMimeFromFile,
   MAX_UPLOAD_BYTES,
 } from "@/lib/media";
+import { threadsEnabled } from "@/lib/features";
 import { renderRichMessage, stripReplyFallback } from "@/lib/richtext";
 import {
   buildMentionRanges,
@@ -882,7 +883,7 @@ function estimateEntryHeight(entry?: GroupedTimelineEntry): number {
   if (item.reactions.length > 0) {
     base += 30;
   }
-  if (item.thread_summary && item.thread_summary.reply_count > 0) {
+  if (threadsEnabled && item.thread_summary && item.thread_summary.reply_count > 0) {
     base += 30;
   }
   if (showDate) {
@@ -2324,7 +2325,7 @@ watch(
                                 <span>Reply</span>
                               </DropdownMenuItem>
                               <DropdownMenuItem
-                                v-if="canActOn(entry.item)"
+                                v-if="threadsEnabled && canActOn(entry.item)"
                                 @select="emit('open-thread', entry.item)"
                               >
                                 <HugeiconsIcon
@@ -2696,7 +2697,7 @@ watch(
                             <span>Reply</span>
                           </ContextMenuItem>
                           <ContextMenuItem
-                            v-if="canActOn(entry.item)"
+                            v-if="threadsEnabled && canActOn(entry.item)"
                             @select="emit('open-thread', entry.item)"
                           >
                             <HugeiconsIcon
@@ -2794,7 +2795,7 @@ watch(
                                 <span>Reply</span>
                               </DropdownMenuItem>
                               <DropdownMenuItem
-                                v-if="canActOn(entry.item)"
+                                v-if="threadsEnabled && canActOn(entry.item)"
                                 @select="emit('open-thread', entry.item)"
                               >
                                 <HugeiconsIcon
@@ -2950,7 +2951,7 @@ watch(
                     </div>
 
                     <button
-                      v-if="entry.item.thread_summary && entry.item.thread_summary.reply_count > 0"
+                      v-if="threadsEnabled && entry.item.thread_summary && entry.item.thread_summary.reply_count > 0"
                       type="button"
                       class="mt-1 inline-flex max-w-[78%] items-center gap-1.5 rounded-[10px] border border-border bg-sidebar px-2.5 py-1 text-[0.75rem] font-medium text-accent-text transition-[color,background-color,transform] duration-150 motion-safe:active:scale-95 hover:bg-row-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                       @click="emit('open-thread', entry.item)"
