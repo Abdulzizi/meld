@@ -1,10 +1,10 @@
 # Releasing Meld (macOS alpha)
 
-`.github/workflows/release.yml` builds an ad-hoc signed Apple Silicon `.dmg` on `macos-latest` and publishes it as a GitHub prerelease. Users who install that `.dmg` need **no Telegram credentials**; the API values are compiled into the binary by CI. This is the "plug-and-play" path.
+`.github/workflows/release.yml` builds an ad-hoc signed Apple Silicon `.dmg` on `macos-latest` and publishes it as a GitHub prerelease. Users who install that `.dmg` need **no Telegram credentials**; the API values are compiled into the binary by CI. This is the plug-and-play path.
 
 ## One-time setup
 
-1. **Telegram API credentials** — create an app at [my.telegram.org](https://my.telegram.org) → **API development tools**.
+1. **Telegram API credentials.** Create an app at [my.telegram.org](https://my.telegram.org) → **API development tools**.
 2. **Add repository secrets** (Settings → Secrets and variables → Actions, or CLI):
 
    ```sh
@@ -49,7 +49,7 @@ gh run watch
 3. On a clean machine or a fresh macOS user:
    - download the `.dmg`, drag to Applications, and open it with right-click → **Open** (Gatekeeper bypass),
    - confirm WhatsApp QR linking works,
-   - confirm **Telegram linking works without exporting any environment variables** — this proves the credentials were baked in,
+   - confirm **Telegram linking works without exporting any environment variables** (this proves the credentials were baked in),
    - confirm the version in the app matches the tag.
 
 ## Failure modes

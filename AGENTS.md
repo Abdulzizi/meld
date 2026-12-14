@@ -1,4 +1,4 @@
-# AGENTS.md — Meld repo guide
+# AGENTS.md: Meld repo guide
 
 Read order for any session: `docs/ROADMAP.md` (current status + next package) → `docs/ARCHITECTURE.md` → `docs/ENGINE.md` → `docs/RESEARCH.md` (pinned versions) → `BLUEPRINT.md` (product scope). Check ROADMAP boxes only after a package's exit check passes.
 
@@ -10,7 +10,7 @@ Read order for any session: `docs/ROADMAP.md` (current status + next package) �
 ## Hard constraints
 
 - 0 USD/month forever: no paid services, accounts, domains, or store fees. Personal single-user tool; runs completely on-device with no server.
-- Phase 1 scope is locked in `BLUEPRINT.md` — do not build Phase 2 items (multi-account, calls, stickers, polls, AI features, etc.) or unsupported networks (Discord).
+- Phase 1 scope is locked in `BLUEPRINT.md`. Do not build Phase 2 items (multi-account, calls, stickers, polls, AI features, etc.) or unsupported networks (Discord).
 - Android builds are deferred past the macOS alpha; do not regenerate `src-tauri/gen/android` unless the task is the Android foreground-service work.
 - Minimal surgical changes; zero speculative abstractions.
 - **No code comments** in code/config files (exceptions: shebangs, tool-required directives, license headers).
@@ -19,14 +19,14 @@ Read order for any session: `docs/ROADMAP.md` (current status + next package) �
 
 ## Secret safety (repo is PUBLIC)
 
-Telegram `api_id` and `api_hash` come ONLY from build-time environment variables `MELD_TG_API_ID` and `MELD_TG_API_HASH` (or GitHub Actions secrets in CI) — never committed to the repository.
+Telegram `api_id` and `api_hash` come ONLY from build-time environment variables `MELD_TG_API_ID` and `MELD_TG_API_HASH` (or GitHub Actions secrets in CI). Never commit them to the repository.
 
 Never commit: `.env`, Telegram API credentials (`MELD_TG_API_ID`, `MELD_TG_API_HASH`), local engine data (`meld.db`, `whatsapp.db`, `telegram.session`, `media/`, `avatars/`), signing certificates/keystores, or personal local paths (`/Users/...`).
 
 Before every commit/push, grep staged content:
 
 ```sh
-git diff --cached | grep -nEi '/Users/|MELD_TG_API_HASH[":= ]+[A-Za-z0-9]{16,}|MELD_TG_API_ID[":= ]+[0-9]{4,}|ghp_|gho_|github_pat_|AKIA|-----BEGIN' && echo "SECRET SUSPECT — FIX BEFORE COMMIT" || echo "clean"
+git diff --cached | grep -nEi '/Users/|MELD_TG_API_HASH[":= ]+[A-Za-z0-9]{16,}|MELD_TG_API_ID[":= ]+[0-9]{4,}|ghp_|gho_|github_pat_|AKIA|-----BEGIN' && echo "SECRET SUSPECT: FIX BEFORE COMMIT" || echo "clean"
 ```
 
 Also verify staged file list (`git diff --cached --name-only`) contains no gitignored-category files. If anything looks sensitive, ask before pushing.

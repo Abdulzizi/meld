@@ -1,4 +1,4 @@
-# Meld — Architecture
+# Meld Architecture
 
 Companion to [ENGINE.md](./ENGINE.md) (C ABI and engine contract), [RESEARCH.md](./RESEARCH.md) (pinned versions, verification dates), and [ROADMAP.md](./ROADMAP.md) (execution order). Stack: Tauri v2 + Vue 3/TS + Rust (`src-tauri`) + embedded Go engine (`engine/`) · macOS (Apple Silicon) · MIT.
 

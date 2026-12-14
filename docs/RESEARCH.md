@@ -1,4 +1,4 @@
-# Meld — Research & Pinned Versions
+# Meld Research & Pinned Versions
 
 Pinned versions and runtime notes for Meld's on-device architecture, verified against `engine/go.mod`, `src-tauri/Cargo.toml`, `package.json`, and local toolchains on **2026-12-14**. Re-verify tags before bumping anything.
 
@@ -42,7 +42,7 @@ Engine notes:
 ## Risks & platform constraints
 
 1. **WhatsApp account ban risk (Critical):** Meta prohibits unauthorized third-party clients and unofficial linked-device implementations (`whatsmeow`). Running directly on the user's own residential IP avoids shared-server mass-ban heuristics, but account restriction or permanent ban risk remains. Keep clear disclaimers in `README.md`, `LoginView.vue`, and GitHub Releases.
-2. **Telegram `api_id` / `api_hash` requirement (Low–Moderate ban risk):** Every Telegram MTProto application must supply its own `api_id` and `api_hash` obtained from https://my.telegram.org. Meld injects `MELD_TG_API_ID` and `MELD_TG_API_HASH` at compile time (`option_env!` in `src-tauri/src/engine.rs`) and never commits them. Without valid credentials, Telegram linking fails. Respect `FloodWait` limits and avoid scraping/spam patterns.
+2. **Telegram `api_id` / `api_hash` requirement (Low to Moderate ban risk):** Every Telegram MTProto application must supply its own `api_id` and `api_hash` obtained from https://my.telegram.org. Meld injects `MELD_TG_API_ID` and `MELD_TG_API_HASH` at compile time (`option_env!` in `src-tauri/src/engine.rs`) and never commits them. Without valid credentials, Telegram linking fails. Respect `FloodWait` limits and avoid scraping/spam patterns.
 3. **macOS Gatekeeper & ad-hoc signing:** Without a paid Apple Developer ID (99 USD/yr), `src-tauri/tauri.conf.json` uses `"signingIdentity": "-"` (ad-hoc signing, required for Apple Silicon binaries to launch) and `"bundleVersion": "1"` alongside prerelease `"version": "0.1.0-alpha.1"`. Downloaded `.dmg` builds trigger Gatekeeper and require right-click → Open or `xattr -cr /Applications/Meld.app`.
 4. **macOS microphone permissions:** Voice recording requires `NSMicrophoneUsageDescription` in `src-tauri/Info.plist` and `com.apple.security.device.audio-input` in `src-tauri/Entitlements.plist`.
 5. **Android deferred:** Embedding a live Go engine on Android requires a native Android foreground service to keep WhatsApp and Telegram sockets alive in the background without OS termination; Android builds are deferred until after the macOS alpha stabilizes.

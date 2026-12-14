@@ -69,7 +69,7 @@ jobs:
 
             **No API or server setup:** official builds include the Telegram API credentials, so you only scan the WhatsApp QR code and sign in to Telegram with your phone number.
 
-            **Warning — Alpha & Account Risk**
+            **Warning: Alpha & Account Risk**
             - This build is fragile: expect bugs, missing features, and breaking changes. Local data and sessions may need to be reset between alpha releases.
             - WhatsApp and Telegram may restrict or ban accounts that use unofficial third-party clients (especially WhatsApp). Use Meld strictly with your own personal account and at your own risk.
 

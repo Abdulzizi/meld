@@ -1,4 +1,4 @@
-# Meld — Roadmap & Batched Execution Plan
+# Meld: Roadmap & Batched Execution Plan
 
 Work is organized into packages sized for **one clean commit / one session**. Check boxes as packages land; this file is the single source of execution status. After every milestone gate: **STOP, report results, wait for go-ahead.**
 
@@ -6,7 +6,7 @@ Rules for every package: minimal surgical diff · no code comments · Convention
 
 ## Current status (verified 2026-12-14)
 
-- **On-device engine shipped** (Batch 7, E0–E4): WhatsApp QR + Telegram phone/code/2FA linking, merged chat list, history, text/replies/reactions/edits/deletes, media, voice notes, FTS5 search, categories, and session restore. **Gate E passed 2026-12-11.**
+- **On-device engine shipped** (Batch 7, E0-E4): WhatsApp QR + Telegram phone/code/2FA linking, merged chat list, history, text/replies/reactions/edits/deletes, media, voice notes, FTS5 search, categories, and session restore. **Gate E passed 2026-12-11.**
 - **Remaining Phase 1 gaps:**
   - Slide-over threads: the drawer shell ships, but `open_thread`, `paginate_thread_back`, and `send_thread_text` are stubs that return empty data.
   - Telegram broadcast-channel opt-in: `telegram_channel_opt_in` and `telegram_sync_chats` are compatibility stubs; broadcast channels are always skipped.
@@ -15,7 +15,7 @@ Rules for every package: minimal surgical diff · no code comments · Convention
 - **Android:** deferred past the macOS alpha (needs a foreground service for background receive). The generated scaffold was removed from the repo and is regenerable with `tauri android init`.
 - **Phase 2** stays deferred (see the end of this file).
 
-## Batch 4 — 2-pane UI + power tools
+## Batch 4: 2-pane UI + power tools
 
 - [x] **4.1 Shell: 2-pane + badges + filter pills**
   - Files: `src/App.vue`, `src/components/RoomList.vue`, badge logic.
@@ -38,7 +38,7 @@ Rules for every package: minimal surgical diff · no code comments · Convention
 
 **GATE M4:** covered by Gate E (2026-12-11).
 
-## Batch 5 — rich chat & media parity
+## Batch 5: rich chat & media parity
 
 - [x] **5.1 Quote-replies, edit/delete, reactions** (done 2026-12-11)
   - Files: composer + timeline item actions, `send_reaction`, `edit_message`, `delete_message`.
@@ -55,11 +55,11 @@ Rules for every package: minimal surgical diff · no code comments · Convention
 
 **GATE M5:** covered by Gate E (2026-12-11).
 
-## Batch 7 — On-device engine (macOS first, replaces the server stack)
+## Batch 7: On-device engine (macOS first, replaces the server stack)
 
 Decided 2026-12-11: no server, the app embeds the Go engine (`engine/`, contract in [ENGINE.md](./ENGINE.md)). macOS only until the app is ready; Android comes after the macOS alpha (requires a foreground service). The existing Vue IPC contract stays; Rust implements the commands on the engine.
 
-- [x] **E0 Spike** — Go engine (whatsmeow + gotd/td) linked into Tauri; WA QR pairing and live messages in a settings panel.
+- [x] **E0 Spike:** Go engine (whatsmeow + gotd/td) linked into Tauri; WA QR pairing and live messages in a settings panel.
 - [x] **E1 Engine store + query ABI** (∥ E2)
   - Files: `engine/` only.
   - Done when: `meld_engine_query`/`meld_engine_free` and every query, command and event in ENGINE.md work. WA history sync and TG dialogs are stored in `meld.db`. TG messages received while closed are recovered on restart. Go tests cover the store and the queries.
@@ -83,16 +83,16 @@ Decided 2026-12-11: no server, the app embeds the Go engine (`engine/`, contract
 
 ## Remaining Phase 1 gaps
 
-- [ ] **F1 Thread data** — wire `open_thread`/`paginate_thread_back`/`send_thread_text` to engine thread storage (Telegram forum topics / reply chains where available).
-- [ ] **F2 Telegram broadcast-channel opt-in** — replace the channel compatibility stubs with real per-channel opt-in, or remove the Channels tab if Phase 1 keeps channels hidden.
-- [ ] **F3 Search pagination** — honor `next_batch` in `search_messages`.
+- [ ] **F1 Thread data:** wire `open_thread`/`paginate_thread_back`/`send_thread_text` to engine thread storage (Telegram forum topics / reply chains where available).
+- [ ] **F2 Telegram broadcast-channel opt-in:** replace the channel compatibility stubs with real per-channel opt-in, or remove the Channels tab if Phase 1 keeps channels hidden.
+- [ ] **F3 Search pagination:** honor `next_batch` in `search_messages`.
 
 ## Superseded history (kept for reference, details in git history)
 
-- **Batch 1 — self-hosted Docker stack (Matrix/Tuwunel + mautrix bridges + Sygnal):** built and gated on 2026-12-11, then replaced by the on-device engine. Discord was always on hold.
-- **Batch 2 — Tauri + matrix-rust-sdk skeleton (macOS + Android prototype):** replaced in E1–E4; the generated Android scaffold was removed 2026-12-14.
-- **Batch 3 — in-app bridge provisioning wizard:** replaced by direct linking in `LinkWhatsApp.vue`, `LinkTelegram.vue`, and `AccountsModal.vue`.
-- **Batch 6 — Android push / release workflow:** FCM + Sygnal items superseded by the on-device architecture; the macOS `.dmg` workflow moved to R1; the Android `.apk` workflow stays deferred with Android.
+- **Batch 1: self-hosted Docker stack (Matrix/Tuwunel + mautrix bridges + Sygnal).** Built and gated on 2026-12-11, then replaced by the on-device engine. Discord was always on hold.
+- **Batch 2: Tauri + matrix-rust-sdk skeleton (macOS + Android prototype).** Replaced in E1-E4; the generated Android scaffold was removed 2026-12-14.
+- **Batch 3: in-app bridge provisioning wizard.** Replaced by direct linking in `LinkWhatsApp.vue`, `LinkTelegram.vue`, and `AccountsModal.vue`.
+- **Batch 6: Android push / release workflow.** FCM + Sygnal items superseded by the on-device architecture; the macOS `.dmg` workflow moved to R1; the Android `.apk` workflow stays deferred with Android.
 
 ## Dependency summary
 

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="./docs/assets/hero.png" alt="Meld — WhatsApp and Telegram in one private inbox, running entirely on your Mac" width="100%" />
+  <img src="./docs/assets/hero.png" alt="Meld: WhatsApp and Telegram in one private inbox, running entirely on your Mac" width="100%" />
 </p>
 
 # Meld
@@ -23,12 +23,14 @@ Unlike webview wrappers, Meld talks to both networks directly through an embedde
 
 ## Features
 
-- **One inbox** — WhatsApp and Telegram chats merged in a single two-pane window with network badges and filter pills.
-- **Real chat parity** — text, quote-replies, reactions, edits, deletes, images, video, files, voice notes, read receipts, and typing indicators.
-- **Local search** — SQLite FTS5 across every message on both networks.
-- **On-device by design** — messages, sessions, and media live in your app data directory; nothing is sent to a Meld server.
-- **Custom categories** — local folders, pin/mute/archive, unread filters.
-- **Native macOS feel** — Apple Messages-style layout, light and dark themes that follow the system.
+| Feature | What it does |
+| :--- | :--- |
+| One inbox | WhatsApp and Telegram chats merged in a single two-pane window, with network badges and filter pills. |
+| Chat parity | Text, quote-replies, reactions, edits, deletes, images, video, files, voice notes, read receipts, and typing indicators. |
+| Local search | SQLite FTS5 across every message on both networks. |
+| On-device by design | Messages, sessions, and media live in your app data directory. Nothing is sent to a Meld server. |
+| Custom categories | Local folders, pin/mute/archive, and unread filters. |
+| Native macOS feel | Apple Messages-style layout, with light and dark themes that follow the system. |
 
 Android is planned after the macOS alpha and needs a foreground service for background receive; see [docs/ROADMAP.md](./docs/ROADMAP.md).
 
@@ -90,21 +92,21 @@ pnpm exec vue-tsc --noEmit
 
 ## Privacy and security
 
-- **No Meld backend.** Protocol traffic goes straight from your Mac to WhatsApp and Telegram. No telemetry, analytics, or crash reporting.
+- **No Meld backend.** Protocol traffic goes straight from your Mac to WhatsApp and Telegram. Meld sends no telemetry, analytics, or crash reports.
 - **Local data** lives in `~/Library/Application Support/org.meld.android/` (engine database, device store, Telegram session, cached media and avatars).
 - **Secrets** are build-time only (`MELD_TG_API_ID`, `MELD_TG_API_HASH`) and never committed.
 - Found a security issue? Please follow [SECURITY.md](./SECURITY.md) instead of opening a public issue.
 
 ## Documentation
 
-- [BLUEPRINT.md](./BLUEPRINT.md) — product scope, locked decisions, risks.
-- [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) — repository layout, IPC contract, data paths.
-- [docs/ENGINE.md](./docs/ENGINE.md) — C ABI, queries, commands, events for the Go engine.
-- [docs/ROADMAP.md](./docs/ROADMAP.md) — status, remaining Phase 1 gaps, release plan.
-- [docs/RESEARCH.md](./docs/RESEARCH.md) — pinned versions and platform notes.
-- [docs/RELEASING.md](./docs/RELEASING.md) — how maintainers cut a plug-and-play release.
-- [DESIGN.md](./DESIGN.md) — visual system and interaction spec (hero source: [design/meld-hero.figcraft](./design/meld-hero.figcraft)).
-- [AGENTS.md](./AGENTS.md) — coding-agent guide and repo rules.
+- [BLUEPRINT.md](./BLUEPRINT.md): product scope, locked decisions, risks.
+- [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md): repository layout, IPC contract, data paths.
+- [docs/ENGINE.md](./docs/ENGINE.md): C ABI, queries, commands, events for the Go engine.
+- [docs/ROADMAP.md](./docs/ROADMAP.md): status, remaining Phase 1 gaps, release plan.
+- [docs/RESEARCH.md](./docs/RESEARCH.md): pinned versions and platform notes.
+- [docs/RELEASING.md](./docs/RELEASING.md): how maintainers cut a plug-and-play release.
+- [DESIGN.md](./DESIGN.md): visual system and interaction spec (hero source: [design/meld-hero.figcraft](./design/meld-hero.figcraft)).
+- [AGENTS.md](./AGENTS.md): coding-agent guide and repo rules.
 
 ## Contributing
 

@@ -15,7 +15,7 @@ Include:
 - the Meld version and macOS version,
 - relevant logs or console output **with secrets removed**.
 
-This is a volunteer project without a bounty budget. Reports are acknowledged on a best-effort basis, usually within a week; fixes are shipped in a normal release and credited unless you ask otherwise.
+This is a volunteer project without a bounty budget. Reports are acknowledged on a best-effort basis, and fixes ship in a normal release.
 
 ## Scope
 
