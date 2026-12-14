@@ -214,6 +214,13 @@ pub async fn open_room_around(
 }
 
 #[tauri::command]
+pub async fn peek_room(room_id: String, limit: Option<u16>) -> Result<Vec<TimelineItem>, String> {
+    let limit = usize::from(limit.unwrap_or(20)).max(1);
+    let msgs = query_room_messages(&room_id, None, limit).await?;
+    Ok(msgs.into_iter().map(map_message).collect())
+}
+
+#[tauri::command]
 pub async fn open_thread(
     room_id: String,
     root_event_id: String,

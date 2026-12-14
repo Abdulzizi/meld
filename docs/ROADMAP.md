@@ -15,7 +15,7 @@ Rules for every package: minimal surgical diff · no code comments · Convention
 - **Android:** deferred past the macOS alpha (needs a foreground service for background receive). The generated scaffold was removed from the repo and is regenerable with `tauri android init`.
 - **Multi-account WhatsApp:** implemented in the engine, Rust, and UI (W1-W5); two-number manual verification and the alpha-DB copy check remain; plan: [multi-account-whatsapp.md](./plans/ongoing/multi-account-whatsapp.md).
 - **Foundation hardening:** done (2026-12-14); versioned schema with backups, 2 GiB media cap with Clear cache, offline send queue with stable network ids, rotating logs + diagnostics export, blocking startup-error screen, anchored search jump, hidden dead thread/channel UI; manual two-account/real-media checks remain; plan: [foundation-hardening.md](./plans/done/foundation-hardening.md).
-- **Quiet chat peek (incognito read):** planned, awaiting maintainer approval; Phase 2 override requested 2026-12-14; plan: [chat-peek.md](./plans/ongoing/chat-peek.md).
+- **Quiet chat peek (incognito read):** active under the Phase 2 override granted 2026-12-14; `peek_room` and the Option+click card landed, live receipt checks remain; plan: [chat-peek.md](./plans/ongoing/chat-peek.md).
 - **Phase 2** stays deferred except for approved plans (see the end of this file).
 
 ## Batch 4: 2-pane UI + power tools
@@ -108,4 +108,4 @@ E0 → {E1 ∥ E2} → E3 → E4 → GATE E (PASSED 2026-12-11) → R1 (macOS al
 F1 ∥ F2 ∥ F3 → post-alpha polish
 ```
 
-Phase 2 (deferred unless an approved plan exists; do not build otherwise): multi-account WhatsApp ([plan](./plans/ongoing/multi-account-whatsapp.md), in execution under the 2026-12-14 override), Telegram multi-account, calls, stickers, polls, WA Status, local DB encryption/app lock, incognito read, snooze/send-later, merged contacts, AI summaries/transcription, Obsidian capture, UnifiedPush/ntfy.
+Phase 2 (deferred unless an approved plan exists; do not build otherwise): multi-account WhatsApp ([plan](./plans/ongoing/multi-account-whatsapp.md), in execution under the 2026-12-14 override), Telegram multi-account, calls, stickers, polls, WA Status, local DB encryption/app lock, incognito read ([plan](./plans/ongoing/chat-peek.md), override granted 2026-12-14), snooze/send-later, merged contacts, AI summaries/transcription, Obsidian capture, UnifiedPush/ntfy.

@@ -5,6 +5,7 @@ import appIcon from "../../src-tauri/icons/icon.svg";
 import { HugeiconsIcon } from "@hugeicons/vue";
 import AlertCircleIcon from "@hugeicons/core-free-icons/AlertCircleIcon";
 import Archive01Icon from "@hugeicons/core-free-icons/Archive01Icon";
+import MessagePreview02Icon from "@hugeicons/core-free-icons/MessagePreview02Icon";
 import Cancel01Icon from "@hugeicons/core-free-icons/Cancel01Icon";
 import FolderAddIcon from "@hugeicons/core-free-icons/FolderAddIcon";
 import MoreHorizontalIcon from "@hugeicons/core-free-icons/MoreHorizontalIcon";
@@ -55,6 +56,7 @@ const props = defineProps<{
   rooms: RoomSummary[];
   folders: Folder[];
   selectedRoomId: string | null;
+  peekedRoomId?: string | null;
   syncState: SyncStateEvent;
   error: string | null;
   activeFilter: ViewFilter;
@@ -63,6 +65,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: "select-room", roomId: string): void;
+  (e: "peek-room", roomId: string): void;
   (e: "update:activeFilter", filter: ViewFilter): void;
   (e: "update:searchQuery", query: string): void;
   (e: "toggle-pin", roomId: string): void;
@@ -640,11 +643,14 @@ function resetFilters(): void {
               <li
                 class="group absolute left-0 top-0 flex w-full items-center rounded-[11px] transition-colors duration-150"
                 :style="{ transform: `translateY(${vRow.start}px)` }"
-                :class="
+                :class="[
                   room.room_id === selectedRoomId
                     ? 'bg-accent'
-                    : 'hover:bg-row-hover active:bg-row-hover/90'
-                "
+                    : 'hover:bg-row-hover active:bg-row-hover/90',
+                  room.room_id === peekedRoomId
+                    ? 'ring-1 ring-inset ring-accent-text/40'
+                    : '',
+                ]"
               >
             <button
               type="button"
@@ -652,7 +658,8 @@ function resetFilters(): void {
                 room.room_id === selectedRoomId ? 'true' : undefined
               "
               class="flex min-w-0 flex-1 items-center gap-3 rounded-[10px] px-2 py-2.5 pr-12 text-left transition-transform duration-150 motion-safe:active:scale-[0.985] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring md:pr-2 [@media(hover:none)]:pr-12"
-              @click="emit('select-room', room.room_id)"
+              @click.exact="emit('select-room', room.room_id)"
+              @click.alt="emit('peek-room', room.room_id)"
             >
               <RoomAvatar
                 :name="room.name || room.room_id"
@@ -848,6 +855,16 @@ function resetFilters(): void {
         </ContextMenuTrigger>
 
         <ContextMenuContent class="w-52">
+          <ContextMenuItem @select="emit('peek-room', room.room_id)">
+            <HugeiconsIcon
+              :icon="MessagePreview02Icon"
+              :size="16"
+              :stroke-width="1.75"
+              aria-hidden="true"
+            />
+            <span>Preview without reading</span>
+          </ContextMenuItem>
+          <ContextMenuSeparator />
           <ContextMenuItem @select="emit('toggle-pin', room.room_id)">
             <HugeiconsIcon
               :icon="room.is_pinned ? PinOffIcon : PinIcon"

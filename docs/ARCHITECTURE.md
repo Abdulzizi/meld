@@ -142,6 +142,7 @@ set_app_foreground(foreground)
 rooms_snapshot() -> RoomSummary[]
 open_room(room_id, limit?) -> TimelineItem[]
 open_room_around(room_id, event_id, limit?) -> TimelineItem[]   // anchored window; paginate_back returns true
+peek_room(room_id, limit?) -> TimelineItem[]   // read-only snapshot; never calls open_room or mark_read
 get_room_capabilities(room_id) -> RoomCapabilities
 paginate_back(room_id) -> boolean
 open_thread(room_id, root_event_id, limit?) -> TimelineItem[]

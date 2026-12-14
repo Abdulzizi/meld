@@ -3,6 +3,7 @@ import { onMounted, onUnmounted, ref, watch } from "vue";
 import ChatPane from "@/components/ChatPane.vue";
 import LoginView from "@/components/LoginView.vue";
 import RoomList from "@/components/RoomList.vue";
+import RoomPeek from "@/components/RoomPeek.vue";
 import SearchModal from "@/components/SearchModal.vue";
 import SettingsModal, { type SettingsTab } from "@/components/SettingsModal.vue";
 import ThreadDrawer from "@/components/ThreadDrawer.vue";
@@ -10,7 +11,7 @@ import { threadsEnabled } from "@/lib/features";
 import ToastHost from "@/components/ToastHost.vue";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { ViewFilter } from "@/lib/format";
-import type { SearchHit } from "@/lib/ipc";
+import type { RoomSummary, SearchHit } from "@/lib/ipc";
 import {
   notifyNewMessages,
   resetNotifications,
@@ -83,6 +84,7 @@ const searchQuery = ref("");
 const activeFilter = ref<ViewFilter>({ kind: "all" });
 const showSettingsModal = ref(false);
 const settingsTab = ref<SettingsTab>("general");
+const peekedRoom = ref<RoomSummary | null>(null);
 const showSearchModal = ref(false);
 const searchInitialQuery = ref("");
 
@@ -99,6 +101,18 @@ watch(session, (next) => {
     resetNotifications();
   }
 });
+
+function openPeek(roomId: string): void {
+  if (roomId === selectedRoomId.value) {
+    return;
+  }
+  peekedRoom.value = rooms.value.find((room) => room.room_id === roomId) ?? null;
+}
+
+function openPeekRoom(roomId: string): void {
+  peekedRoom.value = null;
+  void selectRoom(roomId);
+}
 
 function openSettings(tab: SettingsTab = "general"): void {
   settingsTab.value = tab;
@@ -324,9 +338,16 @@ async function handleDeleteFolder(folderId: string): Promise<void> {
           @toggle-pin="togglePin"
           @toggle-mute="toggleMute"
           @toggle-archive="toggleArchive"
+          @peek-room="openPeek"
           @toggle-folder="toggleRoomInFolder"
           @open-categories="openSettings('categories')"
           @open-accounts="openSettings('accounts')"
+        />
+
+        <RoomPeek
+          :room="peekedRoom"
+          @close="peekedRoom = null"
+          @open="openPeekRoom"
         />
 
         <ThreadDrawer

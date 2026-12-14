@@ -184,6 +184,13 @@ export function openRoom(roomId: string, limit?: number): Promise<TimelineItem[]
   return invoke<TimelineItem[]>("open_room", { roomId, limit });
 }
 
+export function peekRoom(
+  roomId: string,
+  limit?: number,
+): Promise<TimelineItem[]> {
+  return invoke<TimelineItem[]>("peek_room", { roomId, limit });
+}
+
 export function openRoomAround(
   roomId: string,
   eventId: string,
