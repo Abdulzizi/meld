@@ -21,6 +21,7 @@ import {
   isMidLinkState,
   useEngineAccounts,
 } from "@/lib/engineAccounts";
+import type { EngineConnectionState } from "@/lib/ipc";
 import type { ThemePreference } from "@/lib/theme";
 
 const props = defineProps<{
@@ -34,7 +35,16 @@ const emit = defineEmits<{
   (e: "cycle-theme"): void;
 }>();
 
-const { whatsapp, telegram, loadError, runNetworkCommand } = useEngineAccounts();
+const {
+  whatsappAccounts,
+  whatsappAdd,
+  telegram,
+  loadError,
+  addWhatsAppAccount,
+  loginWhatsApp,
+  unlinkWhatsApp,
+  runNetworkCommand,
+} = useEngineAccounts();
 
 const themeIcon = computed(() => {
   if (props.theme === "light") return Sun02Icon;
@@ -48,17 +58,36 @@ const themeLabel = computed(() => {
   return "Theme: System. Switch to Light";
 });
 
-const waMeta = computed(() => engineStateMeta(whatsapp.state));
+const waFocus = computed(
+  () =>
+    whatsappAccounts.value.find((entry) => isMidLinkState(entry.state)) ??
+    whatsappAccounts.value[0] ??
+    null,
+);
+
+const waState = computed<EngineConnectionState>(
+  () => waFocus.value?.state ?? "logged_out",
+);
+
+const waMeta = computed(() => engineStateMeta(waState.value));
 const tgMeta = computed(() => engineStateMeta(telegram.state));
 
+const waConnected = computed(() =>
+  whatsappAccounts.value.some((entry) => entry.state === "connected"),
+);
+
+const waMidLink = computed(() =>
+  whatsappAccounts.value.some((entry) => isMidLinkState(entry.state)),
+);
+
 const hasConnected = computed(
-  () => whatsapp.state === "connected" || telegram.state === "connected",
+  () => waConnected.value || telegram.state === "connected",
 );
 
 const otherMidLink = computed(
   () =>
-    (whatsapp.state === "connected" && isMidLinkState(telegram.state)) ||
-    (telegram.state === "connected" && isMidLinkState(whatsapp.state)),
+    (waConnected.value && isMidLinkState(telegram.state)) ||
+    (telegram.state === "connected" && waMidLink.value),
 );
 
 const topError = computed(() => {
@@ -68,13 +97,27 @@ const topError = computed(() => {
   return loadError.value;
 });
 
+function startWa(): void {
+  if (waFocus.value) {
+    void loginWhatsApp(waFocus.value.account);
+  } else {
+    void addWhatsAppAccount();
+  }
+}
+
+function cancelWa(): void {
+  if (waFocus.value) {
+    void unlinkWhatsApp(waFocus.value.account);
+  }
+}
+
 let autoTriggered = false;
 
 watch(
-  [() => whatsapp.state, () => telegram.state],
-  ([nextWa, nextTg], [prevWa, prevTg]) => {
-    const waJustConnected = nextWa === "connected" && prevWa !== "connected";
-    const tgJustConnected = nextTg === "connected" && prevTg !== "connected";
+  [waConnected, () => telegram.state],
+  ([waNow, tgNow], [waPrev, tgPrev]) => {
+    const waJustConnected = waNow && !waPrev;
+    const tgJustConnected = tgNow === "connected" && tgPrev !== "connected";
     if (!waJustConnected && !tgJustConnected) {
       return;
     }
@@ -204,14 +247,14 @@ function handleContinue(): void {
             </div>
 
             <LinkWhatsApp
-              :state="whatsapp.state"
-              :qr-code="whatsapp.qrCode"
-              :account-id="whatsapp.id"
-              :account-name="whatsapp.name"
-              :error="whatsapp.error"
-              :busy="whatsapp.busy"
-              @start="runNetworkCommand('whatsapp', { cmd: 'wa_login' })"
-              @cancel="runNetworkCommand('whatsapp', { cmd: 'wa_logout' })"
+              :state="waState"
+              :qr-code="waFocus?.qrCode ?? ''"
+              :account-id="waFocus?.id ?? ''"
+              :account-name="waFocus?.name ?? ''"
+              :error="waFocus?.error ?? whatsappAdd.error"
+              :busy="(waFocus?.busy ?? false) || whatsappAdd.busy"
+              @start="startWa"
+              @cancel="cancelWa"
             />
           </section>
 

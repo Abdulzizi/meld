@@ -18,8 +18,8 @@ import {
   engineStateMeta,
   isMidLinkState,
   useEngineAccounts,
+  type WhatsAppAccountState,
 } from "@/lib/engineAccounts";
-import type { EngineNetwork } from "@/lib/ipc";
 
 const props = defineProps<{
   open: boolean;
@@ -30,30 +30,47 @@ const emit = defineEmits<{
   (e: "update:open", value: boolean): void;
 }>();
 
-const { whatsapp, telegram, loading, loadError, refresh, runNetworkCommand } =
-  useEngineAccounts();
+const {
+  whatsappAccounts,
+  whatsappAdd,
+  telegram,
+  loading,
+  loadError,
+  refresh,
+  addWhatsAppAccount,
+  loginWhatsApp,
+  unlinkWhatsApp,
+  runNetworkCommand,
+} = useEngineAccounts();
 
-const linking = reactive<Record<EngineNetwork, boolean>>({
-  whatsapp: false,
-  telegram: false,
-});
+const TG_KEY = "telegram";
 
-const confirmingUnlink = ref<EngineNetwork | null>(null);
-const unlinkingNetwork = ref<EngineNetwork | null>(null);
+const linkingTelegram = ref(false);
+const linkingWaAccounts = reactive(new Set<string>());
+const confirmingUnlink = ref<string | null>(null);
+const unlinkingKey = ref<string | null>(null);
 
-const waMeta = computed(() => engineStateMeta(whatsapp.state));
 const tgMeta = computed(() => engineStateMeta(telegram.state));
 
-const showWaLinkFlow = computed(
-  () =>
-    linking.whatsapp ||
-    whatsapp.state === "pairing" ||
-    (whatsapp.state === "connecting" && !whatsapp.id),
+const linkedWaCount = computed(
+  () => whatsappAccounts.value.filter((entry) => entry.state === "connected").length,
 );
+
+function waUnlinkKey(account: string): string {
+  return `wa:${account}`;
+}
+
+function showWaLinkFlow(entry: WhatsAppAccountState): boolean {
+  return (
+    linkingWaAccounts.has(entry.account) ||
+    entry.state === "pairing" ||
+    (entry.state === "connecting" && !entry.id)
+  );
+}
 
 const showTgLinkFlow = computed(
   () =>
-    linking.telegram ||
+    linkingTelegram.value ||
     telegram.state === "wait_code" ||
     telegram.state === "wait_password" ||
     (telegram.state === "connecting" && !telegram.id),
@@ -61,9 +78,9 @@ const showTgLinkFlow = computed(
 
 const isPairing = computed(
   () =>
-    linking.whatsapp ||
-    linking.telegram ||
-    isMidLinkState(whatsapp.state) ||
+    whatsappAdd.busy ||
+    whatsappAccounts.value.some((entry) => showWaLinkFlow(entry)) ||
+    linkingTelegram.value ||
     isMidLinkState(telegram.state),
 );
 
@@ -80,40 +97,76 @@ function secondaryLabel(name: string, id: string): string {
   return "";
 }
 
-function startLink(network: EngineNetwork): void {
+function waTitle(entry: WhatsAppAccountState): string {
+  return (
+    entry.label.trim() ||
+    entry.name.trim() ||
+    entry.id.trim() ||
+    "New WhatsApp number"
+  );
+}
+
+function startAdd(): void {
   confirmingUnlink.value = null;
-  linking[network] = true;
-  if (network === "whatsapp") {
-    void runNetworkCommand("whatsapp", { cmd: "wa_login" });
+  void addWhatsAppAccount();
+}
+
+function startWaLink(entry: WhatsAppAccountState): void {
+  confirmingUnlink.value = null;
+  linkingWaAccounts.add(entry.account);
+  void loginWhatsApp(entry.account);
+}
+
+async function cancelWaLink(entry: WhatsAppAccountState): Promise<void> {
+  linkingWaAccounts.delete(entry.account);
+  if (isMidLinkState(entry.state)) {
+    await unlinkWhatsApp(entry.account);
   }
 }
 
-async function cancelLink(network: EngineNetwork): Promise<void> {
-  linking[network] = false;
-  const state = network === "whatsapp" ? whatsapp.state : telegram.state;
-  if (isMidLinkState(state)) {
-    await runNetworkCommand(network, {
-      cmd: network === "whatsapp" ? "wa_logout" : "tg_logout",
-    });
+function startTgLink(): void {
+  confirmingUnlink.value = null;
+  linkingTelegram.value = true;
+}
+
+async function cancelTgLink(): Promise<void> {
+  linkingTelegram.value = false;
+  if (isMidLinkState(telegram.state)) {
+    await runNetworkCommand("telegram", { cmd: "tg_logout" });
   }
 }
 
-async function confirmUnlink(network: EngineNetwork): Promise<void> {
-  unlinkingNetwork.value = network;
-  const ok = await runNetworkCommand(network, {
-    cmd: network === "whatsapp" ? "wa_logout" : "tg_logout",
-  });
-  if (!ok) {
-    unlinkingNetwork.value = null;
+async function confirmUnlinkWa(entry: WhatsAppAccountState): Promise<void> {
+  const key = waUnlinkKey(entry.account);
+  unlinkingKey.value = key;
+  const ok = await unlinkWhatsApp(entry.account);
+  if (unlinkingKey.value === key) {
+    unlinkingKey.value = null;
+  }
+  if (ok && confirmingUnlink.value === key) {
+    confirmingUnlink.value = null;
+  }
+}
+
+async function confirmUnlinkTg(): Promise<void> {
+  unlinkingKey.value = TG_KEY;
+  const ok = await runNetworkCommand("telegram", { cmd: "tg_logout" });
+  if (unlinkingKey.value === TG_KEY) {
+    unlinkingKey.value = null;
+  }
+  if (ok && confirmingUnlink.value === TG_KEY) {
+    confirmingUnlink.value = null;
   }
 }
 
 function exitPairing(): void {
-  if (linking.whatsapp || isMidLinkState(whatsapp.state)) {
-    void cancelLink("whatsapp");
+  for (const entry of whatsappAccounts.value) {
+    if (showWaLinkFlow(entry)) {
+      void cancelWaLink(entry);
+    }
   }
-  if (linking.telegram || isMidLinkState(telegram.state)) {
-    void cancelLink("telegram");
+  if (linkingTelegram.value || isMidLinkState(telegram.state)) {
+    void cancelTgLink();
   }
 }
 
@@ -138,26 +191,25 @@ function handleDialogEscape(event: KeyboardEvent): void {
 }
 
 watch(
-  () => whatsapp.state,
-  (next) => {
-    if (next === "connected") {
-      linking.whatsapp = false;
-    }
-    if (next === "logged_out" && unlinkingNetwork.value === "whatsapp") {
-      unlinkingNetwork.value = null;
-      confirmingUnlink.value = null;
+  whatsappAccounts,
+  (list) => {
+    for (const entry of list) {
+      if (entry.state === "connected" || entry.state === "logged_out") {
+        linkingWaAccounts.delete(entry.account);
+      }
     }
   },
+  { deep: true },
 );
 
 watch(
   () => telegram.state,
   (next) => {
     if (next === "connected") {
-      linking.telegram = false;
+      linkingTelegram.value = false;
     }
-    if (next === "logged_out" && unlinkingNetwork.value === "telegram") {
-      unlinkingNetwork.value = null;
+    if (next === "logged_out" && unlinkingKey.value === TG_KEY) {
+      unlinkingKey.value = null;
       confirmingUnlink.value = null;
     }
   },
@@ -289,106 +341,154 @@ defineExpose({
                   >
                     <span
                       class="h-1.5 w-1.5 rounded-full"
-                      :class="waMeta.dotClass"
+                      :class="linkedWaCount > 0 ? 'bg-status-ok' : 'bg-status-idle'"
                       aria-hidden="true"
                     />
-                    <span>{{ waMeta.label }}</span>
+                    <span>{{ linkedWaCount > 0 ? `${linkedWaCount} linked` : "Not linked" }}</span>
                   </span>
                 </div>
-                <p
-                  v-if="whatsapp.state === 'connected' || whatsapp.id || whatsapp.name"
-                  class="mt-0.5 truncate text-[0.75rem] text-foreground"
-                >
-                  {{ primaryLabel(whatsapp.name, whatsapp.id, "WhatsApp account") }}
-                </p>
-                <p
-                  v-if="secondaryLabel(whatsapp.name, whatsapp.id)"
-                  class="truncate font-mono text-[0.75rem] text-muted-foreground"
-                >
-                  {{ secondaryLabel(whatsapp.name, whatsapp.id) }}
+                <p class="mt-0.5 truncate text-[0.75rem] text-muted-foreground">
+                  Each number links as its own device.
                 </p>
               </div>
             </div>
 
-            <div
-              v-if="!showWaLinkFlow"
-              class="flex shrink-0 items-center gap-1.5"
+            <Button
+              type="button"
+              size="sm"
+              class="h-8 shrink-0 px-3 text-[0.75rem]"
+              :disabled="whatsappAdd.busy"
+              @click="startAdd"
             >
-              <Button
-                v-if="whatsapp.state === 'logged_out'"
-                type="button"
-                size="sm"
-                class="h-8 px-3 text-[0.75rem]"
-                :disabled="whatsapp.busy"
-                @click="startLink('whatsapp')"
-              >
-                Link
-              </Button>
-              <template v-else-if="confirmingUnlink === 'whatsapp'">
-                <Button
-                  type="button"
-                  variant="destructive"
-                  size="sm"
-                  class="h-8 px-2.5 text-[0.75rem]"
-                  :disabled="whatsapp.busy || unlinkingNetwork === 'whatsapp'"
-                  @click="confirmUnlink('whatsapp')"
-                >
-                  {{ unlinkingNetwork === "whatsapp" ? "Unlinking…" : "Confirm" }}
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  class="h-8 px-2 text-[0.75rem]"
-                  :disabled="whatsapp.busy || unlinkingNetwork === 'whatsapp'"
-                  @click="confirmingUnlink = null"
-                >
-                  Cancel
-                </Button>
-              </template>
-              <Button
-                v-else
-                type="button"
-                variant="outline"
-                size="sm"
-                class="h-8 px-2.5 text-[0.75rem] text-destructive hover:bg-destructive-subtle hover:text-destructive"
-                :disabled="whatsapp.busy"
-                @click="confirmingUnlink = 'whatsapp'"
-              >
-                Unlink
-              </Button>
-            </div>
+              {{ whatsappAdd.busy ? "Adding…" : "Add account" }}
+            </Button>
           </div>
 
           <p
-            v-if="confirmingUnlink === 'whatsapp' && !showWaLinkFlow"
+            v-if="whatsappAccounts.length === 0 && !whatsappAdd.busy"
             class="rounded-[10px] border border-border bg-background px-3 py-2 text-[0.75rem] text-muted-foreground"
           >
-            Unlinking removes your WhatsApp device session from this computer.
+            No WhatsApp numbers linked yet.
           </p>
 
           <div
-            v-if="whatsapp.error && !showWaLinkFlow"
-            role="alert"
-            class="rounded-[10px] bg-destructive-subtle px-3 py-2 text-[0.8125rem] text-destructive [overflow-wrap:anywhere]"
+            v-for="entry in whatsappAccounts"
+            :key="entry.account"
+            class="space-y-2"
           >
-            {{ whatsapp.error }}
+            <div class="flex items-center justify-between gap-3">
+              <div class="min-w-0">
+                <div class="flex items-center gap-2">
+                  <p class="min-w-0 truncate text-[0.8125rem] font-medium text-foreground">
+                    {{ waTitle(entry) }}
+                  </p>
+                  <span
+                    class="inline-flex shrink-0 items-center gap-1 rounded-full bg-background px-2 py-0.5 text-[0.6875rem] font-medium text-muted-foreground border border-border"
+                  >
+                    <span
+                      class="h-1.5 w-1.5 rounded-full"
+                      :class="engineStateMeta(entry.state).dotClass"
+                      aria-hidden="true"
+                    />
+                    <span>{{ engineStateMeta(entry.state).label }}</span>
+                  </span>
+                </div>
+                <p
+                  v-if="entry.id"
+                  class="truncate font-mono text-[0.75rem] text-muted-foreground"
+                >
+                  {{ entry.id }}
+                </p>
+              </div>
+
+              <div
+                v-if="!showWaLinkFlow(entry)"
+                class="flex shrink-0 items-center gap-1.5"
+              >
+                <Button
+                  v-if="entry.state === 'logged_out'"
+                  type="button"
+                  size="sm"
+                  class="h-8 px-3 text-[0.75rem]"
+                  :disabled="entry.busy"
+                  @click="startWaLink(entry)"
+                >
+                  Link
+                </Button>
+                <template v-else-if="confirmingUnlink === waUnlinkKey(entry.account)">
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    size="sm"
+                    class="h-8 px-2.5 text-[0.75rem]"
+                    :disabled="entry.busy || unlinkingKey === waUnlinkKey(entry.account)"
+                    @click="confirmUnlinkWa(entry)"
+                  >
+                    {{ unlinkingKey === waUnlinkKey(entry.account) ? "Unlinking…" : "Confirm" }}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    class="h-8 px-2 text-[0.75rem]"
+                    :disabled="entry.busy || unlinkingKey === waUnlinkKey(entry.account)"
+                    @click="confirmingUnlink = null"
+                  >
+                    Cancel
+                  </Button>
+                </template>
+                <Button
+                  v-else
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  class="h-8 px-2.5 text-[0.75rem] text-destructive hover:bg-destructive-subtle hover:text-destructive"
+                  :disabled="entry.busy"
+                  @click="confirmingUnlink = waUnlinkKey(entry.account)"
+                >
+                  Unlink
+                </Button>
+              </div>
+            </div>
+
+            <p
+              v-if="confirmingUnlink === waUnlinkKey(entry.account) && !showWaLinkFlow(entry)"
+              class="rounded-[10px] border border-border bg-background px-3 py-2 text-[0.75rem] text-muted-foreground"
+            >
+              Unlinking removes this WhatsApp device session from this computer.
+            </p>
+
+            <div
+              v-if="entry.error && !showWaLinkFlow(entry)"
+              role="alert"
+              class="rounded-[10px] bg-destructive-subtle px-3 py-2 text-[0.8125rem] text-destructive [overflow-wrap:anywhere]"
+            >
+              {{ entry.error }}
+            </div>
+
+            <div
+              v-if="showWaLinkFlow(entry)"
+              class="rounded-[12px] border border-border bg-background p-3.5"
+            >
+              <LinkWhatsApp
+                :state="entry.state"
+                :qr-code="entry.qrCode"
+                :account-id="entry.id"
+                :account-name="entry.name"
+                :error="entry.error"
+                :busy="entry.busy"
+                @start="startWaLink(entry)"
+                @cancel="cancelWaLink(entry)"
+              />
+            </div>
           </div>
 
           <div
-            v-if="showWaLinkFlow"
-            class="rounded-[12px] border border-border bg-background p-3.5"
+            v-if="whatsappAdd.error"
+            role="alert"
+            class="rounded-[10px] bg-destructive-subtle px-3 py-2 text-[0.8125rem] text-destructive [overflow-wrap:anywhere]"
           >
-            <LinkWhatsApp
-              :state="whatsapp.state"
-              :qr-code="whatsapp.qrCode"
-              :account-id="whatsapp.id"
-              :account-name="whatsapp.name"
-              :error="whatsapp.error"
-              :busy="whatsapp.busy"
-              @start="runNetworkCommand('whatsapp', { cmd: 'wa_login' })"
-              @cancel="cancelLink('whatsapp')"
-            />
+            {{ whatsappAdd.error }}
           </div>
         </section>
 
@@ -447,27 +547,27 @@ defineExpose({
                 size="sm"
                 class="h-8 px-3 text-[0.75rem]"
                 :disabled="telegram.busy"
-                @click="startLink('telegram')"
+                @click="startTgLink()"
               >
                 Link
               </Button>
-              <template v-else-if="confirmingUnlink === 'telegram'">
+              <template v-else-if="confirmingUnlink === TG_KEY">
                 <Button
                   type="button"
                   variant="destructive"
                   size="sm"
                   class="h-8 px-2.5 text-[0.75rem]"
-                  :disabled="telegram.busy || unlinkingNetwork === 'telegram'"
-                  @click="confirmUnlink('telegram')"
+                  :disabled="telegram.busy || unlinkingKey === TG_KEY"
+                  @click="confirmUnlinkTg()"
                 >
-                  {{ unlinkingNetwork === "telegram" ? "Unlinking…" : "Confirm" }}
+                  {{ unlinkingKey === TG_KEY ? "Unlinking…" : "Confirm" }}
                 </Button>
                 <Button
                   type="button"
                   variant="ghost"
                   size="sm"
                   class="h-8 px-2 text-[0.75rem]"
-                  :disabled="telegram.busy || unlinkingNetwork === 'telegram'"
+                  :disabled="telegram.busy || unlinkingKey === TG_KEY"
                   @click="confirmingUnlink = null"
                 >
                   Cancel
@@ -480,7 +580,7 @@ defineExpose({
                 size="sm"
                 class="h-8 px-2.5 text-[0.75rem] text-destructive hover:bg-destructive-subtle hover:text-destructive"
                 :disabled="telegram.busy"
-                @click="confirmingUnlink = 'telegram'"
+                @click="confirmingUnlink = TG_KEY"
               >
                 Unlink
               </Button>
@@ -488,7 +588,7 @@ defineExpose({
           </div>
 
           <p
-            v-if="confirmingUnlink === 'telegram' && !showTgLinkFlow"
+            v-if="confirmingUnlink === TG_KEY && !showTgLinkFlow"
             class="rounded-[10px] border border-border bg-background px-3 py-2 text-[0.75rem] text-muted-foreground"
           >
             Unlinking deletes this device's Telegram session.
@@ -518,7 +618,7 @@ defineExpose({
               @submit-code="runNetworkCommand('telegram', { cmd: 'tg_code', code: $event })"
               @submit-password="runNetworkCommand('telegram', { cmd: 'tg_password', password: $event })"
               @start-qr="runNetworkCommand('telegram', { cmd: 'tg_qr_login' })"
-              @cancel="cancelLink('telegram')"
+              @cancel="cancelTgLink()"
             />
           </div>
         </section>

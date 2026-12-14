@@ -20,6 +20,8 @@ export interface RoomSummary {
   highlight_count: number;
   last_preview?: string;
   last_ts?: number;
+  account: string;
+  account_label: string;
 }
 
 export interface RoomCapabilities {
@@ -454,8 +456,8 @@ export type EngineConnectionState =
   | "connected";
 
 export type EngineCommand =
-  | { cmd: "wa_login" }
-  | { cmd: "wa_logout" }
+  | { cmd: "wa_login"; account?: string }
+  | { cmd: "wa_logout"; account?: string }
   | { cmd: "tg_login"; phone: string }
   | { cmd: "tg_qr_login" }
   | { cmd: "tg_code"; code: string }
@@ -476,18 +478,20 @@ export interface EngineMessageEvent {
 }
 
 export type EngineEvent =
-  | { type: "wa_qr"; code: string }
-  | { type: "wa_state"; state: EngineConnectionState; jid?: string }
+  | { type: "wa_qr"; account: string; code: string }
+  | { type: "wa_state"; account: string; state: EngineConnectionState; jid?: string }
   | { type: "tg_state"; state: EngineConnectionState; user?: string }
   | { type: "tg_qr"; url: string }
   | EngineMessageEvent
-  | { type: "error"; network: string; message: string };
+  | { type: "error"; network: string; account?: string; message: string };
 
 export interface EngineAccount {
   network: EngineNetwork;
+  account: string;
   state: EngineConnectionState;
   id: string;
   name: string;
+  label: string;
 }
 
 export function engineAccounts(): Promise<EngineAccount[]> {

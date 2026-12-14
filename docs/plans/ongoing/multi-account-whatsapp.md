@@ -126,6 +126,7 @@ Rejected: keep unscoped `wa:<jid>` for the first account and scope only addition
   - Note: routing, startup matching/adoption, re-link and state isolation are covered by Go tests; the two-number CLI run is still manual. Startup prefers `GetAllDevices` over `GetDevice` because the latter matches the AD JID while `wa_accounts.jid` is non-AD.
 - [ ] **W4 Rust and UI** — account fields through DTOs and events; accounts modal, filter pills, badges, notification labels.
   - Verify: both numbers linked, merged list correct, filters correct, each room sends with its own identity, unlink works per account.
+  - Note: code landed; `cargo check`, `cargo test`, and `vue-tsc --noEmit` pass. Every two-number check in Verify is still manual, so the box stays open. Folders remap now lives in Rust `load_folders`. The engine's account-less `wa_login` reserves a new slug; the per-account Link button re-links an existing one.
 - [ ] **W5 Docs and hand-off** — `ENGINE.md`, `ARCHITECTURE.md`, `BLUEPRINT.md` Phase 2 checkbox, `ROADMAP.md` status; move this file to `docs/plans/done/` once every criterion passes.
   - Verify: full `AGENTS.md` set: `go test ./...`, `cargo check`, `vue-tsc --noEmit`, `git status`/`git diff`, secret grep.
 

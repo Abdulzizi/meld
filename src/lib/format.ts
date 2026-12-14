@@ -67,6 +67,7 @@ export type ViewFilter =
   | { kind: "all" }
   | { kind: "unread" }
   | { kind: "network"; network: Network }
+  | { kind: "account"; account: string }
   | { kind: "archived" }
   | { kind: "folder"; folderId: string };
 

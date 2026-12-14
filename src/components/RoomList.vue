@@ -13,6 +13,7 @@ import PinIcon from "@hugeicons/core-free-icons/PinIcon";
 import PinOffIcon from "@hugeicons/core-free-icons/PinOffIcon";
 import Search01Icon from "@hugeicons/core-free-icons/Search01Icon";
 import Settings01Icon from "@hugeicons/core-free-icons/Settings01Icon";
+import WhatsappIcon from "@hugeicons/core-free-icons/WhatsappIcon";
 import RoomAvatar from "@/components/RoomAvatar.vue";
 import { Button } from "@/components/ui/button";
 import {
@@ -46,6 +47,7 @@ import {
   parseNoticePresentation,
   type ViewFilter,
 } from "@/lib/format";
+import { useEngineAccounts } from "@/lib/engineAccounts";
 import type { Folder, Network, RoomSummary, SyncStateEvent } from "@/lib/ipc";
 
 const props = defineProps<{
@@ -146,6 +148,39 @@ const networkTabs = computed<{ network: Network; label: string; count: number }[
   },
 );
 
+const { whatsappAccounts } = useEngineAccounts();
+
+const accountTabs = computed<
+  { account: string; label: string; count: number }[]
+>(() => {
+  const map = new Map<string, { account: string; label: string; count: number }>();
+  for (const entry of whatsappAccounts.value) {
+    if (entry.state !== "connected") {
+      continue;
+    }
+    map.set(entry.account, {
+      account: entry.account,
+      label: entry.label || entry.name || entry.id || entry.account,
+      count: 0,
+    });
+  }
+  for (const room of activeRooms.value) {
+    if (room.network !== "whatsapp" || !room.account) {
+      continue;
+    }
+    const tab =
+      map.get(room.account) ??
+      {
+        account: room.account,
+        label: room.account_label || room.account,
+        count: 0,
+      };
+    tab.count += 1;
+    map.set(room.account, tab);
+  }
+  return [...map.values()];
+});
+
 const filteredRooms = computed(() => {
   const filter = props.activeFilter;
   let base: RoomSummary[];
@@ -156,6 +191,10 @@ const filteredRooms = computed(() => {
     base = activeRooms.value.filter((room) => room.unread_count > 0);
   } else if (filter.kind === "network") {
     base = activeRooms.value.filter((room) => room.network === filter.network);
+  } else if (filter.kind === "account") {
+    base = activeRooms.value.filter(
+      (room) => room.network === "whatsapp" && room.account === filter.account,
+    );
   } else if (filter.kind === "folder") {
     const folder = props.folders.find((item) => item.id === filter.folderId);
     const idSet = new Set(folder?.rooms ?? []);
@@ -194,6 +233,9 @@ function isFilterActive(candidate: ViewFilter): boolean {
   }
   if (current.kind === "network" && candidate.kind === "network") {
     return current.network === candidate.network;
+  }
+  if (current.kind === "account" && candidate.kind === "account") {
+    return current.account === candidate.account;
   }
   if (current.kind === "folder" && candidate.kind === "folder") {
     return current.folderId === candidate.folderId;
@@ -413,6 +455,37 @@ function resetFilters(): void {
           aria-hidden="true"
         />
         <span>{{ tab.label }}</span>
+        <span class="font-normal tabular-nums">{{ tab.count }}</span>
+      </button>
+
+      <button
+        v-for="tab in accountTabs"
+        :key="tab.account"
+        type="button"
+        :data-network="
+          isFilterActive({ kind: 'account', account: tab.account })
+            ? 'whatsapp'
+            : undefined
+        "
+        :aria-pressed="isFilterActive({ kind: 'account', account: tab.account })"
+        :class="[
+          pillBaseClass,
+          isFilterActive({ kind: 'account', account: tab.account })
+            ? pillActiveNetworkClass
+            : pillInactiveClass,
+        ]"
+        @click="
+          emit('update:activeFilter', { kind: 'account', account: tab.account })
+        "
+      >
+        <HugeiconsIcon
+          :icon="WhatsappIcon"
+          :size="13"
+          :stroke-width="1.85"
+          class="shrink-0"
+          aria-hidden="true"
+        />
+        <span class="max-w-[9rem] truncate">{{ tab.label }}</span>
         <span class="font-normal tabular-nums">{{ tab.count }}</span>
       </button>
 
@@ -651,6 +724,13 @@ function resetFilters(): void {
                     <span class="min-w-0 truncate">
                       {{ parseNoticePresentation(room.last_preview).text }}
                     </span>
+                  </span>
+                  <span
+                    v-if="room.network === 'whatsapp' && room.account_label"
+                    :title="room.account_label"
+                    class="inline-flex max-w-[8.5rem] shrink-0 items-center rounded-full border border-border px-1.5 py-0.5 text-[0.625rem] font-medium leading-none text-muted-foreground"
+                  >
+                    <span class="truncate">{{ room.account_label }}</span>
                   </span>
                   <span
                     v-if="room.unread_count > 0"

@@ -63,7 +63,7 @@ pub async fn restore_session(
         let mut conn = state.conn_state.lock().await;
         for acc in &accounts {
             if acc.network.eq_ignore_ascii_case("whatsapp") {
-                conn.wa_state = acc.state.clone();
+                conn.wa.insert(acc.account.clone(), acc.state.clone());
             } else if acc.network.eq_ignore_ascii_case("telegram") {
                 conn.tg_state = acc.state.clone();
             }
@@ -118,7 +118,7 @@ pub async fn logout(app: AppHandle, state: State<'_, LocalState>) -> Result<(), 
     }
     {
         let mut conn = state.conn_state.lock().await;
-        conn.wa_state = "logged_out".to_owned();
+        conn.wa.clear();
         conn.tg_state = "logged_out".to_owned();
         conn.last_error = None;
     }

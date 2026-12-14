@@ -1,7 +1,7 @@
 pub mod mapper;
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -35,9 +35,29 @@ pub struct OpenRoomState {
 
 #[derive(Debug, Clone, Default)]
 pub struct ConnectionStates {
-    pub wa_state: String,
+    pub wa: BTreeMap<String, String>,
     pub tg_state: String,
     pub last_error: Option<String>,
+}
+
+impl ConnectionStates {
+    pub fn wa_aggregate_state(&self) -> &'static str {
+        if self.wa.values().any(|state| state == "connected") {
+            "connected"
+        } else if self.wa.is_empty() {
+            ""
+        } else {
+            "logged_out"
+        }
+    }
+}
+
+fn wa_slug(raw: &str) -> &str {
+    if raw.trim().is_empty() {
+        "wa1"
+    } else {
+        raw
+    }
 }
 
 pub struct LocalState {
@@ -75,7 +95,7 @@ impl LocalState {
 
     pub async fn sync_state_event(&self) -> SyncStateEvent {
         let guard = self.conn_state.lock().await;
-        if guard.wa_state == "connected" || guard.tg_state == "connected" {
+        if guard.wa_aggregate_state() == "connected" || guard.tg_state == "connected" {
             SyncStateEvent {
                 state: "running".to_owned(),
                 detail: None,
@@ -187,8 +207,28 @@ pub fn load_folders(data_dir: &Path) -> Result<Vec<Folder>, String> {
         Err(err) => return Err(err.to_string()),
     };
     let mut folders: Vec<Folder> = serde_json::from_slice(&raw).unwrap_or_default();
+    let mut remapped = false;
+    for folder in &mut folders {
+        for room in &mut folder.rooms {
+            if let Some(scoped) = scope_legacy_wa_room(room) {
+                *room = scoped;
+                remapped = true;
+            }
+        }
+    }
     folders.sort_by_key(|f| f.position);
+    if remapped {
+        persist_folders(data_dir, &folders)?;
+    }
     Ok(folders)
+}
+
+fn scope_legacy_wa_room(room: &str) -> Option<String> {
+    let jid = room.strip_prefix("wa:")?;
+    if jid.is_empty() || jid.contains(':') {
+        return None;
+    }
+    Some(format!("wa:wa1:{jid}"))
 }
 
 pub fn persist_folders(data_dir: &Path, folders: &[Folder]) -> Result<(), String> {
@@ -228,15 +268,21 @@ pub fn spawn_event_worker(app: &AppHandle) {
                 match kind {
                     "wa_state" => {
                         if let Some(s) = ev.get("state").and_then(|v| v.as_str()) {
+                            let account = wa_slug(
+                                ev.get("account").and_then(|v| v.as_str()).unwrap_or_default(),
+                            );
                             let mut conn = state.conn_state.lock().await;
-                            let prev = conn.wa_state.clone();
-                            if prev != s {
-                                conn.wa_state = s.to_owned();
-                                if s == "connected" {
-                                    conn.last_error = None;
-                                    refresh_chats = true;
+                            if conn.wa.get(account).map(String::as_str) != Some(s) {
+                                let prev = conn.wa_aggregate_state();
+                                conn.wa.insert(account.to_owned(), s.to_owned());
+                                let aggregate = conn.wa_aggregate_state();
+                                if aggregate != prev {
+                                    if aggregate == "connected" {
+                                        conn.last_error = None;
+                                        refresh_chats = true;
+                                    }
+                                    state_changed = true;
                                 }
-                                state_changed = true;
                             }
                         }
                     }
@@ -339,4 +385,26 @@ pub fn spawn_event_worker(app: &AppHandle) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::scope_legacy_wa_room;
+
+    #[test]
+    fn scopes_legacy_whatsapp_room_ids_only() {
+        assert_eq!(
+            scope_legacy_wa_room("wa:15551234567@s.whatsapp.net"),
+            Some("wa:wa1:15551234567@s.whatsapp.net".to_owned())
+        );
+        assert_eq!(
+            scope_legacy_wa_room("wa:120363000000000000@g.us"),
+            Some("wa:wa1:120363000000000000@g.us".to_owned())
+        );
+        assert_eq!(scope_legacy_wa_room("wa:wa1:15551234567@s.whatsapp.net"), None);
+        assert_eq!(scope_legacy_wa_room("wa:wa2:15551234567@s.whatsapp.net"), None);
+        assert_eq!(scope_legacy_wa_room("wa:"), None);
+        assert_eq!(scope_legacy_wa_room("tg:user:42"), None);
+        assert_eq!(scope_legacy_wa_room(""), None);
+    }
 }

@@ -1,4 +1,4 @@
-import { onMounted, onUnmounted, reactive, ref } from "vue";
+import { computed, onMounted, onUnmounted, reactive, ref } from "vue";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import {
   engineAccounts,
@@ -17,6 +17,16 @@ export interface NetworkAccountState {
   qrCode: string;
   error: string | null;
   busy: boolean;
+}
+
+export interface WhatsAppAccountState extends NetworkAccountState {
+  account: string;
+  label: string;
+}
+
+export interface WhatsAppAddState {
+  busy: boolean;
+  error: string | null;
 }
 
 export function isMidLinkState(state: EngineConnectionState): boolean {
@@ -55,13 +65,11 @@ function toErrorMessage(err: unknown): string {
 }
 
 export function useEngineAccounts() {
-  const whatsapp = reactive<NetworkAccountState>({
-    state: "logged_out",
-    id: "",
-    name: "",
-    qrCode: "",
-    error: null,
+  const whatsappByAccount = reactive(new Map<string, WhatsAppAccountState>());
+  const whatsappAccounts = computed(() => [...whatsappByAccount.values()]);
+  const whatsappAdd = reactive<WhatsAppAddState>({
     busy: false,
+    error: null,
   });
 
   const telegram = reactive<NetworkAccountState>({
@@ -79,19 +87,43 @@ export function useEngineAccounts() {
   let active = true;
   let unlisten: UnlistenFn | null = null;
 
+  function upsertWhatsApp(account: string): WhatsAppAccountState {
+    const existing = whatsappByAccount.get(account);
+    if (existing) {
+      return existing;
+    }
+    const entry = reactive<WhatsAppAccountState>({
+      account,
+      label: "",
+      state: "logged_out",
+      id: "",
+      name: "",
+      qrCode: "",
+      error: null,
+      busy: false,
+    });
+    whatsappByAccount.set(account, entry);
+    return entry;
+  }
+
   async function refresh(): Promise<void> {
     loading.value = true;
     loadError.value = null;
     try {
       const list = await engineAccounts();
       if (!active) return;
+      const seen = new Set<string>();
       for (const acc of list) {
         if (acc.network === "whatsapp") {
-          whatsapp.state = acc.state;
-          whatsapp.id = acc.id;
-          whatsapp.name = acc.name;
+          if (!acc.account) continue;
+          seen.add(acc.account);
+          const entry = upsertWhatsApp(acc.account);
+          entry.state = acc.state;
+          entry.id = acc.id;
+          entry.name = acc.name;
+          entry.label = acc.label;
           if (acc.state !== "pairing") {
-            whatsapp.qrCode = "";
+            entry.qrCode = "";
           }
         } else if (acc.network === "telegram") {
           telegram.state = acc.state;
@@ -100,6 +132,15 @@ export function useEngineAccounts() {
           if (acc.state !== "pairing") {
             telegram.qrCode = "";
           }
+        }
+      }
+      for (const [account, entry] of [...whatsappByAccount]) {
+        if (
+          !seen.has(account) &&
+          !entry.qrCode &&
+          !isMidLinkState(entry.state)
+        ) {
+          whatsappByAccount.delete(account);
         }
       }
     } catch (err) {
@@ -116,24 +157,35 @@ export function useEngineAccounts() {
   function handleEvent(event: EngineEvent): void {
     if (!active) return;
     if (event.type === "wa_qr") {
-      whatsapp.qrCode = event.code;
-      whatsapp.error = null;
+      const existed = whatsappByAccount.has(event.account);
+      const entry = upsertWhatsApp(event.account);
+      entry.state = "pairing";
+      entry.qrCode = event.code;
+      entry.error = null;
+      if (!existed) {
+        void refresh();
+      }
       return;
     }
     if (event.type === "wa_state") {
-      whatsapp.state = event.state;
+      const entry = whatsappByAccount.get(event.account);
+      if (!entry) {
+        void refresh();
+        return;
+      }
+      entry.state = event.state;
       if (event.jid !== undefined) {
-        whatsapp.id = event.jid;
+        entry.id = event.jid;
       }
       if (event.state === "connected" || event.state === "logged_out") {
-        whatsapp.qrCode = "";
+        entry.qrCode = "";
       }
       if (event.state === "logged_out") {
-        whatsapp.id = "";
-        whatsapp.name = "";
+        entry.id = "";
+        entry.name = "";
       }
       if (event.state === "connected") {
-        whatsapp.error = null;
+        entry.error = null;
         void refresh();
       }
       return;
@@ -163,7 +215,14 @@ export function useEngineAccounts() {
     }
     if (event.type === "error") {
       if (event.network === "whatsapp") {
-        whatsapp.error = event.message;
+        const entry = event.account
+          ? whatsappByAccount.get(event.account)
+          : undefined;
+        if (entry) {
+          entry.error = event.message;
+        } else {
+          whatsappAdd.error = event.message;
+        }
       } else if (event.network === "telegram") {
         telegram.error = event.message;
       } else {
@@ -172,11 +231,25 @@ export function useEngineAccounts() {
     }
   }
 
+  type CommandTarget = { busy: boolean; error: string | null };
+
+  function waCommandTarget(cmd: EngineCommand): CommandTarget {
+    if (cmd.cmd === "wa_login" || cmd.cmd === "wa_logout") {
+      const entry = cmd.account
+        ? whatsappByAccount.get(cmd.account)
+        : undefined;
+      if (entry) {
+        return entry;
+      }
+    }
+    return whatsappAdd;
+  }
+
   async function runNetworkCommand(
     network: EngineNetwork,
     cmd: EngineCommand,
   ): Promise<boolean> {
-    const target = network === "whatsapp" ? whatsapp : telegram;
+    const target = network === "whatsapp" ? waCommandTarget(cmd) : telegram;
     target.busy = true;
     target.error = null;
     try {
@@ -188,6 +261,23 @@ export function useEngineAccounts() {
     } finally {
       target.busy = false;
     }
+  }
+
+  function addWhatsAppAccount(): Promise<boolean> {
+    return runNetworkCommand("whatsapp", { cmd: "wa_login" }).then((ok) => {
+      if (ok) {
+        void refresh();
+      }
+      return ok;
+    });
+  }
+
+  function loginWhatsApp(account: string): Promise<boolean> {
+    return runNetworkCommand("whatsapp", { cmd: "wa_login", account });
+  }
+
+  function unlinkWhatsApp(account: string): Promise<boolean> {
+    return runNetworkCommand("whatsapp", { cmd: "wa_logout", account });
   }
 
   onMounted(async () => {
@@ -207,11 +297,15 @@ export function useEngineAccounts() {
   });
 
   return {
-    whatsapp,
+    whatsappAccounts,
+    whatsappAdd,
     telegram,
     loading,
     loadError,
     refresh,
+    addWhatsAppAccount,
+    loginWhatsApp,
+    unlinkWhatsApp,
     runNetworkCommand,
   };
 }

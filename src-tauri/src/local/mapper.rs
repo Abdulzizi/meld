@@ -10,9 +10,11 @@ use crate::dto::{
 #[serde(default)]
 pub struct EngineAccount {
     pub network: String,
+    pub account: String,
     pub state: String,
     pub id: String,
     pub name: String,
+    pub label: String,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -20,6 +22,8 @@ pub struct EngineAccount {
 pub struct EngineChat {
     pub id: String,
     pub network: String,
+    pub account: String,
+    pub account_label: String,
     pub name: String,
     pub is_group: bool,
     pub has_avatar: bool,
@@ -217,6 +221,8 @@ pub fn map_chat(chat: EngineChat) -> RoomSummary {
         name,
         avatar_url,
         network,
+        account: chat.account,
+        account_label: chat.account_label,
         is_dm: !chat.is_group,
         is_pinned: chat.is_pinned,
         is_archived: chat.is_archived,
@@ -477,6 +483,8 @@ mod tests {
         let wa = map_chat(EngineChat {
             id: "wa:15551234567@s.whatsapp.net".to_owned(),
             network: "whatsapp".to_owned(),
+            account: "wa1".to_owned(),
+            account_label: "WhatsApp · 15551234567".to_owned(),
             name: "Alice".to_owned(),
             is_group: false,
             has_avatar: true,
@@ -492,6 +500,8 @@ mod tests {
 
         assert_eq!(wa.room_id, "wa:15551234567@s.whatsapp.net");
         assert_eq!(wa.network, Network::Whatsapp);
+        assert_eq!(wa.account, "wa1");
+        assert_eq!(wa.account_label, "WhatsApp · 15551234567");
         assert!(wa.is_dm);
         assert!(wa.is_pinned);
         assert!(!wa.is_archived);
@@ -512,6 +522,8 @@ mod tests {
         let tg = map_chat(EngineChat {
             id: "tg:chat:42".to_owned(),
             network: String::new(),
+            account: String::new(),
+            account_label: "Telegram".to_owned(),
             name: String::new(),
             is_group: true,
             has_avatar: false,
@@ -527,6 +539,8 @@ mod tests {
 
         assert_eq!(tg.network, Network::Telegram);
         assert_eq!(tg.name, "tg:chat:42");
+        assert!(tg.account.is_empty());
+        assert_eq!(tg.account_label, "Telegram");
         assert!(!tg.is_dm);
         assert!(tg.is_archived);
         assert!(tg.avatar_url.is_none());

@@ -107,9 +107,14 @@ export async function notifyNewMessages(
       continue;
     }
     lastSentAt.set(room.room_id, now);
+    const text = room.last_preview?.trim() || "New message";
     notify(
       room.name,
-      truncate(room.last_preview?.trim() || "New message"),
+      truncate(
+        room.network === "whatsapp" && room.account_label
+          ? `${room.account_label}: ${text}`
+          : text,
+      ),
       room.room_id,
     );
   }

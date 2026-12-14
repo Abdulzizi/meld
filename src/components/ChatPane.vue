@@ -61,6 +61,7 @@ import {
   formatDateDivider,
   formatTime,
   isRemoteTimelineItem,
+  networkIcon,
   networkLabel,
   parseNoticePresentation,
   senderLabel,
@@ -234,6 +235,12 @@ let initialUnreadSnapshot = 0;
 
 const roomTitle = computed(() =>
   props.room ? props.room.name || props.room.room_id : "",
+);
+
+const composerAccountLabel = computed(() =>
+  props.room && props.room.network === "whatsapp"
+    ? props.room.account_label
+    : "",
 );
 
 function formatUserLabel(userId: string, displayName?: string): string {
@@ -3254,6 +3261,25 @@ watch(
                   : `Message ${roomTitle}`
             }}
           </label>
+          <div
+            v-if="composerAccountLabel"
+            class="mb-1.5 flex items-center gap-1.5 px-1"
+          >
+            <span
+              class="network-chip inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full"
+              data-network="whatsapp"
+              aria-hidden="true"
+            >
+              <HugeiconsIcon
+                :icon="networkIcon('whatsapp')"
+                :size="10"
+                :stroke-width="1.85"
+              />
+            </span>
+            <span class="min-w-0 truncate text-[0.6875rem] leading-none text-muted-foreground">
+              Sending as {{ composerAccountLabel }}
+            </span>
+          </div>
           <div
             v-if="!canSendMessages"
             role="status"

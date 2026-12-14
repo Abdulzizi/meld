@@ -20,6 +20,8 @@ pub struct RoomSummary {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub avatar_url: Option<String>,
     pub network: Network,
+    pub account: String,
+    pub account_label: String,
     pub is_dm: bool,
     pub is_pinned: bool,
     pub is_archived: bool,
