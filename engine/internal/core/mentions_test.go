@@ -7,18 +7,6 @@ import (
 	"github.com/gotd/td/tg"
 )
 
-func utf16Len(s string) int {
-	n := 0
-	for _, r := range s {
-		if r > 0xffff {
-			n += 2
-		} else {
-			n++
-		}
-	}
-	return n
-}
-
 func TestResolveTGMentions(t *testing.T) {
 	users := map[int64]*tg.User{
 		42: {ID: 42, Username: "fachri"},
@@ -29,19 +17,19 @@ func TestResolveTGMentions(t *testing.T) {
 	text := "Hai 😀 "
 	entities := make([]tg.MessageEntityClass, 0, 3)
 	addMention := func(token string, userID int64, asURL bool) {
-		start := utf16Len(text)
+		start := utf16Length(text)
 		text += token
 		if asURL {
 			entities = append(entities, &tg.MessageEntityTextURL{
 				Offset: start,
-				Length: utf16Len(token),
+				Length: utf16Length(token),
 				URL:    fmt.Sprintf("tg://user?id=%d", userID),
 			})
 			return
 		}
 		entities = append(entities, &tg.MessageEntityMentionName{
 			Offset: start,
-			Length: utf16Len(token),
+			Length: utf16Length(token),
 			UserID: userID,
 		})
 	}
@@ -79,15 +67,15 @@ func TestUTF16ToRuneIndex(t *testing.T) {
 
 func TestApplyWAMentions(t *testing.T) {
 	text := "Hai 😀 "
-	firstOffset := utf16Len(text)
+	firstOffset := utf16Length(text)
 	text += "@Sari"
 	text += " dan "
-	secondOffset := utf16Len(text)
+	secondOffset := utf16Length(text)
 	text += "@Budi"
 
 	got, jids := applyWAMentions(text, []Mention{
-		{ID: "6281@s.whatsapp.net", Offset: firstOffset, Length: utf16Len("@Sari")},
-		{ID: "6282@s.whatsapp.net", Offset: secondOffset, Length: utf16Len("@Budi")},
+		{ID: "6281@s.whatsapp.net", Offset: firstOffset, Length: utf16Length("@Sari")},
+		{ID: "6282@s.whatsapp.net", Offset: secondOffset, Length: utf16Length("@Budi")},
 	})
 	want := "Hai 😀 @6281 dan @6282"
 	if got != want {
