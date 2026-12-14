@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/gotd/td/tg"
@@ -213,5 +214,53 @@ func TestCleanWAName(t *testing.T) {
 		if got := cleanWAName(input); got != want {
 			t.Fatalf("cleanWAName(%q) = %q, want %q", input, got, want)
 		}
+	}
+}
+
+func TestAppendTGTextLinks(t *testing.T) {
+	link := func(text, span, url string) *tg.MessageEntityTextURL {
+		idx := strings.Index(text, span)
+		return &tg.MessageEntityTextURL{Offset: utf16Length(text[:idx]), Length: utf16Length(span), URL: url}
+	}
+	cases := []struct {
+		name     string
+		text     string
+		entities func(string) []tg.MessageEntityClass
+		want     string
+	}{
+		{"ascii", "read docs now", func(s string) []tg.MessageEntityClass {
+			return []tg.MessageEntityClass{link(s, "docs", "https://example.com/d")}
+		}, "read docs (https://example.com/d) now"},
+		{"after emoji", "😀 see here ok", func(s string) []tg.MessageEntityClass {
+			return []tg.MessageEntityClass{link(s, "here", "http://a.io")}
+		}, "😀 see here (http://a.io) ok"},
+		{"same as span", "https://a.io", func(s string) []tg.MessageEntityClass {
+			return []tg.MessageEntityClass{link(s, "https://a.io", "https://a.io")}
+		}, "https://a.io"},
+		{"user link skipped", "ping Sari", func(s string) []tg.MessageEntityClass {
+			return []tg.MessageEntityClass{link(s, "Sari", "tg://user?id=43")}
+		}, "ping Sari"},
+		{"multiple", "a 😀 one two", func(s string) []tg.MessageEntityClass {
+			return []tg.MessageEntityClass{link(s, "one", "https://1.io"), link(s, "two", "https://2.io")}
+		}, "a 😀 one (https://1.io) two (https://2.io)"},
+	}
+	for _, tc := range cases {
+		if got := appendTGTextLinks(tc.text, tc.entities(tc.text)); got != tc.want {
+			t.Fatalf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestResolveTGMentionsKeepsOffsetsWithLinks(t *testing.T) {
+	users := map[int64]*tg.User{42: {ID: 42, Username: "fachri"}}
+	manager := &tgManager{}
+	text := "see docs and Fachri"
+	entities := []tg.MessageEntityClass{
+		&tg.MessageEntityTextURL{Offset: 4, Length: 4, URL: "https://a.io"},
+		&tg.MessageEntityMentionName{Offset: 13, Length: 6, UserID: 42},
+	}
+	want := "see docs (https://a.io) and @fachri"
+	if got := manager.resolveTGMentions(text, entities, users); got != want {
+		t.Fatalf("got %q, want %q", got, want)
 	}
 }

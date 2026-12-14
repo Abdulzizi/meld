@@ -91,7 +91,8 @@ Rejected:
   - Files: `engine/internal/core/store.go`, `docs/ENGINE.md` if it lists indexes.
   - Verify: `go test ./...`; `EXPLAIN QUERY PLAN` test or manual check shows `USING INDEX`.
   - Exit: lookup no longer scans the table.
-- [ ] **P6 Telegram fidelity** — text-link URLs kept, start-up sync skips stored dialogs.
+- [x] **P6 Telegram fidelity** — text-link URLs kept, start-up sync skips stored dialogs.
+  - Note: `go test ./...` and `cargo check` passed; link tests cover ASCII, emoji offset, duplicate, `tg://user` and multiple links, plus mentions with links. The `syncDialogs` skip has no unit test (needs a live client). Manual checks remain: relaunch makes no `getHistory` call for unchanged chats; hidden links show the URL.
   - Files: `engine/internal/core/telegram.go`, `engine/internal/core/telegram_test.go`.
   - Verify: `go test ./...` (text link with emoji before the span keeps the right offset); manual: relaunch makes no `getHistory` call for unchanged chats (log count).
   - Exit: hidden links visible and clickable; second launch is quiet.

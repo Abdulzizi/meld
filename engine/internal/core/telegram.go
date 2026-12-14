@@ -1269,7 +1269,8 @@ func (t *tgManager) syncDialogs(ctx context.Context, api *tg.Client, selfID int6
 				_, _ = t.store.MarkTGReadOutbox(chatID, d.ReadOutboxMaxID)
 			}
 
-			if perr == nil {
+			_, topStored, _ := t.store.GetMessage(chatID, strconv.Itoa(d.TopMessage))
+			if perr == nil && !topStored {
 				hRes, herr := api.MessagesGetHistory(ctx, &tg.MessagesGetHistoryRequest{
 					Peer:  inputPeer,
 					Limit: 30,
@@ -2092,10 +2093,48 @@ func (t *tgManager) resolveTGMentions(text string, entities []tg.MessageEntityCl
 		}
 		repls = append(repls, mentionReplacement{start: start, end: end, text: name})
 	}
-	if len(repls) == 0 {
+	repls = append(repls, tgTextLinkReplacements(runes, entities)...)
+	return applyMentionReplacements(runes, repls)
+}
+
+func appendTGTextLinks(text string, entities []tg.MessageEntityClass) string {
+	if text == "" || len(entities) == 0 {
 		return text
 	}
-	sort.Slice(repls, func(i, j int) bool { return repls[i].start > repls[j].start })
+	runes := []rune(text)
+	return applyMentionReplacements(runes, tgTextLinkReplacements(runes, entities))
+}
+
+func tgTextLinkReplacements(runes []rune, entities []tg.MessageEntityClass) []mentionReplacement {
+	var repls []mentionReplacement
+	for _, entity := range entities {
+		link, ok := entity.(*tg.MessageEntityTextURL)
+		if !ok || link == nil || link.Length <= 0 || link.Offset < 0 {
+			continue
+		}
+		if !strings.HasPrefix(link.URL, "http://") && !strings.HasPrefix(link.URL, "https://") {
+			continue
+		}
+		start := utf16ToRuneIndex(runes, link.Offset)
+		end := utf16ToRuneIndex(runes, link.Offset+link.Length)
+		if start < 0 || end > len(runes) || start >= end || string(runes[start:end]) == link.URL {
+			continue
+		}
+		repls = append(repls, mentionReplacement{start: end, end: end, text: " (" + link.URL + ")"})
+	}
+	return repls
+}
+
+func applyMentionReplacements(runes []rune, repls []mentionReplacement) string {
+	if len(repls) == 0 {
+		return string(runes)
+	}
+	sort.SliceStable(repls, func(i, j int) bool {
+		if repls[i].start != repls[j].start {
+			return repls[i].start > repls[j].start
+		}
+		return repls[i].end > repls[j].end
+	})
 	for _, r := range repls {
 		runes = append(runes[:r.start], append([]rune(r.text), runes[r.end:]...)...)
 	}
