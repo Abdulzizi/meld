@@ -27,6 +27,22 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+type waManagerSet struct {
+	ctx     context.Context
+	cancel  context.CancelFunc
+	dataDir string
+	store   *Store
+	batcher *eventBatcher
+	typing  *typingTracker
+	emit    func(any)
+
+	container *sqlstore.Container
+
+	mu       sync.Mutex
+	managers map[string]*waManager
+	order    []string
+}
+
 type waManager struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
@@ -53,7 +69,7 @@ type waManager struct {
 	membersCache map[string]memberCacheEntry
 }
 
-func newWAManager(parentCtx context.Context, dataDir string, store *Store, batcher *eventBatcher, typing *typingTracker, emit func(any)) (*waManager, error) {
+func newWAManagerSet(parentCtx context.Context, dataDir string, store *Store, batcher *eventBatcher, typing *typingTracker, emit func(any)) (*waManagerSet, error) {
 	ctx, cancel := context.WithCancel(parentCtx)
 	waStore.DeviceProps.HistorySyncConfig.FullSyncDaysLimit = proto.Uint32(90)
 
@@ -64,13 +80,239 @@ func newWAManager(parentCtx context.Context, dataDir string, store *Store, batch
 		cancel()
 		return nil, fmt.Errorf("open whatsapp store: %w", err)
 	}
-	device, err := container.GetFirstDevice(ctx)
-	if err != nil {
-		_ = container.Close()
-		cancel()
-		return nil, fmt.Errorf("get whatsapp device: %w", err)
+	s := &waManagerSet{
+		ctx:       ctx,
+		cancel:    cancel,
+		dataDir:   dataDir,
+		store:     store,
+		batcher:   batcher,
+		typing:    typing,
+		emit:      emit,
+		container: container,
+		managers:  make(map[string]*waManager),
 	}
+	if err := s.load(); err != nil {
+		s.stop()
+		return nil, err
+	}
+	return s, nil
+}
 
+func (s *waManagerSet) load() error {
+	accounts, err := s.store.ListWAAccounts()
+	if err != nil {
+		return fmt.Errorf("list whatsapp accounts: %w", err)
+	}
+	if len(accounts) == 0 {
+		if _, err := s.store.ReserveWAAccount(); err != nil {
+			return fmt.Errorf("create default whatsapp account: %w", err)
+		}
+		if accounts, err = s.store.ListWAAccounts(); err != nil {
+			return fmt.Errorf("list whatsapp accounts: %w", err)
+		}
+	}
+	devices, err := s.container.GetAllDevices(s.ctx)
+	if err != nil {
+		return fmt.Errorf("list whatsapp devices: %w", err)
+	}
+	linked := make(map[string]bool, len(accounts))
+	for _, acc := range accounts {
+		if acc.JID != "" {
+			linked[acc.JID] = true
+		}
+	}
+	claimed := make(map[string]bool, len(accounts))
+	for _, acc := range accounts {
+		var device *waStore.Device
+		if acc.JID != "" {
+			for _, d := range devices {
+				if d.ID == nil || claimed[d.ID.ToNonAD().String()] {
+					continue
+				}
+				if d.ID.ToNonAD().String() == acc.JID {
+					device = d
+					claimed[acc.JID] = true
+					break
+				}
+			}
+		}
+		if device == nil {
+			device = s.container.NewDevice()
+		}
+		s.addManager(acc.Slug, device)
+	}
+	for _, d := range devices {
+		if d.ID == nil {
+			continue
+		}
+		jid := d.ID.ToNonAD().String()
+		if linked[jid] {
+			continue
+		}
+		slug, rerr := s.store.ReserveWAAccount()
+		if rerr != nil {
+			return fmt.Errorf("reserve whatsapp account: %w", rerr)
+		}
+		if werr := s.store.SetWAAccountJID(slug, jid, d.PushName); werr != nil {
+			return fmt.Errorf("adopt whatsapp device: %w", werr)
+		}
+		s.addManager(slug, d)
+	}
+	return nil
+}
+
+func (s *waManagerSet) addManager(slug string, device *waStore.Device) *waManager {
+	s.mu.Lock()
+	existing, ok := s.managers[slug]
+	s.mu.Unlock()
+	if ok {
+		return existing
+	}
+	w := newWAManager(s.ctx, s.dataDir, s.store, s.batcher, s.typing, s.emit, s.container, slug, device)
+	s.mu.Lock()
+	s.managers[slug] = w
+	s.order = append(s.order, slug)
+	s.mu.Unlock()
+	return w
+}
+
+func (s *waManagerSet) manager(account string) *waManager {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.managers[account]
+}
+
+func (s *waManagerSet) slugs() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]string, len(s.order))
+	copy(out, s.order)
+	return out
+}
+
+func (s *waManagerSet) forAccount(account string) (*waManager, error) {
+	if w := s.manager(account); w != nil {
+		return w, nil
+	}
+	return nil, fmt.Errorf("whatsapp account %s is not linked", account)
+}
+
+func (s *waManagerSet) sender(account string) (NetworkSender, error) {
+	w, err := s.forAccount(account)
+	if err != nil {
+		return nil, err
+	}
+	if !w.linked() {
+		return nil, fmt.Errorf("whatsapp account %s is not linked", account)
+	}
+	return w, nil
+}
+
+func (s *waManagerSet) accountInfos() []AccountInfo {
+	slugs := s.slugs()
+	infos := make([]AccountInfo, 0, len(slugs))
+	for _, slug := range slugs {
+		if w := s.manager(slug); w != nil {
+			infos = append(infos, w.accountInfo())
+		}
+	}
+	return infos
+}
+
+func (s *waManagerSet) emitStates() {
+	for _, slug := range s.slugs() {
+		if w := s.manager(slug); w != nil {
+			w.emitState()
+		}
+	}
+}
+
+func (s *waManagerSet) login(account string) {
+	if s.ctx.Err() != nil {
+		return
+	}
+	w := s.loginTarget(account)
+	if w == nil {
+		return
+	}
+	if account != "" {
+		w.relink()
+		return
+	}
+	w.login()
+}
+
+func (s *waManagerSet) loginTarget(account string) *waManager {
+	if account != "" {
+		w := s.manager(account)
+		if w == nil {
+			s.emit(EventError{Type: "error", Network: NetworkWhatsApp, Account: account, Message: fmt.Sprintf("whatsapp account %s is not linked", account)})
+		}
+		return w
+	}
+	if accounts, err := s.store.ListWAAccounts(); err == nil {
+		for _, acc := range accounts {
+			if acc.JID != "" {
+				continue
+			}
+			if w := s.manager(acc.Slug); w != nil && !w.linked() {
+				return w
+			}
+		}
+	}
+	for _, slug := range s.slugs() {
+		if w := s.manager(slug); w != nil && !w.linked() {
+			return w
+		}
+	}
+	for _, slug := range s.slugs() {
+		if w := s.manager(slug); w != nil && w.currentState() == "logged_out" {
+			return w
+		}
+	}
+	return s.reserveManager()
+}
+
+func (s *waManagerSet) reserveManager() *waManager {
+	slug, err := s.store.ReserveWAAccount()
+	if err != nil {
+		s.emit(EventError{Type: "error", Network: NetworkWhatsApp, Message: err.Error()})
+		return nil
+	}
+	return s.addManager(slug, s.container.NewDevice())
+}
+
+func (s *waManagerSet) logout(account string) {
+	if account != "" {
+		w := s.manager(account)
+		if w == nil {
+			s.emit(EventError{Type: "error", Network: NetworkWhatsApp, Account: account, Message: fmt.Sprintf("whatsapp account %s is not linked", account)})
+			return
+		}
+		w.logout()
+		return
+	}
+	for _, slug := range s.slugs() {
+		if w := s.manager(slug); w != nil {
+			w.logout()
+		}
+	}
+}
+
+func (s *waManagerSet) stop() {
+	s.cancel()
+	for _, slug := range s.slugs() {
+		if w := s.manager(slug); w != nil {
+			w.stop()
+		}
+	}
+	if s.container != nil {
+		_ = s.container.Close()
+	}
+}
+
+func newWAManager(parentCtx context.Context, dataDir string, store *Store, batcher *eventBatcher, typing *typingTracker, emit func(any), container *sqlstore.Container, slug string, device *waStore.Device) *waManager {
+	ctx, cancel := context.WithCancel(parentCtx)
 	w := &waManager{
 		ctx:          ctx,
 		cancel:       cancel,
@@ -79,14 +321,13 @@ func newWAManager(parentCtx context.Context, dataDir string, store *Store, batch
 		batcher:      batcher,
 		typing:       typing,
 		emit:         emit,
-		slug:         DefaultWAAccount,
+		slug:         slug,
 		container:    container,
 		state:        "logged_out",
 		groupNames:   make(map[string]string),
 		membersCache: make(map[string]memberCacheEntry),
 	}
-	client := whatsmeow.NewClient(device, waLog.Noop)
-	client.AddEventHandler(w.handleEvent)
+	client := w.newClient(device)
 	w.client = client
 
 	if device.ID != nil {
@@ -101,14 +342,32 @@ func newWAManager(parentCtx context.Context, dataDir string, store *Store, batch
 			defer w.wg.Done()
 			if err := client.Connect(); err != nil && ctx.Err() == nil {
 				w.setState("logged_out", "")
-				w.emit(EventError{Type: "error", Network: NetworkWhatsApp, Message: err.Error()})
+				w.emit(EventError{Type: "error", Network: NetworkWhatsApp, Account: slug, Message: err.Error()})
 			}
 		}()
 	} else {
 		_ = store.SetAccount(NetworkWhatsApp, w.slug, "logged_out", "", "")
 	}
 
-	return w, nil
+	return w
+}
+
+func (w *waManager) newClient(device *waStore.Device) *whatsmeow.Client {
+	client := whatsmeow.NewClient(device, waLog.Noop)
+	client.AddEventHandler(w.handleEvent)
+	return client
+}
+
+func (w *waManager) linked() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.client != nil && w.client.Store != nil && w.client.Store.ID != nil
+}
+
+func (w *waManager) currentState() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.state
 }
 
 func (w *waManager) setState(state, jid string) {
@@ -129,7 +388,7 @@ func (w *waManager) setState(state, jid string) {
 	if w.store != nil {
 		_ = w.store.SetAccount(NetworkWhatsApp, w.slug, state, jid, pushName)
 	}
-	w.emit(EventWAState{Type: "wa_state", State: state, JID: jid})
+	w.emit(EventWAState{Type: "wa_state", Account: w.slug, State: state, JID: jid})
 }
 
 func (w *waManager) emitState() {
@@ -137,7 +396,7 @@ func (w *waManager) emitState() {
 	state := w.state
 	jid := w.jid
 	w.mu.Unlock()
-	w.emit(EventWAState{Type: "wa_state", State: state, JID: jid})
+	w.emit(EventWAState{Type: "wa_state", Account: w.slug, State: state, JID: jid})
 }
 
 func (w *waManager) chatID(jid types.JID) string {
@@ -203,7 +462,7 @@ func (w *waManager) login() {
 			defer w.wg.Done()
 			if err := cli.Connect(); err != nil && w.ctx.Err() == nil {
 				w.setState("logged_out", "")
-				w.emit(EventError{Type: "error", Network: NetworkWhatsApp, Message: err.Error()})
+				w.emit(EventError{Type: "error", Network: NetworkWhatsApp, Account: w.slug, Message: err.Error()})
 			}
 		}()
 		return
@@ -240,14 +499,14 @@ func (w *waManager) login() {
 		if err != nil {
 			if loginCtx.Err() == nil {
 				w.setState("logged_out", "")
-				w.emit(EventError{Type: "error", Network: NetworkWhatsApp, Message: err.Error()})
+				w.emit(EventError{Type: "error", Network: NetworkWhatsApp, Account: w.slug, Message: err.Error()})
 			}
 			return
 		}
 		if err := cli.Connect(); err != nil {
 			if loginCtx.Err() == nil {
 				w.setState("logged_out", "")
-				w.emit(EventError{Type: "error", Network: NetworkWhatsApp, Message: err.Error()})
+				w.emit(EventError{Type: "error", Network: NetworkWhatsApp, Account: w.slug, Message: err.Error()})
 			}
 			return
 		}
@@ -257,42 +516,105 @@ func (w *waManager) login() {
 			}
 			switch {
 			case item.Event == "code":
-				w.emit(EventWAQR{Type: "wa_qr", Code: item.Code})
+				w.emit(EventWAQR{Type: "wa_qr", Account: w.slug, Code: item.Code})
 			case item == whatsmeow.QRChannelSuccess:
-				if cli.Store != nil && cli.Store.ID != nil {
-					w.setState("connected", cli.Store.ID.ToNonAD().String())
-				}
+				w.persistLink(cli)
 				return
 			case item == whatsmeow.QRChannelTimeout:
 				cli.Disconnect()
 				w.setState("logged_out", "")
-				w.emit(EventError{Type: "error", Network: NetworkWhatsApp, Message: "QR pairing timed out"})
+				w.emit(EventError{Type: "error", Network: NetworkWhatsApp, Account: w.slug, Message: "QR pairing timed out"})
 				return
 			case item.Event == "error":
 				cli.Disconnect()
 				w.setState("logged_out", "")
 				if item.Error != nil {
-					w.emit(EventError{Type: "error", Network: NetworkWhatsApp, Message: item.Error.Error()})
+					w.emit(EventError{Type: "error", Network: NetworkWhatsApp, Account: w.slug, Message: item.Error.Error()})
 				}
 				return
 			default:
 				cli.Disconnect()
 				w.setState("logged_out", "")
-				w.emit(EventError{Type: "error", Network: NetworkWhatsApp, Message: fmt.Sprintf("pairing ended: %s", item.Event)})
+				w.emit(EventError{Type: "error", Network: NetworkWhatsApp, Account: w.slug, Message: fmt.Sprintf("pairing ended: %s", item.Event)})
 				return
 			}
 		}
 	}()
 }
 
-func (w *waManager) resetClientLocked() {
-	dev, err := w.container.GetFirstDevice(w.ctx)
-	if err != nil {
+func (w *waManager) persistLink(cli *whatsmeow.Client) {
+	jid := ""
+	pushName := ""
+	if cli != nil && cli.Store != nil && cli.Store.ID != nil {
+		jid = cli.Store.ID.ToNonAD().String()
+		pushName = cli.Store.PushName
+	}
+	if jid == "" {
 		return
 	}
-	cli := whatsmeow.NewClient(dev, waLog.Noop)
-	cli.AddEventHandler(w.handleEvent)
-	w.client = cli
+	if w.store != nil {
+		_ = w.store.SetWAAccountJID(w.slug, jid, pushName)
+		_ = w.store.SetAccount(NetworkWhatsApp, w.slug, "connected", jid, pushName)
+	}
+	w.setState("connected", jid)
+}
+
+func (w *waManager) relink() {
+	w.wg.Add(1)
+	go func() {
+		defer w.wg.Done()
+		w.mu.Lock()
+		if w.stopped {
+			w.mu.Unlock()
+			return
+		}
+		if w.loginCancel != nil {
+			w.loginCancel()
+			w.loginCancel = nil
+		}
+		old := w.client
+		w.mu.Unlock()
+
+		if old != nil {
+			if old.Store != nil && old.Store.ID != nil {
+				if err := old.Logout(w.ctx); err != nil {
+					old.Disconnect()
+					_ = old.Store.Delete(w.ctx)
+				}
+			} else {
+				old.Disconnect()
+			}
+		}
+
+		w.mu.Lock()
+		if w.stopped {
+			w.mu.Unlock()
+			return
+		}
+		w.client = w.newClient(w.container.NewDevice())
+		w.jid = ""
+		w.pushName = ""
+		w.mu.Unlock()
+		w.login()
+	}()
+}
+
+func (w *waManager) deviceLocked() *waStore.Device {
+	if w.jid != "" {
+		devices, err := w.container.GetAllDevices(w.ctx)
+		if err == nil {
+			for _, d := range devices {
+				if d.ID != nil && d.ID.ToNonAD().String() == w.jid {
+					return d
+				}
+			}
+		}
+	}
+	return w.container.NewDevice()
+}
+
+func (w *waManager) resetClientLocked() {
+	w.client = w.newClient(w.deviceLocked())
 }
 
 func (w *waManager) logout() {
@@ -2015,7 +2337,4 @@ func (w *waManager) stop() {
 		cli.Disconnect()
 	}
 	w.wg.Wait()
-	if w.container != nil {
-		_ = w.container.Close()
-	}
 }

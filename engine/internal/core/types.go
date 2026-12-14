@@ -137,6 +137,7 @@ type QueryResponse struct {
 
 type Command struct {
 	Cmd        string `json:"cmd"`
+	Account    string `json:"account,omitempty"`
 	Phone      string `json:"phone,omitempty"`
 	Code       string `json:"code,omitempty"`
 	Password   string `json:"password,omitempty"`
@@ -166,8 +167,9 @@ type Command struct {
 type EventFunc func(jsonPayload []byte)
 
 type EventWAQR struct {
-	Type string `json:"type"`
-	Code string `json:"code"`
+	Type    string `json:"type"`
+	Account string `json:"account"`
+	Code    string `json:"code"`
 }
 
 type EventTGQR struct {
@@ -176,9 +178,10 @@ type EventTGQR struct {
 }
 
 type EventWAState struct {
-	Type  string `json:"type"`
-	State string `json:"state"`
-	JID   string `json:"jid"`
+	Type    string `json:"type"`
+	Account string `json:"account"`
+	State   string `json:"state"`
+	JID     string `json:"jid"`
 }
 
 type EventTGState struct {
@@ -227,6 +230,7 @@ type EventTyping struct {
 type EventError struct {
 	Type    string `json:"type"`
 	Network string `json:"network"`
+	Account string `json:"account,omitempty"`
 	Message string `json:"message"`
 }
 

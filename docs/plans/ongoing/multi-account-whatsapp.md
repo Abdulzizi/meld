@@ -121,8 +121,9 @@ Rejected: keep unscoped `wa:<jid>` for the first account and scope only addition
 - [x] **W2 Store and ids** — `wa_accounts`, id migration, folder remap, legacy normalization, account-aware store APIs.
   - Verify: `cd engine && go test ./...`; a copy of a current alpha DB opens with chats and history intact.
   - Note: automated checks pass; the alpha-DB copy check is still manual. `folders.json` is owned by Rust, not the engine, so its remap moved to W4. Chat account fields are filled in `ListChats`/`GetChat`; the rooms query is `chats`.
-- [ ] **W3 Multi-client manager** — `waManager` holds a client per slug; per-account startup, login/logout, QR, caches; account-tagged ingest.
+- [x] **W3 Multi-client manager** — `waManager` holds a client per slug; per-account startup, login/logout, QR, caches; account-tagged ingest.
   - Verify: Go tests for routing and scoping; manual two-number run in the CLI.
+  - Note: routing, startup matching/adoption, re-link and state isolation are covered by Go tests; the two-number CLI run is still manual. Startup prefers `GetAllDevices` over `GetDevice` because the latter matches the AD JID while `wa_accounts.jid` is non-AD.
 - [ ] **W4 Rust and UI** — account fields through DTOs and events; accounts modal, filter pills, badges, notification labels.
   - Verify: both numbers linked, merged list correct, filters correct, each room sends with its own identity, unlink works per account.
 - [ ] **W5 Docs and hand-off** — `ENGINE.md`, `ARCHITECTURE.md`, `BLUEPRINT.md` Phase 2 checkbox, `ROADMAP.md` status; move this file to `docs/plans/done/` once every criterion passes.

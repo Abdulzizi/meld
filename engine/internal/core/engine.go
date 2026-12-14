@@ -45,7 +45,7 @@ type Engine struct {
 	flight  *downloadFlight
 	onEvent EventFunc
 
-	wa       *waManager
+	wa       *waManagerSet
 	tg       *tgManager
 	waSender NetworkSender
 	tgSender NetworkSender
@@ -85,7 +85,7 @@ func Start(configJSON string, onEvent EventFunc) (*Engine, error) {
 	e.batcher = newEventBatcher(e.emit, 100*time.Millisecond)
 	e.typing = newTypingTracker(e.emit, 6*time.Second)
 
-	wa, err := newWAManager(ctx, cfg.DataDir, store, e.batcher, e.typing, e.emit)
+	wa, err := newWAManagerSet(ctx, cfg.DataDir, store, e.batcher, e.typing, e.emit)
 	if err != nil {
 		e.batcher.stop()
 		e.typing.stop()
@@ -96,7 +96,6 @@ func Start(configJSON string, onEvent EventFunc) (*Engine, error) {
 	tg := newTGManager(ctx, cfg.DataDir, cfg.TgAPIID, cfg.TgAPIHash, store, e.batcher, e.typing, e.emit)
 	e.wa = wa
 	e.tg = tg
-	e.waSender = wa
 	e.tgSender = tg
 	return e, nil
 }
@@ -136,31 +135,43 @@ func (e *Engine) emit(v any) {
 	e.onEvent(data)
 }
 
-func (e *Engine) senderFor(network string) (NetworkSender, error) {
-	switch network {
+func (e *Engine) senderFor(parsed ParsedChatID) (NetworkSender, error) {
+	switch parsed.Network {
 	case NetworkWhatsApp:
-		if e.waSender == nil {
+		if e.waSender != nil {
+			return e.waSender, nil
+		}
+		if e.wa == nil {
 			return nil, errors.New("whatsapp sender unavailable")
 		}
-		return e.waSender, nil
+		return e.wa.sender(parsed.WAAccount)
 	case NetworkTelegram:
 		if e.tgSender == nil {
 			return nil, errors.New("telegram sender unavailable")
 		}
 		return e.tgSender, nil
 	default:
-		return nil, fmt.Errorf("unknown network: %s", network)
+		return nil, fmt.Errorf("unknown network: %s", parsed.Network)
 	}
 }
 
-func (e *Engine) selfIdentity(network string) (string, string) {
-	if network == NetworkWhatsApp && e.wa != nil {
-		a := e.wa.accountInfo()
+func (e *Engine) selfIdentity(parsed ParsedChatID) (string, string) {
+	switch parsed.Network {
+	case NetworkWhatsApp:
+		if e.wa == nil {
+			return "", ""
+		}
+		w, err := e.wa.forAccount(parsed.WAAccount)
+		if err != nil {
+			return "", ""
+		}
+		a := w.accountInfo()
 		return a.ID, a.Name
-	}
-	if network == NetworkTelegram && e.tg != nil {
-		a := e.tg.accountInfo()
-		return a.ID, a.Name
+	case NetworkTelegram:
+		if e.tg != nil {
+			a := e.tg.accountInfo()
+			return a.ID, a.Name
+		}
 	}
 	return "", ""
 }
@@ -181,11 +192,11 @@ func (e *Engine) Command(commandJSON string) error {
 	switch cmd.Cmd {
 	case "wa_login":
 		if e.wa != nil {
-			e.wa.login()
+			e.wa.login(cmd.Account)
 		}
 	case "wa_logout":
 		if e.wa != nil {
-			e.wa.logout()
+			e.wa.logout(cmd.Account)
 		}
 	case "tg_login":
 		if e.tg != nil {
@@ -209,7 +220,7 @@ func (e *Engine) Command(commandJSON string) error {
 		}
 	case "status":
 		if e.wa != nil {
-			e.wa.emitState()
+			e.wa.emitStates()
 		}
 		if e.tg != nil {
 			e.tg.emitState()
@@ -265,7 +276,7 @@ func (e *Engine) dispatchAsync(chatID string, fn func(NetworkSender) error) erro
 	if err != nil {
 		return err
 	}
-	sender, err := e.senderFor(parsed.Network)
+	sender, err := e.senderFor(parsed)
 	if err != nil {
 		return err
 	}
@@ -273,7 +284,7 @@ func (e *Engine) dispatchAsync(chatID string, fn func(NetworkSender) error) erro
 	go func() {
 		defer e.wg.Done()
 		if err := fn(sender); err != nil && e.ctx.Err() == nil {
-			e.emit(EventError{Type: "error", Network: parsed.Network, Message: err.Error()})
+			e.emit(EventError{Type: "error", Network: parsed.Network, Account: parsed.WAAccount, Message: err.Error()})
 		}
 	}()
 	return nil
@@ -299,12 +310,12 @@ func (e *Engine) handleSendCommand(cmd Command) error {
 	if parsed.Network == NetworkTelegram && cmd.LegacyTGAccessHash != 0 {
 		_ = e.store.UpsertTGPeer(parsed.TGKind, parsed.TGPeerID, cmd.LegacyTGAccessHash, "", 0, 0, false)
 	}
-	sender, err := e.senderFor(parsed.Network)
+	sender, err := e.senderFor(parsed)
 	if err != nil {
 		return err
 	}
 
-	selfID, selfName := e.selfIdentity(parsed.Network)
+	selfID, selfName := e.selfIdentity(parsed)
 	pendingID := "pending:" + cmd.ClientID
 	pl := sendPayload{
 		Kind:     "text",
@@ -336,7 +347,7 @@ func (e *Engine) handleSendCommand(cmd Command) error {
 	e.batcher.markMessage(parsed.Raw, pendingID)
 	e.batcher.markChat(parsed.Raw)
 
-	e.launchSend(sender, parsed.Network, parsed.Raw, cmd.ClientID, pl)
+	e.launchSend(sender, parsed, cmd.ClientID, pl)
 	return nil
 }
 
@@ -345,7 +356,7 @@ func (e *Engine) handleSendMediaCommand(cmd Command) error {
 	if err != nil {
 		return err
 	}
-	sender, err := e.senderFor(parsed.Network)
+	sender, err := e.senderFor(parsed)
 	if err != nil {
 		return err
 	}
@@ -356,7 +367,7 @@ func (e *Engine) handleSendMediaCommand(cmd Command) error {
 		size = info.Size()
 	}
 
-	selfID, selfName := e.selfIdentity(parsed.Network)
+	selfID, selfName := e.selfIdentity(parsed)
 	pendingID := "pending:" + cmd.ClientID
 	pl := sendPayload{
 		Kind:       "media",
@@ -397,7 +408,7 @@ func (e *Engine) handleSendMediaCommand(cmd Command) error {
 	e.batcher.markMessage(parsed.Raw, pendingID)
 	e.batcher.markChat(parsed.Raw)
 
-	e.launchSend(sender, parsed.Network, parsed.Raw, cmd.ClientID, pl)
+	e.launchSend(sender, parsed, cmd.ClientID, pl)
 	return nil
 }
 
@@ -406,7 +417,7 @@ func (e *Engine) handleRetryCommand(cmd Command) error {
 	if err != nil {
 		return err
 	}
-	sender, err := e.senderFor(parsed.Network)
+	sender, err := e.senderFor(parsed)
 	if err != nil {
 		return err
 	}
@@ -435,11 +446,11 @@ func (e *Engine) handleRetryCommand(cmd Command) error {
 		return err
 	}
 	e.batcher.markMessage(parsed.Raw, id)
-	e.launchSend(sender, parsed.Network, parsed.Raw, cmd.ClientID, pl)
+	e.launchSend(sender, parsed, cmd.ClientID, pl)
 	return nil
 }
 
-func (e *Engine) launchSend(sender NetworkSender, network, chatID, clientID string, pl sendPayload) {
+func (e *Engine) launchSend(sender NetworkSender, parsed ParsedChatID, clientID string, pl sendPayload) {
 	e.wg.Add(1)
 	go func() {
 		defer e.wg.Done()
@@ -449,30 +460,30 @@ func (e *Engine) launchSend(sender NetworkSender, network, chatID, clientID stri
 		var err error
 
 		if pl.Kind == "media" {
-			realID, tsMS, sortOrder, cachedPath, err = sender.SendMedia(chatID, pl.Path, pl.Mime, pl.Caption, pl.Voice, pl.DurationMS, pl.ReplyTo, clientID)
+			realID, tsMS, sortOrder, cachedPath, err = sender.SendMedia(parsed.Raw, pl.Path, pl.Mime, pl.Caption, pl.Voice, pl.DurationMS, pl.ReplyTo, clientID)
 		} else {
-			realID, tsMS, sortOrder, err = sender.SendText(chatID, pl.Text, pl.ReplyTo, clientID, pl.Mentions)
+			realID, tsMS, sortOrder, err = sender.SendText(parsed.Raw, pl.Text, pl.ReplyTo, clientID, pl.Mentions)
 		}
 
 		if err != nil {
-			id, ferr := e.store.MarkPendingFailed(chatID, clientID, err.Error())
+			id, ferr := e.store.MarkPendingFailed(parsed.Raw, clientID, err.Error())
 			if ferr == nil && id != "" {
-				e.batcher.markMessage(chatID, id)
-				e.batcher.markChat(chatID)
+				e.batcher.markMessage(parsed.Raw, id)
+				e.batcher.markChat(parsed.Raw)
 			}
 			if e.ctx.Err() == nil {
-				e.emit(EventError{Type: "error", Network: network, Message: err.Error()})
+				e.emit(EventError{Type: "error", Network: parsed.Network, Account: parsed.WAAccount, Message: err.Error()})
 			}
 			return
 		}
 
-		finalID, perr := e.store.PromotePendingMessage(chatID, clientID, realID, tsMS, sortOrder)
+		finalID, perr := e.store.PromotePendingMessage(parsed.Raw, clientID, realID, tsMS, sortOrder)
 		if perr == nil {
 			if cachedPath != "" {
-				_ = e.store.SaveMessageMediaCache(chatID, finalID, false, cachedPath, pl.Mime)
+				_ = e.store.SaveMessageMediaCache(parsed.Raw, finalID, false, cachedPath, pl.Mime)
 			}
-			e.batcher.markMessage(chatID, finalID)
-			e.batcher.markChat(chatID)
+			e.batcher.markMessage(parsed.Raw, finalID)
+			e.batcher.markChat(parsed.Raw)
 		}
 	}()
 }

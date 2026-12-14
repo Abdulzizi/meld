@@ -175,8 +175,15 @@ func (e *Engine) Query(queryJSON string) (res string) {
 
 	switch q.Q {
 	case "accounts":
-		if e.wa != nil && e.tg != nil {
-			return encodeQueryOK([]AccountInfo{e.wa.accountInfo(), e.tg.accountInfo()})
+		if e.wa != nil || e.tg != nil {
+			infos := make([]AccountInfo, 0, 2)
+			if e.wa != nil {
+				infos = append(infos, e.wa.accountInfos()...)
+			}
+			if e.tg != nil {
+				infos = append(infos, e.tg.accountInfo())
+			}
+			return encodeQueryOK(infos)
 		}
 		accts, err := e.store.ListAccounts()
 		if err != nil {
@@ -218,10 +225,11 @@ func (e *Engine) Query(queryJSON string) (res string) {
 			}
 			members, err = e.tg.chatMembers(parsed.Raw, q.Limit)
 		case NetworkWhatsApp:
-			if e.wa == nil {
-				return encodeQueryError("whatsapp not initialized")
+			w, werr := e.waAccount(parsed)
+			if werr != nil {
+				return encodeQueryError(werr.Error())
 			}
-			members, err = e.wa.chatMembers(parsed.Raw, q.Limit)
+			members, err = w.chatMembers(parsed.Raw, q.Limit)
 		default:
 			return encodeQueryError("unsupported network")
 		}
@@ -298,6 +306,13 @@ func (e *Engine) Query(queryJSON string) (res string) {
 	}
 }
 
+func (e *Engine) waAccount(parsed ParsedChatID) (*waManager, error) {
+	if e.wa == nil {
+		return nil, errors.New("whatsapp not initialized")
+	}
+	return e.wa.forAccount(parsed.WAAccount)
+}
+
 func (e *Engine) queryMedia(parsed ParsedChatID, msgID string, thumbnail bool) (string, string, error) {
 	key := fmt.Sprintf("media:%s:%s:%v", parsed.Raw, msgID, thumbnail)
 	return e.flight.do(key, func() (string, string, error) {
@@ -320,10 +335,11 @@ func (e *Engine) queryMedia(parsed ParsedChatID, msgID string, thumbnail bool) (
 		}
 		switch parsed.Network {
 		case NetworkWhatsApp:
-			if e.wa == nil {
-				return "", "", errors.New("whatsapp not initialized")
+			w, werr := e.waAccount(parsed)
+			if werr != nil {
+				return "", "", werr
 			}
-			return e.wa.downloadMedia(parsed.Raw, msgID, thumbnail)
+			return w.downloadMedia(parsed.Raw, msgID, thumbnail)
 		case NetworkTelegram:
 			if e.tg == nil {
 				return "", "", errors.New("telegram not initialized")
@@ -349,10 +365,11 @@ func (e *Engine) queryAvatar(parsed ParsedChatID) (string, string, error) {
 		}
 		switch parsed.Network {
 		case NetworkWhatsApp:
-			if e.wa == nil {
-				return "", "", errors.New("whatsapp not initialized")
+			w, werr := e.waAccount(parsed)
+			if werr != nil {
+				return "", "", werr
 			}
-			return e.wa.downloadAvatar(parsed.Raw)
+			return w.downloadAvatar(parsed.Raw)
 		case NetworkTelegram:
 			if e.tg == nil {
 				return "", "", errors.New("telegram not initialized")
