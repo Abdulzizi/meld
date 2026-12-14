@@ -14,7 +14,7 @@ Rules for every package: minimal surgical diff · no code comments · Convention
 - **macOS alpha release:** `.github/workflows/release.yml` is committed, but no `v*` tag has been pushed and no GitHub release exists yet.
 - **Android:** deferred past the macOS alpha (needs a foreground service for background receive). The generated scaffold was removed from the repo and is regenerable with `tauri android init`.
 - **Multi-account WhatsApp:** implemented in the engine, Rust, and UI (W1-W5); two-number manual verification and the alpha-DB copy check remain; plan: [multi-account-whatsapp.md](./plans/ongoing/multi-account-whatsapp.md).
-- **Foundation hardening:** done (2026-12-14); versioned schema with backups, 2 GiB media cap with Clear cache, offline send queue with stable network ids, rotating logs + diagnostics export, blocking startup-error screen, anchored search jump, hidden dead thread/channel UI; manual two-account/real-media checks remain; plan: [foundation-hardening.md](./plans/done/foundation-hardening.md).
+- **Foundation hardening:** done (2026-12-14); versioned schema with backups, 2 GiB media cap with Clear cache, offline send queue with stable network ids, rotating logs + diagnostics export, blocking startup-error screen, anchored search jump, hidden dead thread/channel UI; manual alpha-DB, oversized-media, offline, and visual checks remain; plan: [foundation-hardening.md](./plans/done/foundation-hardening.md).
 - **Quiet chat peek (incognito read):** active under the Phase 2 override granted 2026-12-14; `peek_room` and the Option+click card landed, live receipt checks remain; plan: [chat-peek.md](./plans/ongoing/chat-peek.md).
 - **Phase 2** stays deferred except for approved plans (see the end of this file).
 
