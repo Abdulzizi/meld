@@ -105,10 +105,11 @@ Rejected: keep growing the newest-message window until a search hit appears. It 
   - Note: existing dev data under `org.meld.android` must be moved manually; no released users exist yet.
   - Note: the stray binary was already gone; `/engine/waspike` is now ignored so a rebuild cannot commit it. `vue-tsc` and `cargo test` pass; the app-launch data-path check stays manual. Data paths in `docs/ARCHITECTURE.md` and `README.md` were updated with the id.
 
-- [ ] **P2 Schema versioning and backups** — `user_version`, additive columns, backup, integrity, tests.
+- [x] **P2 Schema versioning and backups** — `user_version`, additive columns, backup, integrity, tests.
   - Files: `engine/internal/core/store.go`, `engine/internal/core/store_test.go`.
   - Verify: `cd engine && go test ./...`.
   - Exit: a version-0 database opens as version 1 with a backup; a newer version and a corrupt database fail loudly.
+  - Note: `quick_check` runs before any schema work, the backup is `VACUUM INTO backups/meld-v<from>-<utc>.db` pruned to three, and `ensureColumns` adds only missing columns for `chats` and `messages`. Tests cover fresh, legacy upgrade with data preserved, newer version refused, corrupt file refused, and backup pruning. Opening a real alpha `meld.db` copy stays manual.
 
 - [ ] **P3 Media cache cap** — prune, clear, size info, fetch cap.
   - Files: `engine/internal/core/store.go`, `engine/internal/core/engine.go`, `src-tauri/src/commands/mod.rs`, `src-tauri/src/lib.rs`, `src/lib/ipc.ts`, `src/components/SettingsModal.vue`, `src/components/MediaMessage.vue`, `src/components/MediaLightbox.vue`, `docs/ARCHITECTURE.md`.

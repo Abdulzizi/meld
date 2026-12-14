@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -71,8 +72,18 @@ type Store struct {
 	writeMu sync.Mutex
 }
 
+const schemaVersion = 1
+
+const backupKeep = 3
+
 func OpenStore(dataDir string) (*Store, error) {
 	dbPath := filepath.Join(dataDir, "meld.db")
+	existed := false
+	if _, err := os.Stat(dbPath); err == nil {
+		existed = true
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("stat meld.db: %w", err)
+	}
 	dsn := fmt.Sprintf(
 		"file:%s?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(1)",
 		filepath.ToSlash(dbPath),
@@ -85,11 +96,112 @@ func OpenStore(dataDir string) (*Store, error) {
 	db.SetMaxIdleConns(4)
 
 	s := &Store{db: db}
+	if err := s.checkIntegrity(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	version, err := s.userVersion()
+	if err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if version > schemaVersion {
+		_ = db.Close()
+		return nil, fmt.Errorf("meld.db: database was created by a newer Meld (schema %d, this build supports %d)", version, schemaVersion)
+	}
+	if existed && version < schemaVersion {
+		if err := s.backup(dataDir, version); err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("back up meld.db before upgrade: %w", err)
+		}
+	}
 	if err := s.init(); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
+	if err := s.setUserVersion(schemaVersion); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	return s, nil
+}
+
+func (s *Store) checkIntegrity() error {
+	rows, err := s.db.Query(`PRAGMA quick_check`)
+	if err != nil {
+		return fmt.Errorf("check meld.db integrity: %w", err)
+	}
+	defer rows.Close()
+	var problems []string
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			return fmt.Errorf("check meld.db integrity: %w", err)
+		}
+		if line != "ok" {
+			problems = append(problems, line)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("check meld.db integrity: %w", err)
+	}
+	if len(problems) > 0 {
+		return fmt.Errorf("meld.db is corrupt: %s", strings.Join(problems, "; "))
+	}
+	return nil
+}
+
+func (s *Store) userVersion() (int, error) {
+	var version int
+	if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
+		return 0, fmt.Errorf("read meld.db schema version: %w", err)
+	}
+	return version, nil
+}
+
+func (s *Store) setUserVersion(version int) error {
+	if _, err := s.db.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, version)); err != nil {
+		return fmt.Errorf("write meld.db schema version: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) backup(dataDir string, fromVersion int) error {
+	dir := filepath.Join(dataDir, "backups")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	stamp := time.Now().UTC().Format("20060102T150405.000000000Z")
+	target := filepath.Join(dir, fmt.Sprintf("meld-v%d-%s.db", fromVersion, stamp))
+	if _, err := s.db.Exec(`VACUUM INTO ?`, target); err != nil {
+		return err
+	}
+	return pruneBackups(dir)
+}
+
+func pruneBackups(dir string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	var names []string
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasPrefix(name, "meld-v") || !strings.HasSuffix(name, ".db") {
+			continue
+		}
+		names = append(names, name)
+	}
+	sort.Sort(sort.Reverse(sort.StringSlice(names)))
+	if len(names) <= backupKeep {
+		return nil
+	}
+	for _, name := range names[backupKeep:] {
+		if err := os.Remove(filepath.Join(dir, name)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 const accountsTableSQL = `CREATE TABLE IF NOT EXISTS accounts (
@@ -136,7 +248,6 @@ func (s *Store) init() error {
 			read_inbox_max_id INTEGER NOT NULL DEFAULT 0,
 			read_outbox_max_id INTEGER NOT NULL DEFAULT 0
 		)`,
-		`CREATE INDEX IF NOT EXISTS idx_chats_sort ON chats(is_pinned DESC, last_ts DESC, id ASC)`,
 		`CREATE TABLE IF NOT EXISTS messages (
 			chat_id TEXT NOT NULL,
 			id TEXT NOT NULL,
@@ -161,8 +272,6 @@ func (s *Store) init() error {
 			send_payload TEXT NOT NULL DEFAULT '',
 			PRIMARY KEY (chat_id, id)
 		)`,
-		`CREATE INDEX IF NOT EXISTS idx_messages_chat_ts ON messages(chat_id, ts DESC, sort_order DESC, id DESC)`,
-		`CREATE INDEX IF NOT EXISTS idx_messages_client_id ON messages(chat_id, client_id) WHERE client_id != ''`,
 		`CREATE TABLE IF NOT EXISTS reactions (
 			chat_id TEXT NOT NULL,
 			message_id TEXT NOT NULL,
@@ -172,7 +281,6 @@ func (s *Store) init() error {
 			count INTEGER NOT NULL DEFAULT 1,
 			PRIMARY KEY (chat_id, message_id, sender_id, key)
 		)`,
-		`CREATE INDEX IF NOT EXISTS idx_reactions_msg ON reactions(chat_id, message_id)`,
 		`CREATE TABLE IF NOT EXISTS tg_peers (
 			kind TEXT NOT NULL,
 			peer_id INTEGER NOT NULL,
@@ -206,6 +314,22 @@ func (s *Store) init() error {
 			return fmt.Errorf("init meld.db (%s): %w", stmt, err)
 		}
 	}
+	if err := s.ensureColumns("chats", chatColumns); err != nil {
+		return fmt.Errorf("init meld.db (chats columns): %w", err)
+	}
+	if err := s.ensureColumns("messages", messageColumns); err != nil {
+		return fmt.Errorf("init meld.db (messages columns): %w", err)
+	}
+	for _, stmt := range []string{
+		`CREATE INDEX IF NOT EXISTS idx_chats_sort ON chats(is_pinned DESC, last_ts DESC, id ASC)`,
+		`CREATE INDEX IF NOT EXISTS idx_messages_chat_ts ON messages(chat_id, ts DESC, sort_order DESC, id DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_messages_client_id ON messages(chat_id, client_id) WHERE client_id != ''`,
+		`CREATE INDEX IF NOT EXISTS idx_reactions_msg ON reactions(chat_id, message_id)`,
+	} {
+		if _, err := s.db.Exec(stmt); err != nil {
+			return fmt.Errorf("init meld.db (%s): %w", stmt, err)
+		}
+	}
 	if err := s.ensureAccountsSchema(); err != nil {
 		return fmt.Errorf("init meld.db (accounts): %w", err)
 	}
@@ -219,6 +343,88 @@ func (s *Store) init() error {
 	}
 	if err := s.migrateLegacyWA(); err != nil {
 		return fmt.Errorf("migrate legacy whatsapp ids: %w", err)
+	}
+	return nil
+}
+
+type columnDef struct {
+	name string
+	def  string
+}
+
+var chatColumns = []columnDef{
+	{"network", "TEXT NOT NULL DEFAULT ''"},
+	{"name", "TEXT NOT NULL DEFAULT ''"},
+	{"is_group", "INTEGER NOT NULL DEFAULT 0"},
+	{"has_avatar", "INTEGER NOT NULL DEFAULT 0"},
+	{"avatar_path", "TEXT NOT NULL DEFAULT ''"},
+	{"avatar_mime", "TEXT NOT NULL DEFAULT ''"},
+	{"avatar_photo_id", "TEXT NOT NULL DEFAULT ''"},
+	{"is_pinned", "INTEGER NOT NULL DEFAULT 0"},
+	{"is_archived", "INTEGER NOT NULL DEFAULT 0"},
+	{"is_muted", "INTEGER NOT NULL DEFAULT 0"},
+	{"unread_count", "INTEGER NOT NULL DEFAULT 0"},
+	{"mention_count", "INTEGER NOT NULL DEFAULT 0"},
+	{"last_preview", "TEXT NOT NULL DEFAULT ''"},
+	{"last_ts", "INTEGER NOT NULL DEFAULT 0"},
+	{"last_message_id", "TEXT NOT NULL DEFAULT ''"},
+	{"last_read_ts", "INTEGER NOT NULL DEFAULT 0"},
+	{"last_read_id", "TEXT NOT NULL DEFAULT ''"},
+	{"read_inbox_max_id", "INTEGER NOT NULL DEFAULT 0"},
+	{"read_outbox_max_id", "INTEGER NOT NULL DEFAULT 0"},
+}
+
+var messageColumns = []columnDef{
+	{"sender_id", "TEXT NOT NULL DEFAULT ''"},
+	{"sender_name", "TEXT NOT NULL DEFAULT ''"},
+	{"from_me", "INTEGER NOT NULL DEFAULT 0"},
+	{"ts", "INTEGER NOT NULL DEFAULT 0"},
+	{"sort_order", "INTEGER NOT NULL DEFAULT 0"},
+	{"kind", "TEXT NOT NULL DEFAULT 'text'"},
+	{"text", "TEXT NOT NULL DEFAULT ''"},
+	{"media_json", "TEXT NOT NULL DEFAULT ''"},
+	{"media_meta", "BLOB"},
+	{"media_path", "TEXT NOT NULL DEFAULT ''"},
+	{"media_mime", "TEXT NOT NULL DEFAULT ''"},
+	{"thumb_path", "TEXT NOT NULL DEFAULT ''"},
+	{"thumb_mime", "TEXT NOT NULL DEFAULT ''"},
+	{"reply_to_json", "TEXT NOT NULL DEFAULT ''"},
+	{"edited", "INTEGER NOT NULL DEFAULT 0"},
+	{"status", "TEXT NOT NULL DEFAULT ''"},
+	{"error", "TEXT NOT NULL DEFAULT ''"},
+	{"client_id", "TEXT NOT NULL DEFAULT ''"},
+	{"send_payload", "TEXT NOT NULL DEFAULT ''"},
+}
+
+func (s *Store) ensureColumns(table string, cols []columnDef) error {
+	rows, err := s.db.Query(fmt.Sprintf(`PRAGMA table_info(%s)`, table))
+	if err != nil {
+		return err
+	}
+	existing := map[string]bool{}
+	for rows.Next() {
+		var cid, notNull, pk int
+		var name, colType string
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		existing[name] = true
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, col := range cols {
+		if existing[col.name] {
+			continue
+		}
+		if _, err := s.db.Exec(fmt.Sprintf(`ALTER TABLE %s ADD COLUMN %s %s`, table, col.name, col.def)); err != nil {
+			return fmt.Errorf("add %s.%s: %w", table, col.name, err)
+		}
 	}
 	return nil
 }

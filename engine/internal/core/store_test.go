@@ -3,8 +3,11 @@ package core
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 
@@ -599,5 +602,159 @@ func TestStoreMigratesLegacyWhatsAppIDs(t *testing.T) {
 	}
 	if waAccounts, err := st2.ListWAAccounts(); err != nil || len(waAccounts) != 1 {
 		t.Fatalf("wa accounts after reopen = %+v (err=%v)", waAccounts, err)
+	}
+}
+
+func TestStoreFreshDatabaseIsVersioned(t *testing.T) {
+	dir := t.TempDir()
+	st, err := OpenStore(dir)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+	version, err := st.userVersion()
+	if err != nil || version != schemaVersion {
+		t.Fatalf("user_version = %d (err=%v), want %d", version, err, schemaVersion)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "backups")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("fresh database created a backup directory (err=%v)", err)
+	}
+}
+
+func TestStoreUpgradesLegacySchemaWithBackup(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "meld.db")
+	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(dbPath))
+	if err != nil {
+		t.Fatalf("open legacy db: %v", err)
+	}
+	for _, stmt := range []string{
+		`CREATE TABLE chats (
+			id TEXT PRIMARY KEY,
+			network TEXT NOT NULL,
+			name TEXT NOT NULL DEFAULT ''
+		)`,
+		`INSERT INTO chats (id, network, name) VALUES ('wa:wa1:15551234567@s.whatsapp.net', 'whatsapp', 'Alice')`,
+		`CREATE TABLE messages (
+			chat_id TEXT NOT NULL,
+			id TEXT NOT NULL,
+			text TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (chat_id, id)
+		)`,
+		`INSERT INTO messages (chat_id, id, text) VALUES ('wa:wa1:15551234567@s.whatsapp.net', 'm1', 'hello')`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatalf("legacy fixture (%s): %v", stmt, err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("close legacy db: %v", err)
+	}
+
+	st, err := OpenStore(dir)
+	if err != nil {
+		t.Fatalf("upgrade legacy store: %v", err)
+	}
+	defer st.Close()
+	version, err := st.userVersion()
+	if err != nil || version != schemaVersion {
+		t.Fatalf("user_version = %d (err=%v), want %d", version, err, schemaVersion)
+	}
+	for table, cols := range map[string][]columnDef{"chats": chatColumns, "messages": messageColumns} {
+		rows, err := st.db.Query(fmt.Sprintf(`PRAGMA table_info(%s)`, table))
+		if err != nil {
+			t.Fatalf("table_info(%s): %v", table, err)
+		}
+		have := map[string]bool{}
+		for rows.Next() {
+			var cid, notNull, pk int
+			var name, colType string
+			var dflt sql.NullString
+			if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
+				t.Fatalf("scan table_info(%s): %v", table, err)
+			}
+			have[name] = true
+		}
+		_ = rows.Close()
+		for _, col := range cols {
+			if !have[col.name] {
+				t.Fatalf("%s is missing column %s after upgrade", table, col.name)
+			}
+		}
+	}
+	chats, err := st.ListChats()
+	if err != nil || len(chats) != 1 || chats[0].Name != "Alice" {
+		t.Fatalf("chats after upgrade = %+v (err=%v)", chats, err)
+	}
+	backups, err := os.ReadDir(filepath.Join(dir, "backups"))
+	if err != nil {
+		t.Fatalf("read backups: %v", err)
+	}
+	if len(backups) != 1 || !strings.HasPrefix(backups[0].Name(), "meld-v0-") || !strings.HasSuffix(backups[0].Name(), ".db") {
+		t.Fatalf("backups = %+v, want one meld-v0-*.db", backups)
+	}
+}
+
+func TestStoreRefusesNewerSchema(t *testing.T) {
+	dir := t.TempDir()
+	st, err := OpenStore(dir)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	if err := st.setUserVersion(schemaVersion + 1); err != nil {
+		t.Fatalf("set newer version: %v", err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatalf("close store: %v", err)
+	}
+	if _, err := OpenStore(dir); err == nil || !strings.Contains(err.Error(), "newer Meld") {
+		t.Fatalf("open newer schema error = %v, want newer Meld", err)
+	}
+}
+
+func TestStoreRejectsCorruptDatabase(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "meld.db"), []byte("this is not sqlite"), 0o600); err != nil {
+		t.Fatalf("write corrupt db: %v", err)
+	}
+	if _, err := OpenStore(dir); err == nil {
+		t.Fatal("corrupt database opened without an error")
+	}
+}
+
+func TestStorePrunesBackups(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "backups")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatalf("mkdir backups: %v", err)
+	}
+	for i := 0; i < 5; i++ {
+		name := fmt.Sprintf("meld-v0-2026010%dT120000.000000000Z.db", i+1)
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600); err != nil {
+			t.Fatalf("write backup %d: %v", i, err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "keep.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatalf("write stray file: %v", err)
+	}
+	if err := pruneBackups(dir); err != nil {
+		t.Fatalf("prune backups: %v", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("read backups: %v", err)
+	}
+	var kept []string
+	for _, entry := range entries {
+		kept = append(kept, entry.Name())
+	}
+	sort.Strings(kept)
+	want := []string{
+		"keep.txt",
+		"meld-v0-20260103T120000.000000000Z.db",
+		"meld-v0-20260104T120000.000000000Z.db",
+		"meld-v0-20260105T120000.000000000Z.db",
+	}
+	if strings.Join(kept, ",") != strings.Join(want, ",") {
+		t.Fatalf("kept = %v, want %v", kept, want)
 	}
 }
