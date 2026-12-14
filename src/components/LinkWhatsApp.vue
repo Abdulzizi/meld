@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { encode } from "uqr";
 import { HugeiconsIcon } from "@hugeicons/vue";
 import AlertCircleIcon from "@hugeicons/core-free-icons/AlertCircleIcon";
 import CheckmarkCircle02Icon from "@hugeicons/core-free-icons/CheckmarkCircle02Icon";
 import QrCodeIcon from "@hugeicons/core-free-icons/QrCodeIcon";
 import RefreshIcon from "@hugeicons/core-free-icons/RefreshIcon";
+import QrCode from "@/components/QrCode.vue";
 import { Button } from "@/components/ui/button";
 import type { EngineConnectionState } from "@/lib/ipc";
 
@@ -22,33 +22,6 @@ const emit = defineEmits<{
   (e: "start"): void;
   (e: "cancel"): void;
 }>();
-
-const qrVector = computed<{ size: number; path: string } | null>(() => {
-  if (!props.qrCode) return null;
-  try {
-    const encoded = encode(props.qrCode, { border: 2, ecc: "M" });
-    const parts: string[] = [];
-    for (let y = 0; y < encoded.size; y += 1) {
-      const row = encoded.data[y];
-      if (!row) continue;
-      let x = 0;
-      while (x < encoded.size) {
-        if (!row[x]) {
-          x += 1;
-          continue;
-        }
-        const start = x;
-        while (x < encoded.size && row[x]) {
-          x += 1;
-        }
-        parts.push(`M${start} ${y}h${x - start}v1h-${x - start}z`);
-      }
-    }
-    return { size: encoded.size, path: parts.join("") };
-  } catch {
-    return null;
-  }
-});
 
 const accountSummary = computed(() => {
   const name = props.accountName?.trim();
@@ -101,21 +74,13 @@ const accountSummary = computed(() => {
       v-else-if="state === 'pairing'"
       class="flex flex-col items-center gap-3 text-center"
     >
-      <template v-if="qrVector">
-        <div class="rounded-[12px] border border-border bg-white p-3">
-          <svg
-            :viewBox="`0 0 ${qrVector.size} ${qrVector.size}`"
-            width="184"
-            height="184"
-            role="img"
-            aria-label="WhatsApp pairing QR code"
-            shape-rendering="crispEdges"
-            class="block h-[184px] w-[184px]"
-          >
-            <rect width="100%" height="100%" fill="#ffffff" />
-            <path :d="qrVector.path" fill="#111111" />
-          </svg>
-        </div>
+      <template v-if="qrCode">
+        <QrCode
+          :value="qrCode"
+          :size="184"
+          ecc="M"
+          label="WhatsApp pairing QR code"
+        />
         <div class="space-y-1">
           <p class="text-[0.8125rem] font-medium leading-[1.4] text-foreground">
             Open WhatsApp &gt; Linked devices &gt; Link a device
