@@ -1,0 +1,43 @@
+name: Feature request
+description: Suggest an improvement that fits Meld's scope.
+title: "[feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check [BLUEPRINT.md](https://github.com/Abdulzizi/meld/blob/main/BLUEPRINT.md) and [docs/ROADMAP.md](https://github.com/Abdulzizi/meld/blob/main/docs/ROADMAP.md) first. Phase 2 items (multi-account, calls, stickers, polls, AI features, Discord) are intentionally deferred.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does this solve?
+      description: Describe the workflow that is painful today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: dropdown
+    id: phase
+    attributes:
+      label: Which scope does this belong to?
+      options:
+        - Phase 1 (WhatsApp/Telegram parity on macOS)
+        - Post-alpha Android
+        - Phase 2 / not sure
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues and the roadmap.
+          required: true

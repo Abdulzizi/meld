@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security report
+    url: https://github.com/Abdulzizi/meld/security/advisories/new
+    about: Report vulnerabilities privately. Never open a public issue for a security problem.
+  - name: Roadmap and known gaps
+    url: https://github.com/Abdulzizi/meld/blob/main/docs/ROADMAP.md
+    about: Check what is planned or still stubbed before filing a feature request.
+  - name: Build and install help
+    url: https://github.com/Abdulzizi/meld#troubleshooting
+    about: Gatekeeper, Telegram credentials, and source-build questions.

@@ -11,14 +11,21 @@ meld/
 ├── DESIGN.md                  visual & interaction specification
 ├── LICENSE                    MIT
 ├── README.md
+├── SECURITY.md                vulnerability disclosure and known limitations
 ├── .github/
+│   ├── ISSUE_TEMPLATE/        bug report / feature request forms
+│   ├── pull_request_template.md
 │   └── workflows/
+│       ├── ci.yml             Go tests, cargo check, and Vue typecheck on pushes/PRs
 │       └── release.yml        macOS alpha .dmg build & GitHub prerelease workflow
 ├── docs/
 │   ├── ARCHITECTURE.md        this file
 │   ├── ENGINE.md              C ABI, queries, commands, events, sync/storage rules
+│   ├── RELEASING.md           maintainer release checklist (secrets, tags, verification)
 │   ├── RESEARCH.md            pinned library/toolchain versions + verified facts
 │   └── ROADMAP.md             batches, packages, gates
+├── design/
+│   └── meld-hero.figcraft     FigCraft source for the README hero (export: docs/assets/hero.png)
 ├── package.json               Vue 3 + Vite + Tauri CLI (pnpm)
 ├── vite.config.ts
 ├── index.html
