@@ -167,6 +167,16 @@ func (s *Store) setUserVersion(version int) error {
 	return nil
 }
 
+func backupSortKey(name string) (string, int) {
+	trimmed := strings.TrimSuffix(strings.TrimPrefix(name, "meld-v"), ".db")
+	version := 0
+	if idx := strings.Index(trimmed, "-"); idx >= 0 {
+		version, _ = strconv.Atoi(trimmed[:idx])
+		return trimmed[idx+1:], version
+	}
+	return trimmed, version
+}
+
 func (s *Store) backup(dataDir string, fromVersion int) error {
 	dir := filepath.Join(dataDir, "backups")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -193,10 +203,17 @@ func pruneBackups(dir string) error {
 		}
 		names = append(names, name)
 	}
-	sort.Sort(sort.Reverse(sort.StringSlice(names)))
 	if len(names) <= backupKeep {
 		return nil
 	}
+	sort.Slice(names, func(i, j int) bool {
+		stampI, versionI := backupSortKey(names[i])
+		stampJ, versionJ := backupSortKey(names[j])
+		if stampI != stampJ {
+			return stampI > stampJ
+		}
+		return versionI > versionJ
+	})
 	for _, name := range names[backupKeep:] {
 		if err := os.Remove(filepath.Join(dir, name)); err != nil {
 			return err
@@ -1641,7 +1658,10 @@ func (s *Store) ResetPendingForRetry(chatID, clientID string) (string, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	var id string
-	err := s.db.QueryRow(`SELECT id FROM messages WHERE chat_id = ? AND client_id = ? LIMIT 1`, chatID, clientID).Scan(&id)
+	err := s.db.QueryRow(
+		`SELECT id FROM messages WHERE chat_id = ? AND client_id = ? AND status IN ('pending','failed') LIMIT 1`,
+		chatID, clientID,
+	).Scan(&id)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", fmt.Errorf("pending message not found")

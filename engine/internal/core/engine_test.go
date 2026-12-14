@@ -735,3 +735,36 @@ func TestManualRetryBypassesStaleExpiry(t *testing.T) {
 		return err == nil && ok && stored.Status == "sent"
 	})
 }
+
+func TestRetryAfterSendDoesNotResend(t *testing.T) {
+	fake := &fakeSender{}
+	eng, err := newTestEngine(t.TempDir(), fake, fake, nil)
+	if err != nil {
+		t.Fatalf("newTestEngine: %v", err)
+	}
+	defer eng.Stop()
+
+	chatID := "tg:user:44"
+	if err := eng.Command(`{"cmd":"send","chat_id":"` + chatID + `","text":"once","client_id":"once-1"}`); err != nil {
+		t.Fatalf("send command: %v", err)
+	}
+	waitFor(t, 2*time.Second, "message to be sent", func() bool {
+		stored, ok, err := eng.store.GetPendingByClientID(chatID, "once-1")
+		return err == nil && ok && stored.Status == "sent"
+	})
+
+	if err := eng.Command(`{"cmd":"retry","chat_id":"` + chatID + `","client_id":"once-1"}`); err == nil {
+		t.Fatal("retry of an already-sent message should fail")
+	}
+	fake.mu.Lock()
+	attempts := fake.attempts
+	sent := len(fake.sent)
+	fake.mu.Unlock()
+	if attempts != 1 || sent != 1 {
+		t.Fatalf("attempts=%d sent=%d, want exactly 1 each", attempts, sent)
+	}
+	stored, ok, err := eng.store.GetPendingByClientID(chatID, "once-1")
+	if err != nil || !ok || stored.Status != "sent" {
+		t.Fatalf("row after rejected retry = %+v (ok=%v err=%v)", stored, ok, err)
+	}
+}

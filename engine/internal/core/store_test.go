@@ -938,3 +938,42 @@ func TestStoreGetMessagesAround(t *testing.T) {
 		t.Fatal("around unknown id did not fail")
 	}
 }
+
+func TestStorePruneBackupsOrdersByTimestamp(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "backups")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatalf("mkdir backups: %v", err)
+	}
+	names := []string{
+		"meld-v9-20260201T120000.000000000Z.db",
+		"meld-v10-20260101T120000.000000000Z.db",
+		"meld-v10-20260102T120000.000000000Z.db",
+		"meld-v9-20260103T120000.000000000Z.db",
+		"meld-v10-20260104T120000.000000000Z.db",
+	}
+	for _, name := range names {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
+	if err := pruneBackups(dir); err != nil {
+		t.Fatalf("prune backups: %v", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("read backups: %v", err)
+	}
+	var kept []string
+	for _, entry := range entries {
+		kept = append(kept, entry.Name())
+	}
+	sort.Strings(kept)
+	want := []string{
+		"meld-v10-20260104T120000.000000000Z.db",
+		"meld-v9-20260103T120000.000000000Z.db",
+		"meld-v9-20260201T120000.000000000Z.db",
+	}
+	if strings.Join(kept, ",") != strings.Join(want, ",") {
+		t.Fatalf("kept = %v, want %v", kept, want)
+	}
+}

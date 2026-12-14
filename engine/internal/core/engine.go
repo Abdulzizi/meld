@@ -101,7 +101,6 @@ func Start(configJSON string, onEvent EventFunc) (*Engine, error) {
 	}
 	_, _ = store.RepairTelegramMentions()
 	_, _ = store.RepairWhatsAppMentions()
-	_, _ = store.PruneMediaCache(MediaCacheCapBytes())
 
 	ctx, cancel := context.WithCancel(context.Background())
 	e := &Engine{
@@ -122,6 +121,7 @@ func Start(configJSON string, onEvent EventFunc) (*Engine, error) {
 		e.batcher.stop()
 		e.typing.stop()
 		_ = store.Close()
+		_ = logs.Close()
 		cancel()
 		return nil, err
 	}
@@ -317,7 +317,13 @@ func (e *Engine) dispatchAsync(chatID string, fn func(NetworkSender) error) erro
 	if err != nil {
 		return err
 	}
+	e.mu.Lock()
+	if e.stopped {
+		e.mu.Unlock()
+		return errors.New("engine is stopped")
+	}
 	e.wg.Add(1)
+	e.mu.Unlock()
 	go func() {
 		defer e.wg.Done()
 		if err := fn(sender); err != nil && e.ctx.Err() == nil {
@@ -463,6 +469,9 @@ func (e *Engine) handleRetryCommand(cmd Command) error {
 	if !ok {
 		return fmt.Errorf("pending message not found for client_id %s", cmd.ClientID)
 	}
+	if stored.Status != "pending" && stored.Status != "failed" {
+		return fmt.Errorf("message %s is already %s", cmd.ClientID, stored.Status)
+	}
 	if e.nudgeSendLoop(parsed.Raw, cmd.ClientID) {
 		return nil
 	}
@@ -532,18 +541,28 @@ func (e *Engine) nudgeSendLoop(chatID, clientID string) bool {
 }
 
 func (e *Engine) launchSend(sender NetworkSender, parsed ParsedChatID, clientID string, pl sendPayload, allowStale bool) {
-	nudge, started := e.registerSendLoop(parsed.Raw, clientID)
-	if !started {
+	e.mu.Lock()
+	if e.stopped {
+		e.mu.Unlock()
 		return
 	}
 	e.wg.Add(1)
+	e.mu.Unlock()
+	nudge, started := e.registerSendLoop(parsed.Raw, clientID)
+	if !started {
+		e.wg.Done()
+		return
+	}
 	go func() {
 		defer e.wg.Done()
 		defer e.deregisterSendLoop(parsed.Raw, clientID)
 		backoff := sendRetryInitialBackoff
 		for {
+			if e.ctx.Err() != nil {
+				return
+			}
 			stored, ok, err := e.store.GetPendingByClientID(parsed.Raw, clientID)
-			if err != nil || !ok {
+			if err != nil || !ok || stored.Status != "pending" {
 				return
 			}
 			if !allowStale && stored.TS > 0 && stored.TS < time.Now().Add(-pendingSendMaxAge).UnixMilli() {
@@ -591,6 +610,7 @@ func (e *Engine) launchSend(sender NetworkSender, parsed ParsedChatID, clientID 
 				case <-timer.C:
 				case <-nudge:
 					timer.Stop()
+					backoff = sendRetryInitialBackoff
 				}
 				if backoff < sendRetryMaxBackoff {
 					backoff *= 2
@@ -712,6 +732,7 @@ func (e *Engine) startMediaCacheSweep() {
 	e.wg.Add(1)
 	go func() {
 		defer e.wg.Done()
+		_, _ = e.store.PruneMediaCache(MediaCacheCapBytes())
 		ticker := time.NewTicker(24 * time.Hour)
 		defer ticker.Stop()
 		for {
