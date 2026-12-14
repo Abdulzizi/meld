@@ -93,7 +93,7 @@ pnpm exec vue-tsc --noEmit
 ## Privacy and security
 
 - **No Meld backend.** Protocol traffic goes straight from your Mac to WhatsApp and Telegram. Meld sends no telemetry, analytics, or crash reports.
-- **Local data** lives in `~/Library/Application Support/org.meld.android/` (engine database, device store, Telegram session, cached media and avatars).
+- **Local data** lives in `~/Library/Application Support/org.meld.app/` (engine database, device store, Telegram session, cached media and avatars).
 - **Secrets** are build-time only (`MELD_TG_API_ID`, `MELD_TG_API_HASH`) and never committed.
 - Found a security issue? Please follow [SECURITY.md](./SECURITY.md) instead of opening a public issue.
 
@@ -103,6 +103,7 @@ pnpm exec vue-tsc --noEmit
 - [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md): repository layout, IPC contract, data paths.
 - [docs/ENGINE.md](./docs/ENGINE.md): C ABI, queries, commands, events for the Go engine.
 - [docs/ROADMAP.md](./docs/ROADMAP.md): status, remaining Phase 1 gaps, release plan.
+- [docs/plans/README.md](./docs/plans/README.md): plan → execution workflow, statuses, and plan template.
 - [docs/RESEARCH.md](./docs/RESEARCH.md): pinned versions and platform notes.
 - [docs/RELEASING.md](./docs/RELEASING.md): how maintainers cut a plug-and-play release.
 - [DESIGN.md](./DESIGN.md): visual system and interaction spec (hero source: [design/meld-hero.figcraft](./design/meld-hero.figcraft)).

@@ -104,7 +104,7 @@ Go Engine (engine/)
 
 ## On-disk data locations
 
-All persistent state lives inside Tauri's `app_data_dir()` (on macOS: `~/Library/Application Support/org.meld.android/`):
+All persistent state lives inside Tauri's `app_data_dir()` (on macOS: `~/Library/Application Support/org.meld.app/`):
 
 | Path (relative to `app_data_dir`) | Owner | Contents |
 | :--- | :--- | :--- |

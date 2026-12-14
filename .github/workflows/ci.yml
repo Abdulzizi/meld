@@ -55,5 +55,8 @@ jobs:
       - name: Rust typecheck and C archive link
         run: cargo check --manifest-path src-tauri/Cargo.toml
 
+      - name: Rust tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
       - name: TypeScript and Vue typecheck
         run: pnpm exec vue-tsc --noEmit
