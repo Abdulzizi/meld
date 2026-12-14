@@ -1,7 +1,9 @@
 # Foundation hardening
 
-Status: active · Opened 2026-12-14 · Phase 1
-Roadmap: [Current status](../../ROADMAP.md); P1, P2, and P5 are the minimum before the R1 alpha tag.
+Status: done · Opened 2026-12-14 · Closed 2026-12-14 · all seven phases landed
+Roadmap: [Current status](../../ROADMAP.md); P1, P2, and P5 were the minimum before the R1 alpha tag.
+
+Outcome: `meld.db` upgrades are versioned and backed up, media is capped at 2 GiB with a working Clear cache, sends survive offline with a stable network id, logs rotate and diagnostics export in one action, a failed engine start blocks the app instead of showing the login screen, search hits open in an anchored window, and the dead thread/channel entry points are hidden.
 
 ## Goal
 
@@ -151,6 +153,21 @@ Rejected: keep growing the newest-message window until a search hit appears. It 
 - A search hit older than 240 messages opens in an anchored window with a highlight and a working "Jump to latest".
 - No clickable empty thread drawer or inert Channels tab remains.
 - `cd engine && go test ./...`, `cargo check --manifest-path src-tauri/Cargo.toml`, and `pnpm exec vue-tsc --noEmit` pass.
+
+## Verification status (2026-12-14)
+
+Automated and passing: `cd engine && go test ./...`, `go vet ./...`, `cargo check --manifest-path src-tauri/Cargo.toml`, `cargo test --manifest-path src-tauri/Cargo.toml` (11 tests), `pnpm exec vue-tsc --noEmit`, secret/path grep.
+
+Covered by tests: legacy schema upgrade with backup and preserved data, newer/corrupt database refusal, backup pruning, cache eviction order, missing-file cleanup, clear-cache, cache size info, retry classification, two failed attempts then one send with a stable net id, cancel stopping the loop, resume with seven-day expiry, log rotation and number redaction, diagnostics formatting and log tail, startup-error round-trip, anchored window first/middle/last/unknown, and the anchored bounds ignoring pending edges.
+
+Manual and still open:
+- P1: launch the app and confirm the data path is `~/Library/Application Support/org.meld.app`; move any dev data from `org.meld.android` once.
+- P2: open a copy of a real alpha `meld.db` and confirm chats/history survive with one backup.
+- P3: a real >64 MiB message shows "Too large to preview", and Settings → Clear cache frees disk without breaking an open media bubble.
+- P4: send while actually offline, reconnect, and confirm exactly one delivery; restart mid-retry.
+- P5: export diagnostics from Settings and force a bad-database start.
+- P6: click a search hit older than 240 messages; confirm the highlight, banner, and Jump to latest.
+- P7: visual pass that no thread/channel entry point remains.
 
 ## Test matrix
 
