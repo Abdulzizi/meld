@@ -1,6 +1,6 @@
 # Meld — Research & Pinned Versions
 
-Pinned versions and runtime notes for Meld's on-device architecture, verified against `engine/go.mod`, `src-tauri/Cargo.toml`, `package.json`, and local toolchains on **2026-12-11**. Re-verify tags before bumping anything.
+Pinned versions and runtime notes for Meld's on-device architecture, verified against `engine/go.mod`, `src-tauri/Cargo.toml`, `package.json`, and local toolchains on **2026-12-14**. Re-verify tags before bumping anything.
 
 ## Pinned Go engine libraries (`engine/go.mod`)
 
@@ -28,8 +28,9 @@ Engine notes:
 | `ogg` / `rusty-opus` / `symphonia` | `0.9.2` / `1.2.1` / `0.6.1` | Rust-side WAV/audio decode and OGG/Opus voice note encoding |
 | `tailwindcss` / `@tailwindcss/vite` | `^4.3.5` | CSS-first styling and theme tokens |
 | `reka-ui` | `^2.12.0` | Accessible primitives backing `src/components/ui/*` |
+| `vite` / `typescript` / `vue-tsc` | `^8.4.1` / `^6.0.3` / `^3.4.1` | Bundler, TypeScript, and Vue typecheck |
 
-## Toolchain versions (verified 2026-12-11)
+## Toolchain versions (verified 2026-12-14)
 
 | Tool | Version | Notes |
 | :--- | :--- | :--- |

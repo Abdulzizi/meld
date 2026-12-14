@@ -11,6 +11,7 @@ Read order for any session: `docs/ROADMAP.md` (current status + next package) â†
 
 - 0 USD/month forever: no paid services, accounts, domains, or store fees. Personal single-user tool; runs completely on-device with no server.
 - Phase 1 scope is locked in `BLUEPRINT.md` â€” do not build Phase 2 items (multi-account, calls, stickers, polls, AI features, etc.) or unsupported networks (Discord).
+- Android builds are deferred past the macOS alpha; do not regenerate `src-tauri/gen/android` unless the task is the Android foreground-service work.
 - Minimal surgical changes; zero speculative abstractions.
 - **No code comments** in code/config files (exceptions: shebangs, tool-required directives, license headers).
 - Conventional Commits; **never** `Co-Authored-By` or AI attribution in commits/PRs/issues.
@@ -43,6 +44,6 @@ pnpm tauri build                                       # macOS release .app + .d
 
 Set `MELD_TG_API_ID` and `MELD_TG_API_HASH` in your shell before running `cargo build`, `pnpm tauri dev`, or `pnpm tauri build` if you want Telegram linking enabled in the binary.
 
-Toolchain (verified 2026-12-11): Go 1.27.3, Rust 1.100.1 (`aarch64-apple-darwin`), Xcode 27.2, Node 26 / pnpm 11.9.
+Toolchain (verified 2026-12-14): Go 1.27.3, Rust 1.100.1 (`aarch64-apple-darwin`), Xcode 27.2, Node 26.12 / pnpm 11.9.
 
 After code changes: `git status` + `git diff` to confirm zero unexpected side effects. Re-verify pinned versions (`docs/RESEARCH.md`) before any dependency bump.

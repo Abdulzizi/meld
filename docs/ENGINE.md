@@ -9,7 +9,7 @@ Vue UI  ──(existing IPC commands + events, unchanged names/DTOs)──►  R
 Rust    ──(C ABI below, JSON strings)──►  Go engine (whatsmeow + gotd/td + modernc sqlite)
 ```
 
-The Vue UI keeps its existing IPC contract (`src/lib/ipc.ts`, `src-tauri/src/dto.rs`). Rust re-implements the existing commands on top of the engine instead of matrix-rust-sdk.
+The Vue UI keeps its IPC contract (`src/lib/ipc.ts`, `src-tauri/src/dto.rs`). Rust implements that contract on top of the engine; there is no Matrix or other server SDK in the tree.
 
 ## C ABI
 
@@ -78,7 +78,7 @@ Optional fields are omitted when empty. `text` is the caption for media.
 
 | Command | Effect |
 | :--- | :--- |
-| `wa_login`, `wa_logout`, `tg_login{phone}`, `tg_code{code}`, `tg_password{password}`, `tg_logout`, `status` | unchanged from the spike |
+| `wa_login`, `wa_logout`, `tg_login{phone}`, `tg_code{code}`, `tg_password{password}`, `tg_logout`, `status` | WhatsApp QR pairing (code arrives as `wa_qr`), Telegram phone/code/2FA auth, and a state re-emit on `status` |
 | `send{chat_id,text,reply_to?,client_id}` | stores a pending message (with `client_id`) at once, then sends it. The status moves to sent or failed |
 | `send_media{chat_id,path,mime,caption?,voice?,duration_ms?,client_id}` | same, for a file on disk. `voice:true` sends a voice note (ogg/opus) |
 | `react{chat_id,id,key}` | an empty `key` removes own reaction |
@@ -94,7 +94,8 @@ Optional fields are omitted when empty. `text` is the caption for media.
 
 | Event | Payload |
 | :--- | :--- |
-| `wa_qr`, `wa_state`, `tg_state`, `error` | unchanged from the spike |
+| `wa_qr` | `{"type":"wa_qr","code":"..."}`: WhatsApp pairing code to render |
+| `wa_state`, `tg_state`, `error` | `{"state","jid"}` / `{"state","user"}` connection state and `{"network","message"}` errors |
 | `chats_changed` | `{"chat_ids":[...]}`: chat rows changed (new message, unread, name, flags). Rust re-queries them and emits `rooms_updated` |
 | `messages_changed` | `{"chat_id","ids":[...]}`: messages inserted or updated (new, edit, delete, reaction, status, history). Rust re-queries them for the open chat and emits `timeline_items` |
 | `message` | a new incoming live message (full `Message` plus `chat_name`), used for notifications only |

@@ -35,10 +35,14 @@ meld/
 │   ├── components/            RoomList, ChatPane, LoginView, LinkWhatsApp, LinkTelegram,
 │   │                          SettingsModal, AccountsModal, SearchModal, ThreadDrawer,
 │   │                          MediaMessage, MediaLightbox, ToastHost, ui/*
-│   ├── lib/                   ipc.ts (typed invoke/listen), engineAccounts.ts, format.ts, toast.ts
-│   └── stores/                room list + timeline state composables
+│   ├── lib/                   ipc.ts (typed invoke/listen), media.ts (blob cache + photo
+│   │                          preview downscaling), engineAccounts.ts, notifications.ts,
+│   │                          richtext.ts, theme.ts, toast.ts, format.ts, utils.ts
+│   ├── stores/                session.ts (room list + timeline state)
+│   └── types/                 ambient declarations (hugeicons.d.ts)
 └── src-tauri/
-    ├── Cargo.toml             tauri 2.13.0, serde, tokio, ogg, rusty-opus, symphonia
+    ├── Cargo.toml             tauri 2.13.0, plugins, serde, tokio, mime, ogg,
+    │                          rusty-opus, symphonia, percent-encoding
     ├── build.rs               compiles engine/ via `go build -buildmode=c-archive`
     ├── tauri.conf.json        app metadata, macOS ad-hoc signing + dmg target
     ├── Entitlements.plist     audio-input entitlement
@@ -49,11 +53,12 @@ meld/
         ├── lib.rs             Tauri builder, setup, command registration, lifecycle
         ├── engine.rs          unsafe C FFI wrapper + callback bridge to Rust
         ├── dto.rs             serde DTOs mirroring src/lib/ipc.ts
+        ├── voice.rs           WAV → OGG/Opus transcode for voice notes
         ├── commands/
         │   ├── engine.rs      engine_command, engine_accounts
-        │   └── local.rs       IPC command handlers backed by the Go engine
+        │   └── mod.rs         IPC command handlers backed by the Go engine
         └── local/
-            ├── mod.rs         LocalState, event worker, folders.json persistence, voice upload prep
+            ├── mod.rs         LocalState, event worker, folders.json persistence, upload temp dir
             └── mapper.rs      EngineChat/EngineMessage -> RoomSummary/TimelineItem mapping
 ```
 
@@ -64,8 +69,9 @@ Vue UI (src/)
    │  Tauri IPC (invoke commands + listen events; unchanged command/event names)
    ▼
 Rust Core (src-tauri/)
-   ├─ commands/local.rs & commands/engine.rs
-   ├─ local/mod.rs + local/mapper.rs (state cache, DTO mapping, folders.json, voice OGG/Opus transcode)
+   ├─ commands/mod.rs & commands/engine.rs
+   ├─ local/mod.rs + local/mapper.rs (state cache, DTO mapping, folders.json)
+   ├─ voice.rs (voice note WAV/OGG/Opus transcode)
    └─ engine.rs (C FFI: meld_engine_start, meld_engine_command, meld_engine_query, meld_engine_free, meld_engine_stop)
         │  JSON payloads over C ABI (static library libmeldengine.a built by build.rs)
         ▼
@@ -107,9 +113,9 @@ All persistent state lives inside Tauri's `app_data_dir()` (on macOS: `~/Library
   - Telegram chats: `tg:user:<id>`, `tg:chat:<id>`, `tg:channel:<id>`. Access hashes stay inside `meld.db`, never in IPC IDs.
 - **Channel noise control:**
   - WhatsApp status broadcasts and newsletters are skipped.
-  - Telegram broadcast channels are skipped by default; `telegram_channel_opt_in` and `telegram_sync_chats` let users opt into specific channels from Settings → Channels.
-- **Voice notes:** Recorded natively via `tauri-plugin-audio-recorder` (WAV on macOS), transcoded in Rust (`ogg`, `rusty-opus`, `symphonia`) to OGG/Opus before handing to the engine's `send_media` with `voice: true`.
-- **On-demand media:** Media and avatars are fetched lazily when `fetch_media` is called, deduplicated per key in Go, and cached under `engine/media/` and `engine/avatars/`.
+  - Telegram broadcast channels are always skipped in Phase 1. `telegram_channel_opt_in` and `telegram_sync_chats` are compatibility stubs for the Settings → Channels tab and only return a notice; real opt-in is tracked as `F2` in the roadmap.
+- **Voice notes:** Recorded natively via `tauri-plugin-audio-recorder` (WAV on macOS), transcoded in Rust (`voice.rs`, `ogg`, `rusty-opus`, `symphonia`) to OGG/Opus before handing to the engine's `send_media` with `voice: true`.
+- **On-demand media:** Media and avatars are fetched lazily when `fetch_media` is called, deduplicated per key in Go, and cached under `engine/media/` and `engine/avatars/`. Photo bubbles build a 1280 px preview from the full media in the webview (`src/lib/media.ts`) and fall back to the network thumbnail when the original cannot be fetched.
 
 ## Rust ↔ Vue IPC
 
@@ -118,6 +124,7 @@ The Vue UI keeps its normalized IPC surface in `src/lib/ipc.ts`, mirrored by `sr
 Commands (`invoke`):
 
 ```text
+ping() -> "ok"
 restore_session() -> Session | null
 logout()
 set_app_foreground(foreground)
@@ -130,6 +137,7 @@ close_thread()
 paginate_thread_back(room_id, root_event_id) -> boolean
 send_thread_text(room_id, root_event_id, body, formatted_body?)
 send_text(room_id, body, formatted_body?, reply_to?)
+fetch_media(source, mode?, width?, height?, crop?) -> bytes
 send_media(bytes, headers)
 send_reaction(room_id, event_id, key) -> boolean
 edit_message(room_id, event_id, body, formatted_body?)
@@ -158,11 +166,18 @@ Events (Rust → Vue, `listen`):
 ```text
 rooms_updated     RoomSummary[]
 timeline_items    { room_id, items: TimelineItem[] }
-thread_items      { room_id, root_event_id, items: TimelineItem[] }
+thread_items      { room_id, root_event_id, items: TimelineItem[] }   (listened for, not emitted yet)
 sync_state        { state: "running" | "offline" | "error", detail? }
 typing_update     { room_id, users: TypingUser[] }
 engine_event      { type: "wa_qr" | "wa_state" | "tg_state" | "message" | "error", ... }
 ```
+
+## Known gaps (verified 2026-12-14)
+
+- **Threads:** `open_thread` returns an empty list, `paginate_thread_back` returns `true`, `send_thread_text` is a no-op, and no `thread_items` event is emitted. The slide-over drawer shell ships; thread conversations do not (`F1`).
+- **Telegram channels:** `telegram_channel_opt_in` and `telegram_sync_chats` are stubs; broadcast channels are always skipped (`F2`).
+- **Search pagination:** `search_messages` ignores `next_batch` and returns up to 50 hits (`F3`).
+- **Media resizing:** `fetch_media` accepts `width`/`height`/`crop` but the engine ignores them; the UI downscales photo previews client-side.
 
 ## Security boundaries
 

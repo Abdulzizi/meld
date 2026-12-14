@@ -1,17 +1,17 @@
 # Meld Design System
 
-Visual and interaction specification for Meld (macOS + Android, Tauri v2 + Vue 3). Grounded in [BLUEPRINT.md](./BLUEPRINT.md) and [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md).
+Visual and interaction specification for Meld (macOS now, Android post-alpha; Tauri v2 + Vue 3). Grounded in [BLUEPRINT.md](./BLUEPRINT.md) and [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md).
 
 ## 1. Identity & Direction
 
-- **Product personality:** Calm, fast, native-feeling personal messaging client that merges WhatsApp, Telegram, and Discord into one inbox without looking like a browser tab or enterprise dashboard.
+- **Product personality:** Calm, fast, native-feeling personal messaging client that merges WhatsApp and Telegram into one inbox without looking like a browser tab or enterprise dashboard.
 - **Visual reference:** Apple Messages (macOS Sequoia / iOS) adapted to a unified multi-network inbox.
-- **Signature identity motif:** Circular contact/group avatars paired with a small, crisp bottom-right network badge (`WA`, `TG`, `DC`), repeated consistently across the room list, chat header, search hits, and thread drawer.
+- **Signature identity motif:** Circular contact/group avatars paired with a small, crisp bottom-right network badge (`WA`, `TG`; a `DC` slot is reserved for a future Discord return), repeated consistently across the room list, chat header, search hits, and thread drawer.
 - **Dials:** `Dial: ENERGY 1 / RHYTHM 2 / MOTION 1`
   - **ENERGY 1 (Calm):** Messages and people carry the visual weight; chrome recedes.
   - **RHYTHM 2 (Balanced):** Distinct visual registers between the muted utility sidebar, clean open conversation canvas, and elevated floating composer/menus.
   - **MOTION 1 (Functional):** Crisp state transitions, menu reveals, and mobile pane slides only; zero decorative loops or idle animations.
-- **Themes:** Both Light and Dark modes are first-class citizens following system preference by default, with an optional user override toggle planned in settings. Every token below is verified for WCAG AA contrast in both themes.
+- **Themes:** Both Light and Dark modes are first-class citizens following system preference by default, with a user override toggle in Settings → General. Every token below is verified for WCAG AA contrast in both themes.
 
 ## 2. UI Stack (0 USD / Open Source)
 
@@ -27,7 +27,7 @@ Rules:
 
 ## 3. Color System (WCAG AA Verified)
 
-Active palette stays strictly disciplined: neutral surfaces + **1 primary accent** (Apple Messages Blue) + semantic destructive/status roles + 4 restrained network identifiers used exclusively on small network badges and active network filter chips.
+Active palette stays strictly disciplined: neutral surfaces + **1 primary accent** (Apple Messages Blue) + semantic destructive/status roles + restrained network identifiers used exclusively on small network badges and active network filter chips.
 
 ### Light Mode Tokens
 
@@ -84,6 +84,8 @@ Used **only** on the avatar corner badge and active network filter pill:
 | Telegram (`TG`) | `#0B618C` on `#E1F3FC` | `5.94:1` | `#68C6F7` on `#142936` | `7.86:1` |
 | Discord (`DC`) | `#3F47B8` on `#ECEEFF` | `6.50:1` | `#A3B2FF` on `#1D2140` | `7.72:1` |
 
+The Discord row is reserved and unused until Discord returns post-alpha; Phase 1 renders only `WA` and `TG` badges.
+
 ## 4. Typography
 
 - **Font stack:** `-apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", Roboto, sans-serif`.
@@ -108,7 +110,7 @@ All UI icons come from `@hugeicons/vue` + `@hugeicons/core-free-icons`.
 
 | Action / Concept | Hugeicons Free Icon | Usage |
 | :--- | :--- | :--- |
-| Search / Filter chats | `Search01Icon` | Sidebar search field & universal search trigger (`M4`) |
+| Search / Filter chats | `Search01Icon` | Sidebar search field & universal search trigger (`Cmd+K`) |
 | Back (mobile) | `ArrowLeft01Icon` | Return from `ChatPane` to `RoomList` on `< 768px` |
 | Send message | `ArrowUp02Icon` | Inside circular primary blue send button (Apple Messages cue) |
 | Pin / Unpin | `PinIcon` | Room row indicator, header action, context menu |
@@ -119,9 +121,9 @@ All UI icons come from `@hugeicons/vue` + `@hugeicons/core-free-icons`.
 | Scroll to bottom | `ArrowDown01Icon` | Floating pill when user scrolls up in timeline |
 | Sign out | `Logout01Icon` | Sidebar utility menu |
 | Close / Clear | `Cancel01Icon` | Modal dismiss, clear search input |
-| Bridge setup (`M3`) | `Link01Icon` / `QrCodeIcon` | In-app bridge wizard |
-| Reply / React / Edit / Delete (`M5`) | `ArrowTurnBackwardIcon`, `SmileIcon`, `PencilEdit01Icon`, `Delete02Icon` | Timeline message actions |
-| Attachments / Voice (`M5`) | `Attachment01Icon`, `Mic01Icon`, `PlayIcon`, `PauseIcon` | Composer & media cards |
+| Account linking | `Link01Icon` / `QrCodeIcon` | WhatsApp QR and Telegram phone/code/2FA onboarding |
+| Reply / React / Edit / Delete | `ArrowTurnBackwardIcon`, `SmileIcon`, `PencilEdit01Icon`, `Delete02Icon` | Timeline message actions |
+| Attachments / Voice | `Attachment01Icon`, `Mic01Icon`, `PlayIcon`, `PauseIcon` | Composer & media cards |
 
 ## 6. Spatial System, Radius & Surface Hierarchy
 
@@ -131,16 +133,16 @@ All UI icons come from `@hugeicons/vue` + `@hugeicons/core-free-icons`.
   - `14px`: Dialogs, login card, floating popovers/context menus.
   - `10px`: Room list rows, search input, buttons.
   - `9999px` (pill/circle): Avatars, circular send button, filter pills, unread count badge, composer input shell, date divider pill.
-- **Glassmorphism (strictly capped at max 2 surfaces per R-10):**
+- **Glassmorphism (strictly capped at max 2 surfaces):**
   - Applied **only** to (1) the sticky `ChatPane` header (`backdrop-filter: blur(18px)` over semi-transparent `--background`) and (2) the floating jump-to-bottom button when visible.
   - Sidebar, modals, menus, and bubbles stay solid so foreground hierarchy remains crisp and fast on Android WebViews.
-- **Elevation shadows (selective per R-12):**
+- **Elevation shadows (selective):**
   - Sidebar, room rows, and chat bubbles sit **flat** (no drop shadows).
   - Soft elevation shadow (`0 12px 32px rgba(0, 0, 0, 0.16)` light / `0 12px 36px rgba(0, 0, 0, 0.45)` dark) applies **only** to floating layers: `ContextMenu`, `DropdownMenu`, `Popover`, `Dialog`, `Sheet`, and the floating jump-to-bottom button.
 
 ## 7. Responsive Layout & Breakpoints
 
-Viewport height uses `100dvh` (never `100vh`) with `env(safe-area-inset-*)` padding on top bars, lists, and composer so Android system bars and keyboards never obscure controls.
+Viewport height uses `100dvh` (never `100vh`) with `env(safe-area-inset-*)` padding on top bars, lists, and composer so system bars and keyboards never obscure controls.
 
 Three deliberate responsive bands (no stretched 2-state gap):
 1. **Compact / Phone (`< 768px`):**
@@ -160,9 +162,9 @@ Three deliberate responsive bands (no stretched 2-state gap):
 ### A. Sidebar (`RoomList` + `FilterPills`)
 - **Top bar:** Left: `Meld` wordmark + compact live sync status pill (solid dot + label: `Synced` / `Offline` / `Error`, never pulsing). Right: icon buttons with tooltips for `Manage categories` (`FolderAddIcon`) and `Account / Sign out` (`Logout01Icon`).
 - **Search field:** Rounded (`10px`) recessed input (`--row-hover` fill, subtle focus ring) with leading `Search01Icon` and clear `Cancel01Icon` button when non-empty.
-- **Filter bar:** Horizontally scrollable single row of filter pills (`All`, `Unread`, `WhatsApp`, `Telegram`, plus `Discord` when present, `Archived`) followed by a subtle vertical hairline divider and user custom categories (`folders`). Eliminates the stacked double-bar chrome on mobile.
+- **Filter bar:** Horizontally scrollable single row of filter pills (`All`, `Unread`, `WhatsApp`, `Telegram`, `Archived`) followed by a subtle vertical hairline divider and user custom categories (`folders`). Eliminates the stacked double-bar chrome on mobile.
 - **Room row:**
-  - Left: `40px` circular avatar (contact photo when available, otherwise deterministic muted-tone initials circle) with an `18px` bottom-right network badge chip (`WA`/`TG`/`DC`) ringed by a `2px` `--sidebar` cutout.
+  - Left: `40px` circular avatar (contact photo when available, otherwise deterministic muted-tone initials circle) with an `18px` bottom-right network badge chip (`WA`/`TG`) ringed by a `2px` `--sidebar` cutout.
   - Body: Top line = room name + pinned/muted micro icons + tabular timestamp. Bottom line = single-line preview + unread pill (primary blue when highlighted/unmuted, neutral muted gray when muted) + hover/touch `More` trigger.
   - Right-click opens `shadcn-vue` `ContextMenu` (Pin, Mute, Archive, category checkboxes, Manage categories).
 
@@ -172,30 +174,29 @@ Three deliberate responsive bands (no stretched 2-state gap):
 - **Message timeline:**
   - **Date dividers:** Centered neutral pill (`Today`, `Yesterday`, `Mon, Dec 7`).
   - **Smart bubble grouping:** Messages from the same sender within 3 minutes cluster together (`2px` vertical gap inside a cluster, `10px` between clusters). Only the first message in a group-chat cluster shows the sender name; only the last message in a cluster shows the timestamp (or hovering/tapping reveals exact time on inner bubbles).
-  - **Bubble styling:** Outgoing = solid `--primary` blue with `#FFFFFF` text; Incoming = solid `--bubble-in` gray with `--foreground` text. Non-text placeholders (until `M5.2`) render as clean structured media chips with Hugeicons icon + type/filename label instead of raw italic brackets.
+  - **Bubble styling:** Outgoing = solid `--primary` blue with `#FFFFFF` text; Incoming = solid `--bubble-in` gray with `--foreground` text. Non-text messages render as clean structured media cards with a Hugeicons icon, image/video preview, and type/filename label instead of raw italic brackets.
   - **Pagination & scroll hygiene:** Loading older messages preserves the current scroll anchor (`scrollHeight` delta restoration) so reading position never jumps. Scrolling up > 240px reveals a floating `ArrowDown01Icon` jump-to-bottom button.
 - **Auto-growing composer:**
   - Pill-ended container (`20px` radius) housing an auto-resizing `<textarea>` (1 to 5 rows max before internal scroll) + `32px` (desktop) / `36px` (mobile) circular `--primary` blue `ArrowUp02Icon` send button that activates when non-empty.
   - `Enter` sends on desktop, `Shift+Enter` inserts newline.
 
-### C. Modals, Drawers & Future Surfaces (`M3` to `M5`)
+### C. Modals & Drawers
 - **`CategoryModal` (`Dialog`):** Keyboard-trapped, Escape-closable, clean create row + inline rename/delete list with clear empty state explaining how to assign chats.
-- **Login / Onboarding Screen (`LoginView`):** Centered card on `--sidebar` canvas, visible `<label for>` on every input, honest placeholders (`+1 555 0100`, `12345`), inline error banner with icon + recovery hint.
-- **Upcoming milestones reuse the same tokens:**
-  - `M3` Setup Wizard: `Dialog` / `Card` steps for WA QR and TG phone/OTP/2FA with inline ToS notice.
-  - `M4` Thread Drawer (`Sheet`) and Universal Search (`Command` dialog via `Cmd+K`).
-  - `M5` Reply preview bar above composer, reaction pills tucked beneath bubble corners, media cards with explicit `aspect-ratio` dimensions to prevent layout shift (`R-40`).
+- **Login / Onboarding (`LoginView`, `LinkWhatsApp`, `LinkTelegram`):** Centered card on `--sidebar` canvas, visible `<label for>` on every input, honest placeholders (`+1 555 0100`, `12345`), inline error banner with icon + recovery hint, and an inline unofficial-client ban-risk notice.
+- **`SearchModal` (`Command` dialog, `Cmd+K`):** Cross-network hits with avatar badges and jump-to-message.
+- **`ThreadDrawer` (`Sheet`):** Slide-over shell ships; thread data is pending (`docs/ROADMAP.md` F1).
+- **Message surfaces reuse the same tokens:** Reply preview bar above the composer, reaction pills tucked beneath bubble corners, and media cards with explicit `aspect-ratio` dimensions to prevent layout shift.
 
 ## 9. Interaction, Accessibility & States
 
 - **Pointer & focus base layer:** Every enabled interactive element shows `cursor: pointer`; disabled controls show `cursor: not-allowed`. Zero `outline: none` without a `2px solid var(--ring)` `:focus-visible` indicator with `2px` offset.
 - **Native semantics:** Actions are `<button type="button">`, room rows are keyboard-focusable with Enter/Space activation, menus/dialogs trap focus and close on `Escape` (handled by `reka-ui`).
-- **Required states (`R-27`):** Every async surface (session restore, room list, timeline, pagination, send queue) implements explicit **loading** (named progress, e.g. "Loading messages..."), **empty** (explaining why + next action), and **error** (what failed + what to try next) states.
+- **Required states:** Every async surface (session restore, room list, timeline, pagination, send queue) implements explicit **loading** (named progress, e.g. "Loading messages..."), **empty** (explaining why + next action), and **error** (what failed + what to try next) states.
 - **Press feedback:** Buttons, icon buttons, filter pills, reaction chips scale to `0.97` (buttons) or `0.95` (small icon controls) on `:active`; room rows press at `0.985` on the inner button. All behind `motion-safe:`, transform and colour only.
 - **Toasts:** `showToast()` from `src/lib/toast.ts` only for results that are otherwise invisible (copy, pin, mute, archive). Never for results already visible in the UI. Max 3, auto-dismiss 2.2s, plain copy.
 - **Reactions:** A new chip pops in (`0.6 -> 1.08 -> 1`, 200ms); a changed count bumps (`1 -> 1.12 -> 1`). Pin and mute row indicators use `meld-pop`.
 - **Reduced motion:** Wrap all non-essential transitions in `@media (prefers-reduced-motion: no-preference)`.
-- **Copywriting (`R-02`, `R-16`):** Plain, human microcopy. Never use em dashes (U+2014), buzzwords, or fabricated placeholder names/numbers.
+- **Copywriting:** Plain, human microcopy. Never use em dashes (U+2014), buzzwords, or fabricated placeholder names/numbers.
 
 ## 10. Design Decision Log
 

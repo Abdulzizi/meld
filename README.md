@@ -15,6 +15,8 @@ Free, 0 USD-budget, open-source personal unified messaging app for macOS combini
 
 ## Installing on macOS (GitHub Releases)
 
+Releases are cut from `v*` tags by `.github/workflows/release.yml`. If no release is listed yet, build from source (see below).
+
 1. Download the `.dmg` from [GitHub Releases](https://github.com/Abdulzizi/meld/releases).
 2. Open the `.dmg` and drag **Meld.app** to **Applications**.
 3. **Bypass macOS Gatekeeper (required for ad-hoc signed releases):**

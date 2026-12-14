@@ -22,9 +22,9 @@ Free, 0 USD-budget personal unified chat app for macOS (`WhatsApp` + `Telegram` 
 | **Core Model** | Two-way chat, merged message feed across apps stored locally on-device |
 | **Backend** | Embedded Go engine (`engine/`) linked into the Rust core as a C static library (`whatsmeow` + `gotd/td` + `modernc.org/sqlite`); no external server |
 | **Phase 1 Networks** | WhatsApp and Telegram (direct on-device clients in a merged feed). Discord is on hold (no engine support in Phase 1) |
-| **Noisy Channels** | DMs and groups auto-synced; Telegram broadcast channels skipped by default and opt-in only; per-chat mute and hide/archive controls |
+| **Noisy Channels** | DMs and groups auto-synced; Telegram broadcast channels skipped in Phase 1 (per-channel opt-in deferred, see `docs/ROADMAP.md` F2); per-chat mute and hide/archive controls |
 | **UI Direction** | Minimal native-feeling 2-pane chat (Telegram / Apple Messages feel) |
-| **Chat Parity (Phase 1)** | Text, quote-replies, slide-over threads, images/video/files, voice notes, reactions, edit/delete, read receipts, typing |
+| **Chat Parity (Phase 1)** | Text, quote-replies, images/video/files, voice notes, reactions, edit/delete, read receipts, typing. Slide-over threads are shelled but not wired to thread data yet (`docs/ROADMAP.md` F1) |
 | **Deferred (Phase 2)** | Multi-account per network, calls, sticker packs, polls, WA Status, local app-lock / DB encryption |
 | **Power Tools (Phase 1)** | Local SQLite FTS5 universal search + network/unread filter pills + custom categories/folders |
 | **Power Tools (Phase 2)** | Incognito read, snooze/archive/send-later, merged contacts, local/free AI summaries & voice transcription, Obsidian/task capture |
@@ -56,9 +56,10 @@ Free, 0 USD-budget personal unified chat app for macOS (`WhatsApp` + `Telegram` 
 
 ## Phase 1 Build Milestones
 
-- [x] **On-device engine & macOS app (Batch 7: E0–E4)** — Embedded Go engine (`whatsmeow` + `gotd/td` + SQLite), Rust FFI + local state mapper, direct WhatsApp QR + Telegram phone/code/2FA onboarding, 2-pane UI with virtualized timeline, replies, reactions, edits/deletes, media, voice notes, FTS5 search, categories, and channel opt-in.
+- [x] **On-device engine & macOS app (Batch 7: E0–E4)** — Embedded Go engine (`whatsmeow` + `gotd/td` + SQLite), Rust FFI + local state mapper, direct WhatsApp QR + Telegram phone/code/2FA onboarding, 2-pane UI with virtualized timeline, replies, reactions, edits/deletes, media, voice notes, FTS5 search, categories, and session restore.
   - *Verify:* Link WhatsApp and Telegram from a fresh install on macOS and confirm merged chat list, history, round-trip messaging, search, and restart recovery.
-- [ ] **macOS alpha release (Batch 7: R1)** — Automated `.github/workflows/release.yml` building an ad-hoc signed Apple Silicon `.dmg` prerelease on tag push (`v*`) or manual dispatch, with clear alpha, Gatekeeper, and unofficial-client warnings in the app and README.
+- [ ] **Remaining Phase 1 parity** — Slide-over thread data (`F1`), Telegram broadcast-channel opt-in or removal of the Channels tab (`F2`), and search pagination (`F3`). Tracked in `docs/ROADMAP.md`.
+- [ ] **macOS alpha release (Batch 7: R1)** — Automated `.github/workflows/release.yml` building an ad-hoc signed Apple Silicon `.dmg` prerelease on tag push (`v*`) or manual dispatch, with clear alpha, Gatekeeper, and unofficial-client warnings in the app and README. Workflow committed; no tagged release published yet.
 - [ ] **Android app (post-alpha)** — Add an Android foreground service so the embedded Go engine can maintain WhatsApp/Telegram connections reliably in the background, then re-enable Android builds.
 
 ## Phase 2: Optional Personal Power Tools
