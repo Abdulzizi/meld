@@ -90,7 +90,7 @@ func TestWAManagerSetRoutesAccounts(t *testing.T) {
 	}
 }
 
-func TestWAManagerSetLoginTargetsUnlinkedAccount(t *testing.T) {
+func TestWAManagerSetLoginTargets(t *testing.T) {
 	dir := t.TempDir()
 	seed, err := OpenStore(dir)
 	if err != nil {
@@ -116,9 +116,11 @@ func TestWAManagerSetLoginTargetsUnlinkedAccount(t *testing.T) {
 		}
 	})
 
-	target := set.loginTarget("")
-	if target == nil || target.slug != "wa1" {
-		t.Fatalf("login target after unlink = %+v", target)
+	if target := set.loginTarget(""); target == nil || target.slug != "wa2" {
+		t.Fatalf("add-account login should reserve a new slug, got %+v", target)
+	}
+	if target := set.loginTarget("wa1"); target == nil || target.slug != "wa1" {
+		t.Fatalf("per-account login should target wa1, got %+v", target)
 	}
 	if set.loginTarget("wa9") != nil {
 		t.Fatal("unknown account should not have a login target")

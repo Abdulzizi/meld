@@ -260,16 +260,6 @@ func (s *waManagerSet) loginTarget(account string) *waManager {
 			}
 		}
 	}
-	for _, slug := range s.slugs() {
-		if w := s.manager(slug); w != nil && !w.linked() {
-			return w
-		}
-	}
-	for _, slug := range s.slugs() {
-		if w := s.manager(slug); w != nil && w.currentState() == "logged_out" {
-			return w
-		}
-	}
 	return s.reserveManager()
 }
 
@@ -362,12 +352,6 @@ func (w *waManager) linked() bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.client != nil && w.client.Store != nil && w.client.Store.ID != nil
-}
-
-func (w *waManager) currentState() string {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.state
 }
 
 func (w *waManager) setState(state, jid string) {
