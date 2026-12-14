@@ -1,8 +1,8 @@
 # Meld: Roadmap & Batched Execution Plan
 
-Work is organized into packages sized for **one clean commit / one session**. Check boxes as packages land; this file is the single source of execution status. After every milestone gate: **STOP, report results, wait for go-ahead.**
+Work is organized into packages sized for **one clean commit / one session**. Check boxes as packages land; this file is the single source of execution status. After every milestone gate: **STOP, report results, wait for go-ahead.** The plan → execution workflow, status vocabulary, and plan template live in [plans/README.md](./plans/README.md).
 
-Rules for every package: minimal surgical diff · no code comments · Conventional Commits, no AI attribution · secret/path grep before commit (AGENTS.md) · verify exit check before checking the box.
+Rules for every package: minimal surgical diff · no code comments · Conventional Commits, no AI attribution · secret/path grep before commit (AGENTS.md) · verify exit check before checking the box. Multi-session work needs a plan in `plans/ongoing/` before the first commit.
 
 ## Current status (verified 2026-12-14)
 
@@ -13,7 +13,8 @@ Rules for every package: minimal surgical diff · no code comments · Convention
   - Search pagination: `search_messages` ignores `next_batch` and returns a single page of up to 50 hits.
 - **macOS alpha release:** `.github/workflows/release.yml` is committed, but no `v*` tag has been pushed and no GitHub release exists yet.
 - **Android:** deferred past the macOS alpha (needs a foreground service for background receive). The generated scaffold was removed from the repo and is regenerable with `tauri android init`.
-- **Phase 2** stays deferred (see the end of this file).
+- **Multi-account WhatsApp:** in execution under the maintainer override of 2026-12-14 (R1 macOS alpha stays open); plan: [multi-account-whatsapp.md](./plans/ongoing/multi-account-whatsapp.md).
+- **Phase 2** stays deferred except for approved plans (see the end of this file).
 
 ## Batch 4: 2-pane UI + power tools
 
@@ -105,4 +106,4 @@ E0 → {E1 ∥ E2} → E3 → E4 → GATE E (PASSED 2026-12-11) → R1 (macOS al
 F1 ∥ F2 ∥ F3 → post-alpha polish
 ```
 
-Phase 2 (deferred, do not build): multi-account, calls, stickers, polls, WA Status, local DB encryption/app lock, incognito read, snooze/send-later, merged contacts, AI summaries/transcription, Obsidian capture, UnifiedPush/ntfy.
+Phase 2 (deferred unless an approved plan exists; do not build otherwise): multi-account WhatsApp ([plan](./plans/ongoing/multi-account-whatsapp.md), in execution under the 2026-12-14 override), Telegram multi-account, calls, stickers, polls, WA Status, local DB encryption/app lock, incognito read, snooze/send-later, merged contacts, AI summaries/transcription, Obsidian capture, UnifiedPush/ntfy.
