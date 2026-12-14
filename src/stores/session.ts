@@ -15,6 +15,7 @@ import {
   onTimelineItems,
   onTypingUpdate,
   openRoom,
+  openRoomAround,
   openThread as ipcOpenThread,
   paginateBack,
   paginateThreadBack as ipcPaginateThreadBack,
@@ -89,6 +90,7 @@ const folders = ref<Folder[]>([]);
 const syncState = ref<SyncStateEvent>({ state: "offline" });
 const booting = ref(true);
 const startupFailure = ref<StartupFailure | null>(null);
+const searchAnchor = ref<{ roomId: string; eventId: string } | null>(null);
 const submitting = ref(false);
 const error = ref<string | null>(null);
 
@@ -369,13 +371,15 @@ async function selectRoom(
   roomId: string,
   targetEventId?: string,
 ): Promise<void> {
-  if (selectedRoomId.value === roomId && timelineItems.value.length > 0) {
-    if (targetEventId) {
-      await focusRoomEvent(roomId, targetEventId);
-    }
+  if (
+    selectedRoomId.value === roomId &&
+    timelineItems.value.length > 0 &&
+    !targetEventId
+  ) {
     return;
   }
   selectedRoomId.value = roomId;
+  searchAnchor.value = targetEventId ? { roomId, eventId: targetEventId } : null;
   const cachedCaps = capabilitiesCache.get(roomId) ?? null;
   roomCapabilities.value = cachedCaps;
   capabilitiesLoading.value = cachedCaps === null;
@@ -407,13 +411,15 @@ async function selectRoom(
     });
 
   try {
-    const items = await openRoom(roomId, 40);
+    const items = targetEventId
+      ? await openRoomAround(roomId, targetEventId, 40)
+      : await openRoom(roomId, 40);
     touchTimelineCache(roomId, items);
     if (selectedRoomId.value === roomId) {
       timelineItems.value = items;
       void markRead(roomId).catch(warnQuiet("mark read"));
       if (targetEventId) {
-        await focusRoomEvent(roomId, targetEventId);
+        highlightEventId.value = targetEventId;
       }
     }
   } catch (err) {
@@ -427,41 +433,19 @@ async function selectRoom(
   }
 }
 
-async function focusRoomEvent(roomId: string, eventId: string): Promise<void> {
-  for (let attempt = 0; attempt < 6; attempt += 1) {
-    if (selectedRoomId.value !== roomId) {
-      return;
-    }
-    if (timelineItems.value.some((it) => it.event_id === eventId)) {
-      highlightEventId.value = eventId;
-      return;
-    }
-    if (reachedStart.value) {
-      return;
-    }
-    try {
-      const hitStart = await paginateBack(roomId);
-      if (selectedRoomId.value !== roomId) {
-        return;
-      }
-      if (hitStart) {
-        reachedStart.value = true;
-      }
-    } catch (err) {
-      warnQuiet("focus event")(err);
-      return;
-    }
+async function jumpToLatest(): Promise<void> {
+  const roomId = selectedRoomId.value;
+  if (!roomId) {
+    return;
   }
-  if (
-    selectedRoomId.value === roomId &&
-    timelineItems.value.some((it) => it.event_id === eventId)
-  ) {
-    highlightEventId.value = eventId;
-  }
+  searchAnchor.value = null;
+  highlightEventId.value = null;
+  await selectRoom(roomId);
 }
 
 function clearHighlightEvent(): void {
   highlightEventId.value = null;
+  searchAnchor.value = null;
 }
 
 function clearSelectedRoom(): void {
@@ -474,6 +458,7 @@ function clearSelectedRoom(): void {
   threadPaginating.value = false;
   threadReachedStart.value = false;
   highlightEventId.value = null;
+  searchAnchor.value = null;
   void ipcCloseThread().catch(warnQuiet("close thread"));
   timelineItems.value = [];
   typingUsers.value = [];
@@ -923,6 +908,8 @@ export function useSessionStore() {
     threadReachedStart,
     threadSending,
     highlightEventId,
+    searchAnchor,
+    jumpToLatest,
     bootstrap,
     completeOnboarding,
     signOut,

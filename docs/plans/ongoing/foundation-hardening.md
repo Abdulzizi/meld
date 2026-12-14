@@ -129,10 +129,11 @@ Rejected: keep growing the newest-message window until a search hit appears. It 
   - Exit: logs exist and rotate; diagnostics export contains no message content; a bad database shows the blocking error screen.
   - Note: `meld.log` rotates at 5 MB with two backups; app logs run at Info, library logs (whatsmeow adapter + gotd `logslog`) at Warn, `MELD_LOG_LEVEL=debug` lifts both; the whatsmeow adapter masks digit runs. `q:"diagnostics"` feeds the Rust report, which writes `~/Downloads/Meld Diagnostics <UTC>.txt` and is reachable from Settings → General. A failed engine start stores `StartupFailure { message, data_dir }`; `App.vue` renders the blocking screen before session restore. Tests cover rotation, redaction, report formatting, log tail, and the startup-error round-trip. Manual export and a forced bad-database start remain manual.
 
-- [ ] **P6 Search anchor** — around query, anchored open, banner, remove the six-page loop.
+- [x] **P6 Search anchor** — around query, anchored open, banner, remove the six-page loop.
   - Files: `engine/internal/core/store.go`, `engine/internal/core/queries.go`, `engine/internal/core/types.go`, `src-tauri/src/commands/mod.rs`, `src-tauri/src/local/mod.rs`, `src-tauri/src/lib.rs`, `src/lib/ipc.ts`, `src/stores/session.ts`, `src/components/ChatPane.vue`, `src/App.vue`, `docs/ARCHITECTURE.md`.
   - Verify: `cd engine && go test ./...`; `cargo check --manifest-path src-tauri/Cargo.toml`; `pnpm exec vue-tsc --noEmit`.
   - Exit: a hit older than 240 messages opens with a highlight and "Jump to latest"; no silent failure.
+  - Note: `q:"around"` returns half the window on each side of the hit; `open_room_around` marks `OpenRoomState.anchored` and leaves `latest_raw_id` empty so `mark_read` still falls back to the chat's last message. `paginate_back` returns `true` for anchored rooms, and the timeline hides load-older, stops auto-pagination, and shows the "Showing a search result" banner with "Jump to latest". `focusRoomEvent` is gone. Go tests cover first/middle/last and unknown ids; `extract_id_bounds` tests the pending-edge bounds. The visual jump stays manual.
 
 - [ ] **P7 Hide dead thread and channel UI** — feature flags, remove entry points.
   - Files: `src/lib/features.ts` (new), `src/components/ChatPane.vue`, `src/components/SettingsModal.vue`, `src/App.vue`.

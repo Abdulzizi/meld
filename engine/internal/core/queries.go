@@ -280,6 +280,20 @@ func (e *Engine) Query(queryJSON string) (res string) {
 		}
 		return encodeQueryOK(info)
 
+	case "around":
+		parsed, err := ParseChatID(q.ChatID)
+		if err != nil {
+			return encodeQueryError(err.Error())
+		}
+		if strings.TrimSpace(q.ID) == "" {
+			return encodeQueryError("around query requires id")
+		}
+		msgs, err := e.store.GetMessagesAround(parsed.Raw, q.ID, q.Limit)
+		if err != nil {
+			return encodeQueryError(err.Error())
+		}
+		return encodeQueryOK(msgs)
+
 	case "search":
 		hits, err := e.store.SearchMessages(q.Text, q.Limit)
 		if err != nil {

@@ -30,6 +30,7 @@ pub fn run() {
             commands::restore_session,
             commands::rooms_snapshot,
             commands::open_room,
+            commands::open_room_around,
             commands::open_thread,
             commands::close_thread,
             commands::paginate_thread_back,

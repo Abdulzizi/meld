@@ -30,6 +30,7 @@ pub struct OpenRoomState {
     pub limit: usize,
     pub oldest_raw_id: Option<String>,
     pub latest_raw_id: Option<String>,
+    pub anchored: bool,
     pub generation: u64,
 }
 
@@ -165,6 +166,24 @@ pub async fn query_chats(state: &LocalState) -> Result<Vec<RoomSummary>, String>
     let mut summaries: Vec<RoomSummary> = chats.into_iter().map(map_chat).collect();
     sort_room_summaries(&mut summaries);
     Ok(summaries)
+}
+
+pub async fn query_room_messages_around(
+    chat_id: &str,
+    event_id: &str,
+    limit: usize,
+) -> Result<Vec<EngineMessage>, String> {
+    let data = engine::query_async(json!({
+        "q": "around",
+        "chat_id": chat_id,
+        "id": event_id,
+        "limit": limit,
+    }))
+    .await?;
+    if data.is_null() {
+        return Ok(Vec::new());
+    }
+    serde_json::from_value(data).map_err(|e| format!("invalid around payload: {e}"))
 }
 
 pub async fn query_room_messages(
@@ -413,8 +432,41 @@ pub fn spawn_event_worker(app: &AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::{scope_legacy_wa_room, LocalState};
+    use super::{extract_id_bounds, scope_legacy_wa_room, EngineMessage, LocalState};
     use std::path::PathBuf;
+
+    fn msg(id: &str, status: &str) -> EngineMessage {
+        EngineMessage {
+            id: id.to_owned(),
+            chat_id: "tg:user:1".to_owned(),
+            sender_id: String::new(),
+            sender_name: String::new(),
+            from_me: false,
+            ts: 0,
+            kind: "text".to_owned(),
+            text: String::new(),
+            media: None,
+            reply_to: None,
+            reactions: Vec::new(),
+            edited: false,
+            status: status.to_owned(),
+            error: String::new(),
+            client_id: String::new(),
+        }
+    }
+
+    #[test]
+    fn anchored_window_bounds_ignore_pending_edges() {
+        let msgs = vec![
+            msg("pending:abc", "pending"),
+            msg("41", "sent"),
+            msg("42", "sent"),
+            msg("pending:def", "failed"),
+        ];
+        let (oldest, latest) = extract_id_bounds(&msgs);
+        assert_eq!(oldest.as_deref(), Some("41"));
+        assert_eq!(latest.as_deref(), Some("42"));
+    }
 
     #[test]
     fn stores_startup_error_round_trip() {

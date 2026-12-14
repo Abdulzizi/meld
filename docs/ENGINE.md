@@ -79,6 +79,7 @@ Optional fields are omitted when empty. `text` is the caption for media.
 | `{"q":"members","chat_id","limit"?}` | `[{"id","name","username"}]` for a chat: participants are fetched from the network on first call and cached for 5 minutes. Telegram groups, channels, and DMs plus WhatsApp groups and DMs are supported |
 | `{"q":"messages","chat_id","before_id"?,"limit"}` | `[Message]` oldest to newest, the `limit` messages before `before_id` (or the latest when absent), local store only |
 | `{"q":"message","chat_id","id"}` | `Message` |
+| `{"q":"around","chat_id","id","limit"}` | `[Message]` oldest to newest: the target plus about half of `limit` before and after it. Unknown ids fail; used for search jumps instead of growing the newest-message window |
 | `{"q":"search","text","limit"}` | `[{"chat_id","chat_name","network","message":Message}]`, SQLite FTS5 over message text, newest first |
 | `{"q":"media","chat_id","id","thumbnail"?}` | `{"path","mime"}`: downloads on first call (network, may block), then cached under `data_dir/media/` |
 | `{"q":"avatar","chat_id"}` | `{"path","mime"}` or `{"path":""}` when there is none: downloads on first call, cached under `data_dir/avatars/` |

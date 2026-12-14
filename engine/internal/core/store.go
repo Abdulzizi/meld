@@ -3080,3 +3080,89 @@ func (s *Store) ClearMediaCache() (int64, error) {
 	}
 	return freed, nil
 }
+
+func (s *Store) GetMessagesAround(chatID, msgID string, limit int) ([]Message, error) {
+	if limit <= 0 {
+		limit = 40
+	}
+	if limit > 500 {
+		limit = 500
+	}
+	var targetTS, targetSort int64
+	err := s.db.QueryRow(
+		`SELECT ts, sort_order FROM messages WHERE chat_id = ? AND id = ?`, chatID, msgID,
+	).Scan(&targetTS, &targetSort)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, fmt.Errorf("message not found: %s", msgID)
+		}
+		return nil, err
+	}
+
+	half := limit / 2
+	before, err := s.GetMessages(chatID, msgID, half)
+	if err != nil {
+		return nil, err
+	}
+	target, ok, err := s.GetMessage(chatID, msgID)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, fmt.Errorf("message not found: %s", msgID)
+	}
+
+	afterLimit := limit - half
+	if afterLimit < 1 {
+		afterLimit = 1
+	}
+	rows, err := s.db.Query(
+		`SELECT id, chat_id, sender_id, sender_name, from_me, ts, kind, text,
+		 media_json, reply_to_json, edited, status, error, client_id
+		 FROM messages
+		 WHERE chat_id = ? AND (
+			ts > ? OR
+			(ts = ? AND sort_order > ?) OR
+			(ts = ? AND sort_order = ? AND id > ?)
+		 )
+		 ORDER BY ts ASC, sort_order ASC, id ASC
+		 LIMIT ?`,
+		chatID, targetTS, targetTS, targetSort, targetTS, targetSort, msgID, afterLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	after := make([]Message, 0)
+	ids := []string{target.ID}
+	for rows.Next() {
+		m, err := scanMessageRow(rows.Scan)
+		if err != nil {
+			return nil, err
+		}
+		after = append(after, m)
+		ids = append(ids, m.ID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	rxMap, err := s.loadReactionsMap(chatID, ids)
+	if err != nil {
+		return nil, err
+	}
+	if rx := rxMap[target.ID]; len(rx) > 0 {
+		target.Reactions = rx
+	}
+	out := make([]Message, 0, len(before)+1+len(after))
+	out = append(out, before...)
+	out = append(out, target)
+	for _, m := range after {
+		if rx := rxMap[m.ID]; len(rx) > 0 {
+			m.Reactions = rx
+		}
+		out = append(out, m)
+	}
+	return out, nil
+}

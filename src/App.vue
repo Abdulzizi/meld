@@ -44,6 +44,8 @@ const {
   threadReachedStart,
   threadSending,
   highlightEventId,
+  searchAnchor,
+  jumpToLatest,
   bootstrap,
   completeOnboarding,
   signOut,
@@ -294,6 +296,7 @@ async function handleDeleteFolder(folderId: string): Promise<void> {
           :capabilities-loading="capabilitiesLoading"
           :items="timelineItems"
           :highlight-event-id="highlightEventId"
+          :search-active="searchAnchor?.roomId === selectedRoomId"
           :typing-users="typingUsers"
           :sync-state="syncState"
           :folders="folders"
@@ -316,6 +319,7 @@ async function handleDeleteFolder(folderId: string): Promise<void> {
           @typing="sendTypingNotice"
           @mark-read="markRoomRead"
           @load-older="loadOlderMessages"
+          @jump-to-latest="jumpToLatest"
           @toggle-pin="togglePin"
           @toggle-mute="toggleMute"
           @toggle-archive="toggleArchive"

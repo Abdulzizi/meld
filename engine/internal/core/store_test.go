@@ -879,3 +879,62 @@ func TestStoreClearMediaCache(t *testing.T) {
 		t.Fatalf("avatar path not cleared: %q (err=%v)", avatarPathNow, err)
 	}
 }
+
+func TestStoreGetMessagesAround(t *testing.T) {
+	st, err := OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer st.Close()
+
+	chatID := "wa:wa1:15550002222@s.whatsapp.net"
+	for i := 1; i <= 9; i++ {
+		if _, err := st.UpsertMessage(StoredMessage{
+			Message: Message{
+				ID:     fmt.Sprintf("m%d", i),
+				ChatID: chatID,
+				TS:     int64(i * 1000),
+				Kind:   "text",
+				Text:   fmt.Sprintf("msg %d", i),
+			},
+		}, i%2 == 0, false); err != nil {
+			t.Fatalf("insert m%d: %v", i, err)
+		}
+	}
+
+	ids := func(msgs []Message) []string {
+		out := make([]string, len(msgs))
+		for i, m := range msgs {
+			out[i] = m.ID
+		}
+		return out
+	}
+
+	middle, err := st.GetMessagesAround(chatID, "m5", 4)
+	if err != nil {
+		t.Fatalf("around middle: %v", err)
+	}
+	if got := strings.Join(ids(middle), ","); got != "m3,m4,m5,m6,m7" {
+		t.Fatalf("middle window = %s, want m3,m4,m5,m6,m7", got)
+	}
+
+	first, err := st.GetMessagesAround(chatID, "m1", 4)
+	if err != nil {
+		t.Fatalf("around first: %v", err)
+	}
+	if got := strings.Join(ids(first), ","); got != "m1,m2,m3" {
+		t.Fatalf("first window = %s, want m1,m2,m3", got)
+	}
+
+	last, err := st.GetMessagesAround(chatID, "m9", 4)
+	if err != nil {
+		t.Fatalf("around last: %v", err)
+	}
+	if got := strings.Join(ids(last), ","); got != "m7,m8,m9" {
+		t.Fatalf("last window = %s, want m7,m8,m9", got)
+	}
+
+	if _, err := st.GetMessagesAround(chatID, "missing", 4); err == nil {
+		t.Fatal("around unknown id did not fail")
+	}
+}

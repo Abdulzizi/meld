@@ -149,6 +149,7 @@ pub async fn open_room(
             limit: initial_limit,
             oldest_raw_id: None,
             latest_raw_id: None,
+            anchored: false,
             generation,
         });
     }
@@ -164,6 +165,48 @@ pub async fn open_room(
         {
             open.oldest_raw_id = oldest;
             open.latest_raw_id = latest;
+        }
+    }
+
+    Ok(msgs.into_iter().map(map_message).collect())
+}
+
+#[tauri::command]
+pub async fn open_room_around(
+    state: State<'_, LocalState>,
+    room_id: String,
+    event_id: String,
+    limit: Option<u16>,
+) -> Result<Vec<TimelineItem>, String> {
+    let event_id = event_id.trim();
+    if event_id.is_empty() {
+        return Err("missing event id".to_owned());
+    }
+    let initial_limit = usize::from(limit.unwrap_or(40)).max(1);
+    let generation = state.room_gen.fetch_add(1, Ordering::SeqCst) + 1;
+
+    {
+        let mut guard = state.open_room.lock().await;
+        *guard = Some(OpenRoomState {
+            room_id: room_id.clone(),
+            limit: initial_limit,
+            oldest_raw_id: None,
+            latest_raw_id: None,
+            anchored: true,
+            generation,
+        });
+    }
+
+    let msgs = crate::local::query_room_messages_around(&room_id, event_id, initial_limit).await?;
+    let (oldest, _) = extract_id_bounds(&msgs);
+
+    {
+        let mut guard = state.open_room.lock().await;
+        if let Some(open) = guard.as_mut()
+            && open.room_id == room_id
+            && open.generation == generation
+        {
+            open.oldest_raw_id = oldest;
         }
     }
 
@@ -258,15 +301,21 @@ pub async fn paginate_back(
     state: State<'_, LocalState>,
     room_id: String,
 ) -> Result<bool, String> {
-    let (oldest_raw_id, current_limit, generation) = {
+    let (oldest_raw_id, current_limit, generation, anchored) = {
         let guard = state.open_room.lock().await;
         match guard.as_ref() {
-            Some(open) if open.room_id == room_id => {
-                (open.oldest_raw_id.clone(), open.limit, open.generation)
-            }
+            Some(open) if open.room_id == room_id => (
+                open.oldest_raw_id.clone(),
+                open.limit,
+                open.generation,
+                open.anchored,
+            ),
             _ => return Err("room timeline is not open".to_owned()),
         }
     };
+    if anchored {
+        return Ok(true);
+    }
 
     let older = query_room_messages(&room_id, oldest_raw_id.as_deref(), 40).await?;
     if !older.is_empty() {

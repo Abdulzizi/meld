@@ -150,6 +150,7 @@ const props = defineProps<{
   reachedStart: boolean;
   sending: boolean;
   error?: string | null;
+  searchActive?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -167,6 +168,7 @@ const emit = defineEmits<{
   (e: "typing", roomId: string, typing: boolean): void;
   (e: "mark-read", roomId: string): void;
   (e: "load-older"): void;
+  (e: "jump-to-latest"): void;
   (e: "toggle-pin", roomId: string): void;
   (e: "toggle-mute", roomId: string): void;
   (e: "toggle-archive", roomId: string): void;
@@ -1058,6 +1060,7 @@ function onScroll(): void {
     !props.loading &&
     !props.paginating &&
     !props.reachedStart &&
+    !props.searchActive &&
     props.items.length > 0 &&
     Date.now() > autoPaginateBlockedUntil
   ) {
@@ -1067,7 +1070,7 @@ function onScroll(): void {
 }
 
 function requestLoadOlder(): void {
-  if (props.paginating || props.reachedStart) {
+  if (props.paginating || props.reachedStart || props.searchActive) {
     return;
   }
   const el = scroller.value;
@@ -2158,7 +2161,23 @@ watch(
 
             <div v-else class="mx-auto flex w-full max-w-[820px] flex-1 flex-col">
               <div
-                v-if="!reachedStart"
+                v-if="searchActive"
+                role="status"
+                class="mb-3 flex shrink-0 items-center justify-between gap-3 rounded-[10px] border border-border bg-sidebar px-3 py-2 text-[0.75rem]"
+              >
+                <span class="text-muted-foreground">Showing a search result</span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  @click="emit('jump-to-latest')"
+                >
+                  Jump to latest
+                </Button>
+              </div>
+
+              <div
+                v-if="!reachedStart && !searchActive"
                 class="flex justify-center pb-4 shrink-0"
               >
                 <Button
