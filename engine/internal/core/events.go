@@ -9,13 +9,13 @@ type eventBatcher struct {
 	emit  func(any)
 	delay time.Duration
 
-	mu          sync.Mutex
-	stopped     bool
-	timer       *time.Timer
-	chatsOrder  []string
-	chatsSet    map[string]struct{}
-	msgsOrder   map[string][]string
-	msgsSet     map[string]map[string]struct{}
+	mu         sync.Mutex
+	stopped    bool
+	timer      *time.Timer
+	chatsOrder []string
+	chatsSet   map[string]struct{}
+	msgsOrder  map[string][]string
+	msgsSet    map[string]map[string]struct{}
 }
 
 func newEventBatcher(emit func(any), delay time.Duration) *eventBatcher {

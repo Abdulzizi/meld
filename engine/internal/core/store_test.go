@@ -2,35 +2,41 @@ package core
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/gotd/td/telegram/updates"
+	"go.mau.fi/whatsmeow/types"
 )
 
 func TestParseChatIDAndLegacyNormalization(t *testing.T) {
 	valid := []struct {
-		raw     string
-		network string
-		canon   string
-		tgKind  TGPeerKind
-		tgID    int64
+		raw       string
+		network   string
+		canon     string
+		waAccount string
+		tgKind    TGPeerKind
+		tgID      int64
 	}{
-		{"wa:15551234567@s.whatsapp.net", NetworkWhatsApp, "wa:15551234567@s.whatsapp.net", "", 0},
-		{"wa:120363000000@g.us", NetworkWhatsApp, "wa:120363000000@g.us", "", 0},
-		{"wa:99887766@lid", NetworkWhatsApp, "wa:99887766@lid", "", 0},
-		{"wa:15551234567:2@s.whatsapp.net", NetworkWhatsApp, "wa:15551234567@s.whatsapp.net", "", 0},
-		{"tg:user:42", NetworkTelegram, "tg:user:42", TGPeerUser, 42},
-		{"tg:chat:100", NetworkTelegram, "tg:chat:100", TGPeerChat, 100},
-		{"tg:channel:2001", NetworkTelegram, "tg:channel:2001", TGPeerChannel, 2001},
+		{"wa:wa1:15551234567@s.whatsapp.net", NetworkWhatsApp, "wa:wa1:15551234567@s.whatsapp.net", "wa1", "", 0},
+		{"wa:wa1:120363000000@g.us", NetworkWhatsApp, "wa:wa1:120363000000@g.us", "wa1", "", 0},
+		{"wa:wa1:99887766@lid", NetworkWhatsApp, "wa:wa1:99887766@lid", "wa1", "", 0},
+		{"wa:wa1:15551234567:2@s.whatsapp.net", NetworkWhatsApp, "wa:wa1:15551234567@s.whatsapp.net", "wa1", "", 0},
+		{"wa:wa12:15551234567@s.whatsapp.net", NetworkWhatsApp, "wa:wa12:15551234567@s.whatsapp.net", "wa12", "", 0},
+		{"tg:user:42", NetworkTelegram, "tg:user:42", "", TGPeerUser, 42},
+		{"tg:chat:100", NetworkTelegram, "tg:chat:100", "", TGPeerChat, 100},
+		{"tg:channel:2001", NetworkTelegram, "tg:channel:2001", "", TGPeerChannel, 2001},
 	}
 	for _, tc := range valid {
 		p, err := ParseChatID(tc.raw)
 		if err != nil {
 			t.Fatalf("ParseChatID(%q) failed: %v", tc.raw, err)
 		}
-		if p.Network != tc.network || p.Raw != tc.canon || p.TGKind != tc.tgKind || p.TGPeerID != tc.tgID {
-			t.Fatalf("ParseChatID(%q) = %+v, want network=%s canon=%s tgKind=%s tgID=%d", tc.raw, p, tc.network, tc.canon, tc.tgKind, tc.tgID)
+		if p.Network != tc.network || p.Raw != tc.canon || p.WAAccount != tc.waAccount || p.TGKind != tc.tgKind || p.TGPeerID != tc.tgID {
+			t.Fatalf("ParseChatID(%q) = %+v, want network=%s canon=%s waAccount=%s tgKind=%s tgID=%d", tc.raw, p, tc.network, tc.canon, tc.waAccount, tc.tgKind, tc.tgID)
 		}
 	}
 
@@ -39,6 +45,13 @@ func TestParseChatIDAndLegacyNormalization(t *testing.T) {
 		"15551234567@s.whatsapp.net",
 		"wa:",
 		"wa:bad",
+		"wa:15551234567@s.whatsapp.net",
+		"wa:120363000000@g.us",
+		"wa:WA1:15551234567@s.whatsapp.net",
+		"wa::15551234567@s.whatsapp.net",
+		"wa:wa-1:15551234567@s.whatsapp.net",
+		"wa:wa1:",
+		"wa:abcdefghijklmnopqrstuvwxyz1234567:15551234567@s.whatsapp.net",
 		"tg:",
 		"tg:user:",
 		"tg:user:0",
@@ -58,8 +71,34 @@ func TestParseChatIDAndLegacyNormalization(t *testing.T) {
 		t.Fatalf("NormalizeLegacyChatID got (%q, %d, %v)", norm, hash, err)
 	}
 	normWA, _, err := NormalizeLegacyChatID(NetworkWhatsApp, "123@s.whatsapp.net")
-	if err != nil || normWA != "wa:123@s.whatsapp.net" {
+	if err != nil || normWA != "wa:wa1:123@s.whatsapp.net" {
 		t.Fatalf("NormalizeLegacyChatID WA got (%q, %v)", normWA, err)
+	}
+	normLegacy, _, err := NormalizeLegacyChatID("", "wa:123@s.whatsapp.net")
+	if err != nil || normLegacy != "wa:wa1:123@s.whatsapp.net" {
+		t.Fatalf("NormalizeLegacyChatID legacy WA got (%q, %v)", normLegacy, err)
+	}
+	normScoped, _, err := NormalizeLegacyChatID(NetworkWhatsApp, "wa:wa2:123@s.whatsapp.net")
+	if err != nil || normScoped != "wa:wa2:123@s.whatsapp.net" {
+		t.Fatalf("NormalizeLegacyChatID scoped WA got (%q, %v)", normScoped, err)
+	}
+}
+
+func TestWAChatIDRoundTrip(t *testing.T) {
+	jid, err := types.ParseJID("15551234567:9@s.whatsapp.net")
+	if err != nil {
+		t.Fatalf("ParseJID: %v", err)
+	}
+	raw := FormatWAChatID("wa3", jid)
+	if raw != "wa:wa3:15551234567@s.whatsapp.net" {
+		t.Fatalf("FormatWAChatID = %q", raw)
+	}
+	parsed, err := ParseChatID(raw)
+	if err != nil {
+		t.Fatalf("ParseChatID: %v", err)
+	}
+	if parsed.WAAccount != "wa3" || parsed.WAJID != jid.ToNonAD() || parsed.Raw != raw || parsed.Network != NetworkWhatsApp {
+		t.Fatalf("round trip = %+v", parsed)
 	}
 }
 
@@ -270,5 +309,295 @@ func TestStoreMergeWAChatAndTGStatePersistence(t *testing.T) {
 	hash, found, err := st2.GetChannelAccessHash(ctx, 42, 777)
 	if err != nil || !found || hash != 123456789 {
 		t.Fatalf("expected persisted access hash, got %d found=%v err=%v", hash, found, err)
+	}
+}
+
+func TestStoreWAAccountsAndLabels(t *testing.T) {
+	st, err := OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer st.Close()
+
+	accounts, err := st.ListWAAccounts()
+	if err != nil || len(accounts) != 0 {
+		t.Fatalf("expected no whatsapp accounts, got %+v (err=%v)", accounts, err)
+	}
+
+	first, err := st.ReserveWAAccount()
+	if err != nil || first != "wa1" {
+		t.Fatalf("ReserveWAAccount = %q (err=%v)", first, err)
+	}
+	second, err := st.ReserveWAAccount()
+	if err != nil || second != "wa2" {
+		t.Fatalf("ReserveWAAccount = %q (err=%v)", second, err)
+	}
+
+	if err := st.SetWAAccountJID(first, "15551234567@s.whatsapp.net", "Alice"); err != nil {
+		t.Fatalf("SetWAAccountJID: %v", err)
+	}
+	if err := st.SetWAAccountJID("nope", "1@s.whatsapp.net", ""); err == nil {
+		t.Fatal("expected error for unknown whatsapp account")
+	}
+	label, err := st.WAAccountLabel(first)
+	if err != nil || label != "WhatsApp · 15551234567" {
+		t.Fatalf("WAAccountLabel = %q (err=%v)", label, err)
+	}
+	label, err = st.WAAccountLabel(second)
+	if err != nil || label != "WhatsApp" {
+		t.Fatalf("WAAccountLabel unpaired = %q (err=%v)", label, err)
+	}
+	slug, err := st.WAAccountByJID("15551234567@s.whatsapp.net")
+	if err != nil || slug != first {
+		t.Fatalf("WAAccountByJID = %q (err=%v)", slug, err)
+	}
+	if err := st.SetAccount(NetworkWhatsApp, first, "connected", "15551234567@s.whatsapp.net", "Alice"); err != nil {
+		t.Fatalf("SetAccount whatsapp: %v", err)
+	}
+	if err := st.SetAccount(NetworkTelegram, "", "connected", "42", "Bob"); err != nil {
+		t.Fatalf("SetAccount telegram: %v", err)
+	}
+
+	infos, err := st.ListAccounts()
+	if err != nil || len(infos) != 2 {
+		t.Fatalf("ListAccounts = %+v (err=%v)", infos, err)
+	}
+	if infos[0].Network != NetworkWhatsApp || infos[0].Account != first || infos[0].Label != "WhatsApp · 15551234567" {
+		t.Fatalf("unexpected whatsapp account info: %+v", infos[0])
+	}
+	if infos[1].Network != NetworkTelegram || infos[1].Account != "" || infos[1].Label != "Telegram" {
+		t.Fatalf("unexpected telegram account info: %+v", infos[1])
+	}
+
+	if err := st.SetAccount(NetworkWhatsApp, first, "logged_out", "", ""); err != nil {
+		t.Fatalf("SetAccount unlink: %v", err)
+	}
+	accounts, err = st.ListWAAccounts()
+	if err != nil || len(accounts) != 2 || accounts[0].Slug != first || accounts[0].JID != "15551234567@s.whatsapp.net" {
+		t.Fatalf("unlink dropped whatsapp account: %+v (err=%v)", accounts, err)
+	}
+}
+
+func TestStoreMigratesLegacyWhatsAppIDs(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "meld.db")
+	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(dbPath))
+	if err != nil {
+		t.Fatalf("open legacy db: %v", err)
+	}
+	stmts := []string{
+		`CREATE TABLE accounts (
+			network TEXT PRIMARY KEY,
+			state TEXT NOT NULL DEFAULT 'logged_out',
+			id TEXT NOT NULL DEFAULT '',
+			name TEXT NOT NULL DEFAULT ''
+		)`,
+		`INSERT INTO accounts (network, state, id, name) VALUES ('whatsapp', 'connected', '15551234567@s.whatsapp.net', 'Alice')`,
+		`INSERT INTO accounts (network, state, id, name) VALUES ('telegram', 'connected', '42', 'Bob')`,
+		`CREATE TABLE chats (
+			id TEXT PRIMARY KEY,
+			network TEXT NOT NULL,
+			name TEXT NOT NULL DEFAULT '',
+			is_group INTEGER NOT NULL DEFAULT 0,
+			has_avatar INTEGER NOT NULL DEFAULT 0,
+			avatar_path TEXT NOT NULL DEFAULT '',
+			avatar_mime TEXT NOT NULL DEFAULT '',
+			avatar_photo_id TEXT NOT NULL DEFAULT '',
+			is_pinned INTEGER NOT NULL DEFAULT 0,
+			is_archived INTEGER NOT NULL DEFAULT 0,
+			is_muted INTEGER NOT NULL DEFAULT 0,
+			unread_count INTEGER NOT NULL DEFAULT 0,
+			mention_count INTEGER NOT NULL DEFAULT 0,
+			last_preview TEXT NOT NULL DEFAULT '',
+			last_ts INTEGER NOT NULL DEFAULT 0,
+			last_message_id TEXT NOT NULL DEFAULT '',
+			last_read_ts INTEGER NOT NULL DEFAULT 0,
+			last_read_id TEXT NOT NULL DEFAULT '',
+			read_inbox_max_id INTEGER NOT NULL DEFAULT 0,
+			read_outbox_max_id INTEGER NOT NULL DEFAULT 0
+		)`,
+		`CREATE TABLE messages (
+			chat_id TEXT NOT NULL,
+			id TEXT NOT NULL,
+			sender_id TEXT NOT NULL DEFAULT '',
+			sender_name TEXT NOT NULL DEFAULT '',
+			from_me INTEGER NOT NULL DEFAULT 0,
+			ts INTEGER NOT NULL DEFAULT 0,
+			sort_order INTEGER NOT NULL DEFAULT 0,
+			kind TEXT NOT NULL DEFAULT 'text',
+			text TEXT NOT NULL DEFAULT '',
+			media_json TEXT NOT NULL DEFAULT '',
+			media_meta BLOB,
+			media_path TEXT NOT NULL DEFAULT '',
+			media_mime TEXT NOT NULL DEFAULT '',
+			thumb_path TEXT NOT NULL DEFAULT '',
+			thumb_mime TEXT NOT NULL DEFAULT '',
+			reply_to_json TEXT NOT NULL DEFAULT '',
+			edited INTEGER NOT NULL DEFAULT 0,
+			status TEXT NOT NULL DEFAULT '',
+			error TEXT NOT NULL DEFAULT '',
+			client_id TEXT NOT NULL DEFAULT '',
+			send_payload TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (chat_id, id)
+		)`,
+		`CREATE TABLE reactions (
+			chat_id TEXT NOT NULL,
+			message_id TEXT NOT NULL,
+			sender_id TEXT NOT NULL,
+			key TEXT NOT NULL,
+			mine INTEGER NOT NULL DEFAULT 0,
+			count INTEGER NOT NULL DEFAULT 1,
+			PRIMARY KEY (chat_id, message_id, sender_id, key)
+		)`,
+		`CREATE VIRTUAL TABLE messages_fts USING fts5(
+			chat_id UNINDEXED,
+			message_id UNINDEXED,
+			text
+		)`,
+		`INSERT INTO chats (id, network, name, unread_count, last_ts, last_message_id) VALUES
+			('wa:15551234567@s.whatsapp.net', 'whatsapp', 'Alice', 2, 3000, 'm3'),
+			('wa:120363000000@g.us', 'whatsapp', 'Group', 3, 2000, 'm2'),
+			('tg:user:42', 'telegram', 'Bob', 0, 4000, '42')`,
+		`INSERT INTO messages (chat_id, id, sender_id, sender_name, ts, kind, text, status, client_id, send_payload) VALUES
+			('wa:15551234567@s.whatsapp.net', 'm1', '15551234567@s.whatsapp.net', 'Alice', 1000, 'text', 'alpha one', 'sent', '', ''),
+			('wa:120363000000@g.us', 'm2', '15551234567@s.whatsapp.net', 'Alice', 2000, 'text', 'group beta', 'queued', 'c2', '{"kind":"text","reply_to":"wa:15551234567@s.whatsapp.net"}'),
+			('wa:15551234567@s.whatsapp.net', 'm3', '15551234567@s.whatsapp.net', 'Alice', 3000, 'text', 'later', 'queued', 'c3', '{"kind":"text","text":"wa:19998887777@s.whatsapp.net"}'),
+			('tg:user:42', '42', '42', 'Bob', 4000, 'text', 'telegram gamma', 'sent', '', '')`,
+		`INSERT INTO reactions (chat_id, message_id, sender_id, key, mine, count) VALUES
+			('wa:15551234567@s.whatsapp.net', 'm1', '15551234567@s.whatsapp.net', 'x', 0, 1)`,
+		`INSERT INTO messages_fts (chat_id, message_id, text) VALUES
+			('wa:15551234567@s.whatsapp.net', 'm1', 'alpha one'),
+			('wa:120363000000@g.us', 'm2', 'group beta'),
+			('tg:user:42', '42', 'telegram gamma')`,
+	}
+	for _, stmt := range stmts {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatalf("legacy schema: %v", err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("close legacy db: %v", err)
+	}
+
+	st, err := OpenStore(dir)
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+
+	personID := "wa:wa1:15551234567@s.whatsapp.net"
+	groupID := "wa:wa1:120363000000@g.us"
+	person, ok, err := st.GetChat(personID)
+	if err != nil || !ok {
+		t.Fatalf("scoped person chat missing: ok=%v err=%v", ok, err)
+	}
+	if person.Name != "Alice" || person.UnreadCount != 2 || person.LastMessageID != "m3" {
+		t.Fatalf("person chat not preserved: %+v", person)
+	}
+	if person.Account != "wa1" || person.AccountLabel != "WhatsApp · 15551234567" {
+		t.Fatalf("person chat account = %q label = %q", person.Account, person.AccountLabel)
+	}
+	if _, ok, _ := st.GetChat("wa:15551234567@s.whatsapp.net"); ok {
+		t.Fatal("legacy chat id survived migration")
+	}
+	group, ok, err := st.GetChat(groupID)
+	if err != nil || !ok || group.Name != "Group" || group.UnreadCount != 3 {
+		t.Fatalf("group chat not preserved: %+v ok=%v err=%v", group, ok, err)
+	}
+	tg, ok, err := st.GetChat("tg:user:42")
+	if err != nil || !ok || tg.Name != "Bob" || tg.Account != "" || tg.AccountLabel != "Telegram" {
+		t.Fatalf("telegram chat changed: %+v ok=%v err=%v", tg, ok, err)
+	}
+
+	msgs, err := st.GetMessages(personID, "", 10)
+	if err != nil || len(msgs) != 2 {
+		t.Fatalf("person messages = %+v (err=%v)", msgs, err)
+	}
+	for _, m := range msgs {
+		if m.ChatID != personID {
+			t.Fatalf("message chat id not scoped: %+v", m)
+		}
+	}
+	failed, ok, err := st.GetMessage(personID, "m3")
+	if err != nil || !ok || failed.Status != "failed" || failed.Error == "" {
+		t.Fatalf("unrewritten queued send not failed: %+v ok=%v err=%v", failed, ok, err)
+	}
+	queued, ok, err := st.GetPendingByClientID(groupID, "c2")
+	if err != nil || !ok {
+		t.Fatalf("queued payload missing: ok=%v err=%v", ok, err)
+	}
+	if !strings.Contains(queued.SendPayload, personID) || strings.Contains(queued.SendPayload, `"wa:15551234567@s.whatsapp.net"`) {
+		t.Fatalf("send payload not rewritten: %s", queued.SendPayload)
+	}
+	reacted, ok, err := st.GetMessage(personID, "m1")
+	if err != nil || !ok || len(reacted.Reactions) != 1 {
+		t.Fatalf("reaction not migrated: %+v ok=%v err=%v", reacted.Reactions, ok, err)
+	}
+
+	var legacyFTS int
+	if err := st.db.QueryRow(
+		`SELECT COUNT(*) FROM messages_fts WHERE chat_id LIKE 'wa:%' AND length(chat_id) - length(replace(chat_id, ':', '')) = 1`,
+	).Scan(&legacyFTS); err != nil || legacyFTS != 0 {
+		t.Fatalf("legacy fts rows = %d (err=%v)", legacyFTS, err)
+	}
+	hits, err := st.SearchMessages("alpha", 10)
+	if err != nil || len(hits) != 1 || hits[0].ChatID != personID {
+		t.Fatalf("fts search after migration = %+v (err=%v)", hits, err)
+	}
+
+	waAccounts, err := st.ListWAAccounts()
+	if err != nil || len(waAccounts) != 1 {
+		t.Fatalf("wa accounts = %+v (err=%v)", waAccounts, err)
+	}
+	if waAccounts[0].Slug != "wa1" || waAccounts[0].JID != "15551234567@s.whatsapp.net" || waAccounts[0].Label != "WhatsApp · 15551234567" {
+		t.Fatalf("wa1 row = %+v", waAccounts[0])
+	}
+	if slug, err := st.WAAccountByJID("15551234567@s.whatsapp.net"); err != nil || slug != "wa1" {
+		t.Fatalf("WAAccountByJID = %q (err=%v)", slug, err)
+	}
+	infos, err := st.ListAccounts()
+	if err != nil || len(infos) != 2 {
+		t.Fatalf("accounts = %+v (err=%v)", infos, err)
+	}
+	for _, info := range infos {
+		switch info.Network {
+		case NetworkWhatsApp:
+			if info.Account != "wa1" || info.State != "connected" || info.ID != "15551234567@s.whatsapp.net" {
+				t.Fatalf("whatsapp account row = %+v", info)
+			}
+		case NetworkTelegram:
+			if info.Account != "" || info.Label != "Telegram" {
+				t.Fatalf("telegram account row = %+v", info)
+			}
+		default:
+			t.Fatalf("unexpected account row = %+v", info)
+		}
+	}
+
+	if err := st.SetAccount(NetworkWhatsApp, "wa1", "connected", "15551234567@s.whatsapp.net", "Alice"); err != nil {
+		t.Fatalf("SetAccount after migration: %v", err)
+	}
+	if infos, err := st.ListAccounts(); err != nil || len(infos) != 2 {
+		t.Fatalf("composite accounts key broken: %+v (err=%v)", infos, err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatalf("close store: %v", err)
+	}
+
+	st2, err := OpenStore(dir)
+	if err != nil {
+		t.Fatalf("reopen store: %v", err)
+	}
+	defer st2.Close()
+	chats, err := st2.ListChats()
+	if err != nil || len(chats) != 3 {
+		t.Fatalf("chats after reopen = %+v (err=%v)", chats, err)
+	}
+	for _, c := range chats {
+		if strings.Contains(c.ID, "wa:wa1:wa1:") {
+			t.Fatalf("chat id migrated twice: %s", c.ID)
+		}
+	}
+	if waAccounts, err := st2.ListWAAccounts(); err != nil || len(waAccounts) != 1 {
+		t.Fatalf("wa accounts after reopen = %+v (err=%v)", waAccounts, err)
 	}
 }

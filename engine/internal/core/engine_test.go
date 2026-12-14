@@ -53,20 +53,20 @@ func TestParseCommandValidation(t *testing.T) {
 		`{"cmd":"tg_code","code":"12345"}`,
 		`{"cmd":"tg_password","password":"secret"}`,
 		`{"cmd":"tg_logout"}`,
-		`{"cmd":"send","chat_id":"wa:123@s.whatsapp.net","text":"hi","client_id":"c1"}`,
+		`{"cmd":"send","chat_id":"wa:wa1:123@s.whatsapp.net","text":"hi","client_id":"c1"}`,
 		`{"cmd":"send","chat_id":"tg:user:1","text":"@Sari hi","client_id":"c3","mentions":[{"id":"1","offset":0,"length":5}]}`,
 		`{"cmd":"send","network":"whatsapp","chat_id":"123@s.whatsapp.net","text":"hi"}`,
 		`{"cmd":"send","network":"telegram","chat_id":"user:1:2","text":"hi"}`,
 		`{"cmd":"send_media","chat_id":"tg:user:1","path":"/tmp/a.ogg","mime":"audio/ogg","voice":true,"duration_ms":1200,"client_id":"c2"}`,
-		`{"cmd":"react","chat_id":"wa:123@s.whatsapp.net","id":"m1","key":"👍"}`,
+		`{"cmd":"react","chat_id":"wa:wa1:123@s.whatsapp.net","id":"m1","key":"👍"}`,
 		`{"cmd":"edit","chat_id":"tg:user:1","id":"42","text":"edited"}`,
 		`{"cmd":"delete","chat_id":"tg:user:1","id":"42"}`,
-		`{"cmd":"mark_read","chat_id":"wa:123@s.whatsapp.net","id":"m1"}`,
-		`{"cmd":"typing","chat_id":"wa:123@s.whatsapp.net","active":true}`,
-		`{"cmd":"set_chat","chat_id":"wa:123@s.whatsapp.net","pinned":true}`,
+		`{"cmd":"mark_read","chat_id":"wa:wa1:123@s.whatsapp.net","id":"m1"}`,
+		`{"cmd":"typing","chat_id":"wa:wa1:123@s.whatsapp.net","active":true}`,
+		`{"cmd":"set_chat","chat_id":"wa:wa1:123@s.whatsapp.net","pinned":true}`,
 		`{"cmd":"load_history","chat_id":"tg:user:1","before_id":"40"}`,
-		`{"cmd":"retry","chat_id":"wa:123@s.whatsapp.net","client_id":"c1"}`,
-		`{"cmd":"cancel","chat_id":"wa:123@s.whatsapp.net","client_id":"c1"}`,
+		`{"cmd":"retry","chat_id":"wa:wa1:123@s.whatsapp.net","client_id":"c1"}`,
+		`{"cmd":"cancel","chat_id":"wa:wa1:123@s.whatsapp.net","client_id":"c1"}`,
 		`{"cmd":"status"}`,
 	}
 	for _, raw := range valid {
@@ -199,13 +199,13 @@ func TestPendingToSentAndFailedTransitions(t *testing.T) {
 	}
 	defer eng.Stop()
 
-	if err := eng.Command(`{"cmd":"send","chat_id":"wa:15551234567@s.whatsapp.net","text":"hello world","client_id":"cid-ok"}`); err != nil {
+	if err := eng.Command(`{"cmd":"send","chat_id":"wa:wa1:15551234567@s.whatsapp.net","text":"hello world","client_id":"cid-ok"}`); err != nil {
 		t.Fatalf("send command: %v", err)
 	}
 
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		msg, ok, err := eng.store.GetMessage("wa:15551234567@s.whatsapp.net", "srv-cid-ok")
+		msg, ok, err := eng.store.GetMessage("wa:wa1:15551234567@s.whatsapp.net", "srv-cid-ok")
 		if err == nil && ok && msg.Status == "sent" {
 			if msg.ClientID != "cid-ok" || msg.Text != "hello world" {
 				t.Fatalf("unexpected promoted message: %+v", msg)

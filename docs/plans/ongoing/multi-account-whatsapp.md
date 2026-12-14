@@ -118,8 +118,9 @@ Rejected: keep unscoped `wa:<jid>` for the first account and scope only addition
   - Verify: simultaneous receive on both, history sync on the second link, send from each, media download, restart reconnects both, logout of one leaves the other connected.
   - Exit: written note of whatsmeow surprises (per-account LID mapping, push names, rate limits) before touching the store.
   - Note: harness at `engine/cmd/waspike` (`-pair`, then the plain run; `logout <jid>` on stdin). Manual run with two numbers still pending, so the box stays open. Pinned `Client.Logout` takes a context; it is `Logout(ctx)`, not `Logout()` as the feasibility note assumed.
-- [ ] **W2 Store and ids** — `wa_accounts`, id migration, folder remap, legacy normalization, account-aware store APIs.
+- [x] **W2 Store and ids** — `wa_accounts`, id migration, folder remap, legacy normalization, account-aware store APIs.
   - Verify: `cd engine && go test ./...`; a copy of a current alpha DB opens with chats and history intact.
+  - Note: automated checks pass; the alpha-DB copy check is still manual. `folders.json` is owned by Rust, not the engine, so its remap moved to W4. Chat account fields are filled in `ListChats`/`GetChat`; the rooms query is `chats`.
 - [ ] **W3 Multi-client manager** — `waManager` holds a client per slug; per-account startup, login/logout, QR, caches; account-tagged ingest.
   - Verify: Go tests for routing and scoping; manual two-number run in the CLI.
 - [ ] **W4 Rust and UI** — account fields through DTOs and events; accounts modal, filter pills, badges, notification labels.

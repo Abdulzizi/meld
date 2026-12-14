@@ -18,6 +18,8 @@ type Config struct {
 type Chat struct {
 	ID            string `json:"id"`
 	Network       string `json:"network"`
+	Account       string `json:"account"`
+	AccountLabel  string `json:"account_label"`
 	Name          string `json:"name"`
 	IsGroup       bool   `json:"is_group"`
 	HasAvatar     bool   `json:"has_avatar"`
@@ -85,9 +87,19 @@ type Message struct {
 
 type AccountInfo struct {
 	Network string `json:"network"`
+	Account string `json:"account"`
 	State   string `json:"state"`
 	ID      string `json:"id"`
 	Name    string `json:"name"`
+	Label   string `json:"label"`
+}
+
+type WAAccount struct {
+	Slug      string `json:"slug"`
+	JID       string `json:"jid"`
+	Label     string `json:"label"`
+	PushName  string `json:"push_name"`
+	CreatedTS int64  `json:"created_ts"`
 }
 
 type SearchHit struct {

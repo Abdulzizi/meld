@@ -12,9 +12,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 
 	"github.com/gotd/td/telegram/updates"
+	"go.mau.fi/whatsmeow/types"
 	_ "modernc.org/sqlite"
 )
 
@@ -90,20 +92,28 @@ func OpenStore(dataDir string) (*Store, error) {
 	return s, nil
 }
 
+const accountsTableSQL = `CREATE TABLE IF NOT EXISTS accounts (
+	network TEXT NOT NULL,
+	account TEXT NOT NULL DEFAULT '',
+	state TEXT NOT NULL DEFAULT 'logged_out',
+	id TEXT NOT NULL DEFAULT '',
+	name TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (network, account)
+)`
+
 func (s *Store) init() error {
 	stmts := []string{
 		`PRAGMA journal_mode=WAL`,
 		`PRAGMA busy_timeout=5000`,
 		`PRAGMA synchronous=NORMAL`,
 		`PRAGMA foreign_keys=ON`,
-		`CREATE TABLE IF NOT EXISTS accounts (
-			network TEXT PRIMARY KEY,
-			state TEXT NOT NULL DEFAULT 'logged_out',
-			id TEXT NOT NULL DEFAULT '',
-			name TEXT NOT NULL DEFAULT ''
+		`CREATE TABLE IF NOT EXISTS wa_accounts (
+			slug TEXT PRIMARY KEY,
+			jid TEXT NOT NULL DEFAULT '',
+			label TEXT NOT NULL DEFAULT '',
+			push_name TEXT NOT NULL DEFAULT '',
+			created_ts INTEGER NOT NULL DEFAULT 0
 		)`,
-		`INSERT OR IGNORE INTO accounts (network, state, id, name) VALUES ('whatsapp', 'logged_out', '', '')`,
-		`INSERT OR IGNORE INTO accounts (network, state, id, name) VALUES ('telegram', 'logged_out', '', '')`,
 		`CREATE TABLE IF NOT EXISTS chats (
 			id TEXT PRIMARY KEY,
 			network TEXT NOT NULL,
@@ -196,7 +206,199 @@ func (s *Store) init() error {
 			return fmt.Errorf("init meld.db (%s): %w", stmt, err)
 		}
 	}
+	if err := s.ensureAccountsSchema(); err != nil {
+		return fmt.Errorf("init meld.db (accounts): %w", err)
+	}
+	for _, stmt := range []string{
+		`INSERT OR IGNORE INTO accounts (network, account, state, id, name) VALUES ('whatsapp', 'wa1', 'logged_out', '', '')`,
+		`INSERT OR IGNORE INTO accounts (network, account, state, id, name) VALUES ('telegram', '', 'logged_out', '', '')`,
+	} {
+		if _, err := s.db.Exec(stmt); err != nil {
+			return fmt.Errorf("init meld.db (%s): %w", stmt, err)
+		}
+	}
+	if err := s.migrateLegacyWA(); err != nil {
+		return fmt.Errorf("migrate legacy whatsapp ids: %w", err)
+	}
 	return nil
+}
+
+func (s *Store) ensureAccountsSchema() error {
+	rows, err := s.db.Query(`PRAGMA table_info(accounts)`)
+	if err != nil {
+		return err
+	}
+	exists := false
+	hasAccount := false
+	for rows.Next() {
+		var cid, notNull, pk int
+		var name, colType string
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		exists = true
+		if name == "account" {
+			hasAccount = true
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if exists && hasAccount {
+		return nil
+	}
+	if !exists {
+		_, err := s.db.Exec(accountsTableSQL)
+		return err
+	}
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(`ALTER TABLE accounts RENAME TO accounts_legacy`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(accountsTableSQL); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(
+		`INSERT INTO accounts (network, account, state, id, name)
+		 SELECT network, CASE WHEN network = 'whatsapp' THEN 'wa1' ELSE '' END, state, id, name FROM accounts_legacy`,
+	); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DROP TABLE accounts_legacy`); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+var legacyWAJIDPattern = regexp.MustCompile(`wa:[0-9A-Za-z._-]+@[0-9A-Za-z.-]+`)
+
+func (s *Store) legacyWAChatIDs() ([]string, error) {
+	rows, err := s.db.Query(
+		`SELECT id FROM chats WHERE id LIKE 'wa:%' AND length(id) - length(replace(id, ':', '')) = 1
+		 UNION SELECT chat_id FROM messages WHERE chat_id LIKE 'wa:%' AND length(chat_id) - length(replace(chat_id, ':', '')) = 1
+		 UNION SELECT chat_id FROM reactions WHERE chat_id LIKE 'wa:%' AND length(chat_id) - length(replace(chat_id, ':', '')) = 1
+		 UNION SELECT chat_id FROM messages_fts WHERE chat_id LIKE 'wa:%' AND length(chat_id) - length(replace(chat_id, ':', '')) = 1`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) migrateLegacyWA() error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	var count int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM wa_accounts`).Scan(&count); err != nil {
+		return err
+	}
+	if count > 0 {
+		return nil
+	}
+
+	var legacyJID string
+	err := s.db.QueryRow(
+		`SELECT id FROM accounts WHERE network = ? AND account = ?`,
+		NetworkWhatsApp, DefaultWAAccount,
+	).Scan(&legacyJID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	legacyIDs, err := s.legacyWAChatIDs()
+	if err != nil {
+		return err
+	}
+	if legacyJID == "" && len(legacyIDs) == 0 {
+		return nil
+	}
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.Exec(
+		`INSERT INTO wa_accounts (slug, jid, created_ts) VALUES (?, ?, ?)`,
+		DefaultWAAccount, legacyJID, time.Now().Unix(),
+	); err != nil {
+		return err
+	}
+
+	for _, oldID := range legacyIDs {
+		newID := "wa:" + DefaultWAAccount + ":" + strings.TrimPrefix(oldID, "wa:")
+		if _, err := tx.Exec(
+			`UPDATE messages SET send_payload = replace(send_payload, ?, ?) WHERE instr(send_payload, ?) > 0`,
+			oldID, newID, oldID,
+		); err != nil {
+			return err
+		}
+	}
+
+	var failedRowIDs []int64
+	rows, err := tx.Query(`SELECT rowid, send_payload FROM messages WHERE status = 'queued' AND send_payload != ''`)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var rowID int64
+		var payload string
+		if err := rows.Scan(&rowID, &payload); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if legacyWAJIDPattern.MatchString(payload) {
+			failedRowIDs = append(failedRowIDs, rowID)
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, rowID := range failedRowIDs {
+		if _, err := tx.Exec(
+			`UPDATE messages SET status = 'failed', error = 'chat id migration incomplete' WHERE rowid = ?`,
+			rowID,
+		); err != nil {
+			return err
+		}
+	}
+
+	rewrites := []string{
+		`UPDATE chats SET id = 'wa1mig:' || substr(id, 4) WHERE id LIKE 'wa:%' AND length(id) - length(replace(id, ':', '')) = 1`,
+		`UPDATE chats SET id = 'wa:wa1:' || substr(id, 8) WHERE id LIKE 'wa1mig:%'`,
+		`UPDATE messages SET chat_id = 'wa:wa1:' || substr(chat_id, 4) WHERE chat_id LIKE 'wa:%' AND length(chat_id) - length(replace(chat_id, ':', '')) = 1`,
+		`UPDATE reactions SET chat_id = 'wa:wa1:' || substr(chat_id, 4) WHERE chat_id LIKE 'wa:%' AND length(chat_id) - length(replace(chat_id, ':', '')) = 1`,
+		`UPDATE messages_fts SET chat_id = 'wa:wa1:' || substr(chat_id, 4) WHERE chat_id LIKE 'wa:%' AND length(chat_id) - length(replace(chat_id, ':', '')) = 1`,
+	}
+	for _, stmt := range rewrites {
+		if _, err := tx.Exec(stmt); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (s *Store) Close() error {
@@ -206,19 +408,24 @@ func (s *Store) Close() error {
 	return s.db.Close()
 }
 
-func (s *Store) SetAccount(network, state, id, name string) error {
+func (s *Store) SetAccount(network, account, state, id, name string) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	_, err := s.db.Exec(
-		`INSERT INTO accounts (network, state, id, name) VALUES (?, ?, ?, ?)
-		 ON CONFLICT(network) DO UPDATE SET state=excluded.state, id=excluded.id, name=excluded.name`,
-		network, state, id, name,
+		`INSERT INTO accounts (network, account, state, id, name) VALUES (?, ?, ?, ?, ?)
+		 ON CONFLICT(network, account) DO UPDATE SET state=excluded.state, id=excluded.id, name=excluded.name`,
+		network, account, state, id, name,
 	)
 	return err
 }
 
 func (s *Store) ListAccounts() ([]AccountInfo, error) {
-	rows, err := s.db.Query(`SELECT network, state, id, name FROM accounts ORDER BY CASE network WHEN 'whatsapp' THEN 0 ELSE 1 END`)
+	rows, err := s.db.Query(
+		`SELECT a.network, a.account, a.state, a.id, a.name, COALESCE(w.label, ''), COALESCE(NULLIF(w.jid, ''), a.id)
+		 FROM accounts a
+		 LEFT JOIN wa_accounts w ON a.network = 'whatsapp' AND w.slug = a.account
+		 ORDER BY CASE a.network WHEN 'whatsapp' THEN 0 ELSE 1 END, length(a.account), a.account`,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -226,12 +433,165 @@ func (s *Store) ListAccounts() ([]AccountInfo, error) {
 	out := make([]AccountInfo, 0, 2)
 	for rows.Next() {
 		var a AccountInfo
-		if err := rows.Scan(&a.Network, &a.State, &a.ID, &a.Name); err != nil {
+		var waLabel, waJID string
+		if err := rows.Scan(&a.Network, &a.Account, &a.State, &a.ID, &a.Name, &waLabel, &waJID); err != nil {
 			return nil, err
+		}
+		if a.Network == NetworkWhatsApp {
+			a.Label = waAccountLabel(waLabel, waJID)
+		} else {
+			a.Label = "Telegram"
 		}
 		out = append(out, a)
 	}
 	return out, rows.Err()
+}
+
+func waAccountLabel(stored, jid string) string {
+	if stored != "" {
+		return stored
+	}
+	user := ""
+	if parsed, err := types.ParseJID(jid); err == nil {
+		user = parsed.User
+	}
+	digits := strings.Map(func(r rune) rune {
+		if r >= '0' && r <= '9' {
+			return r
+		}
+		return -1
+	}, user)
+	if digits == "" {
+		return "WhatsApp"
+	}
+	return "WhatsApp · " + digits
+}
+
+func (s *Store) ReserveWAAccount() (string, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	rows, err := s.db.Query(`SELECT slug FROM wa_accounts`)
+	if err != nil {
+		return "", err
+	}
+	maxN := 0
+	for rows.Next() {
+		var slug string
+		if err := rows.Scan(&slug); err != nil {
+			_ = rows.Close()
+			return "", err
+		}
+		suffix, ok := strings.CutPrefix(slug, "wa")
+		if !ok {
+			continue
+		}
+		n, err := strconv.Atoi(suffix)
+		if err != nil || n <= 0 {
+			continue
+		}
+		if n > maxN {
+			maxN = n
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return "", err
+	}
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	slug := fmt.Sprintf("wa%d", maxN+1)
+	_, err = s.db.Exec(`INSERT INTO wa_accounts (slug, created_ts) VALUES (?, ?)`, slug, time.Now().Unix())
+	if err != nil {
+		return "", err
+	}
+	return slug, nil
+}
+
+func (s *Store) SetWAAccountJID(slug, jid, pushName string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	res, err := s.db.Exec(`UPDATE wa_accounts SET jid = ?, push_name = ? WHERE slug = ?`, jid, pushName, slug)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return fmt.Errorf("whatsapp account not found: %s", slug)
+	}
+	return nil
+}
+
+func (s *Store) ListWAAccounts() ([]WAAccount, error) {
+	rows, err := s.db.Query(`SELECT slug, jid, label, push_name, created_ts FROM wa_accounts ORDER BY length(slug), slug`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]WAAccount, 0)
+	for rows.Next() {
+		var a WAAccount
+		if err := rows.Scan(&a.Slug, &a.JID, &a.Label, &a.PushName, &a.CreatedTS); err != nil {
+			return nil, err
+		}
+		a.Label = waAccountLabel(a.Label, a.JID)
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) WAAccountByJID(jid string) (string, error) {
+	var slug string
+	err := s.db.QueryRow(`SELECT slug FROM wa_accounts WHERE jid = ? ORDER BY slug LIMIT 1`, jid).Scan(&slug)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("whatsapp account not found for jid: %s", jid)
+	}
+	return slug, err
+}
+
+func (s *Store) WAAccountLabel(slug string) (string, error) {
+	var label, jid string
+	err := s.db.QueryRow(`SELECT label, jid FROM wa_accounts WHERE slug = ?`, slug).Scan(&label, &jid)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("whatsapp account not found: %s", slug)
+	}
+	if err != nil {
+		return "", err
+	}
+	return waAccountLabel(label, jid), nil
+}
+
+func (s *Store) waAccountLabels() (map[string]string, error) {
+	rows, err := s.db.Query(`SELECT slug, label, jid FROM wa_accounts`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string]string)
+	for rows.Next() {
+		var slug, label, jid string
+		if err := rows.Scan(&slug, &label, &jid); err != nil {
+			return nil, err
+		}
+		out[slug] = waAccountLabel(label, jid)
+	}
+	return out, rows.Err()
+}
+
+func fillChatAccount(c *Chat, labels map[string]string) {
+	parsed, err := ParseChatID(c.ID)
+	if err != nil {
+		return
+	}
+	if parsed.Network == NetworkTelegram {
+		c.AccountLabel = "Telegram"
+		return
+	}
+	c.Account = parsed.WAAccount
+	c.AccountLabel = labels[c.Account]
+	if c.AccountLabel == "" {
+		c.AccountLabel = waAccountLabel("", "")
+	}
 }
 
 func boolToInt(b bool) int {
@@ -409,7 +769,11 @@ func (s *Store) SetChatFlags(chatID string, pinned, archived, muted *bool) error
 func (s *Store) GetChat(chatID string) (Chat, bool, error) {
 	var c Chat
 	var isGroup, hasAvatar, isPinned, isArchived, isMuted int
-	err := s.db.QueryRow(
+	labels, err := s.waAccountLabels()
+	if err != nil {
+		return Chat{}, false, err
+	}
+	err = s.db.QueryRow(
 		`SELECT id, network, name, is_group, has_avatar, is_pinned, is_archived, is_muted, unread_count, mention_count, last_preview, last_ts, last_message_id
 		 FROM chats WHERE id = ?`, chatID,
 	).Scan(
@@ -427,10 +791,15 @@ func (s *Store) GetChat(chatID string) (Chat, bool, error) {
 	c.IsPinned = isPinned != 0
 	c.IsArchived = isArchived != 0
 	c.IsMuted = isMuted != 0
+	fillChatAccount(&c, labels)
 	return c, true, nil
 }
 
 func (s *Store) ListChats() ([]Chat, error) {
+	labels, err := s.waAccountLabels()
+	if err != nil {
+		return nil, err
+	}
 	rows, err := s.db.Query(
 		`SELECT id, network, name, is_group, has_avatar, is_pinned, is_archived, is_muted, unread_count, mention_count, last_preview, last_ts, last_message_id
 		 FROM chats ORDER BY is_pinned DESC, last_ts DESC, id ASC`,
@@ -454,6 +823,7 @@ func (s *Store) ListChats() ([]Chat, error) {
 		c.IsPinned = isPinned != 0
 		c.IsArchived = isArchived != 0
 		c.IsMuted = isMuted != 0
+		fillChatAccount(&c, labels)
 		out = append(out, c)
 	}
 	return out, rows.Err()

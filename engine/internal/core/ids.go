@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -9,9 +10,12 @@ import (
 )
 
 const (
-	NetworkWhatsApp = "whatsapp"
-	NetworkTelegram = "telegram"
+	NetworkWhatsApp  = "whatsapp"
+	NetworkTelegram  = "telegram"
+	DefaultWAAccount = "wa1"
 )
+
+var waAccountPattern = regexp.MustCompile(`^[a-z0-9]{1,32}$`)
 
 type TGPeerKind string
 
@@ -22,29 +26,31 @@ const (
 )
 
 type ParsedChatID struct {
-	Raw      string
-	Network  string
-	WAJID    types.JID
-	TGKind   TGPeerKind
-	TGPeerID int64
+	Raw       string
+	Network   string
+	WAJID     types.JID
+	WAAccount string
+	TGKind    TGPeerKind
+	TGPeerID  int64
 }
 
 func ParseChatID(chatID string) (ParsedChatID, error) {
 	chatID = strings.TrimSpace(chatID)
 	if strings.HasPrefix(chatID, "wa:") {
-		rawJID := strings.TrimPrefix(chatID, "wa:")
-		if rawJID == "" {
+		parts := strings.SplitN(strings.TrimPrefix(chatID, "wa:"), ":", 2)
+		if len(parts) != 2 || !waAccountPattern.MatchString(parts[0]) {
 			return ParsedChatID{}, fmt.Errorf("invalid whatsapp chat_id %q", chatID)
 		}
-		jid, err := types.ParseJID(rawJID)
+		jid, err := types.ParseJID(parts[1])
 		if err != nil || jid.User == "" || jid.Server == "" {
 			return ParsedChatID{}, fmt.Errorf("invalid whatsapp chat_id %q", chatID)
 		}
 		jid = jid.ToNonAD()
 		return ParsedChatID{
-			Raw:     FormatWAChatID(jid),
-			Network: NetworkWhatsApp,
-			WAJID:   jid,
+			Raw:       FormatWAChatID(parts[0], jid),
+			Network:   NetworkWhatsApp,
+			WAJID:     jid,
+			WAAccount: parts[0],
 		}, nil
 	}
 	if strings.HasPrefix(chatID, "tg:") {
@@ -72,8 +78,8 @@ func ParseChatID(chatID string) (ParsedChatID, error) {
 	return ParsedChatID{}, fmt.Errorf("unknown chat_id prefix %q", chatID)
 }
 
-func FormatWAChatID(jid types.JID) string {
-	return "wa:" + jid.ToNonAD().String()
+func FormatWAChatID(slug string, jid types.JID) string {
+	return "wa:" + slug + ":" + jid.ToNonAD().String()
 }
 
 func FormatTGChatID(kind TGPeerKind, peerID int64) string {
@@ -83,14 +89,18 @@ func FormatTGChatID(kind TGPeerKind, peerID int64) string {
 func NormalizeLegacyChatID(network, chatID string) (string, int64, error) {
 	if strings.HasPrefix(chatID, "wa:") || strings.HasPrefix(chatID, "tg:") {
 		parsed, err := ParseChatID(chatID)
-		if err != nil {
+		if err == nil {
+			return parsed.Raw, 0, nil
+		}
+		if !strings.HasPrefix(chatID, "wa:") {
 			return "", 0, err
 		}
-		return parsed.Raw, 0, nil
+		chatID = strings.TrimPrefix(chatID, "wa:")
+		network = NetworkWhatsApp
 	}
 	switch network {
 	case NetworkWhatsApp:
-		parsed, err := ParseChatID("wa:" + chatID)
+		parsed, err := ParseChatID("wa:" + DefaultWAAccount + ":" + chatID)
 		if err != nil {
 			return "", 0, err
 		}

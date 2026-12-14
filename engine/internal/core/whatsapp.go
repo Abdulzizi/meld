@@ -35,6 +35,7 @@ type waManager struct {
 	batcher *eventBatcher
 	typing  *typingTracker
 	emit    func(any)
+	slug    string
 
 	container *sqlstore.Container
 
@@ -78,6 +79,7 @@ func newWAManager(parentCtx context.Context, dataDir string, store *Store, batch
 		batcher:      batcher,
 		typing:       typing,
 		emit:         emit,
+		slug:         DefaultWAAccount,
 		container:    container,
 		state:        "logged_out",
 		groupNames:   make(map[string]string),
@@ -92,7 +94,7 @@ func newWAManager(parentCtx context.Context, dataDir string, store *Store, batch
 		w.state = "connecting"
 		w.jid = jid
 		w.pushName = device.PushName
-		_ = store.SetAccount(NetworkWhatsApp, "connecting", jid, device.PushName)
+		_ = store.SetAccount(NetworkWhatsApp, w.slug, "connecting", jid, device.PushName)
 		w.emitState()
 		w.wg.Add(1)
 		go func() {
@@ -103,7 +105,7 @@ func newWAManager(parentCtx context.Context, dataDir string, store *Store, batch
 			}
 		}()
 	} else {
-		_ = store.SetAccount(NetworkWhatsApp, "logged_out", "", "")
+		_ = store.SetAccount(NetworkWhatsApp, w.slug, "logged_out", "", "")
 	}
 
 	return w, nil
@@ -125,7 +127,7 @@ func (w *waManager) setState(state, jid string) {
 	}
 	w.mu.Unlock()
 	if w.store != nil {
-		_ = w.store.SetAccount(NetworkWhatsApp, state, jid, pushName)
+		_ = w.store.SetAccount(NetworkWhatsApp, w.slug, state, jid, pushName)
 	}
 	w.emit(EventWAState{Type: "wa_state", State: state, JID: jid})
 }
@@ -136,6 +138,14 @@ func (w *waManager) emitState() {
 	jid := w.jid
 	w.mu.Unlock()
 	w.emit(EventWAState{Type: "wa_state", State: state, JID: jid})
+}
+
+func (w *waManager) chatID(jid types.JID) string {
+	slug := w.slug
+	if slug == "" {
+		slug = DefaultWAAccount
+	}
+	return FormatWAChatID(slug, jid)
 }
 
 func (w *waManager) accountInfo() AccountInfo {
@@ -152,11 +162,23 @@ func (w *waManager) accountInfo() AccountInfo {
 		jid = ""
 		name = ""
 	}
+	slug := w.slug
+	if slug == "" {
+		slug = DefaultWAAccount
+	}
+	label := waAccountLabel("", jid)
+	if w.store != nil {
+		if stored, err := w.store.WAAccountLabel(slug); err == nil {
+			label = stored
+		}
+	}
 	return AccountInfo{
 		Network: NetworkWhatsApp,
+		Account: slug,
 		State:   state,
 		ID:      jid,
 		Name:    name,
+		Label:   label,
 	}
 }
 
@@ -367,8 +389,8 @@ func (w *waManager) mergeLIDChat(lid, pn types.JID) {
 	if w.store == nil {
 		return
 	}
-	oldID := FormatWAChatID(lid)
-	newID := FormatWAChatID(pn)
+	oldID := w.chatID(lid)
+	newID := w.chatID(pn)
 	if merged, err := w.store.MergeWAChat(oldID, newID); err == nil && merged {
 		w.batcher.markChat(newID)
 		w.batcher.markChat(oldID)
@@ -384,7 +406,7 @@ func (w *waManager) resolveSendTargetJID(ctx context.Context, cli *whatsmeow.Cli
 		return types.EmptyJID, "", fmt.Errorf("not a whatsapp chat_id: %s", chatID)
 	}
 	jid := w.canonicalChatJID(ctx, cli, parsed.WAJID, types.EmptyJID)
-	return jid, FormatWAChatID(jid), nil
+	return jid, w.chatID(jid), nil
 }
 
 func (w *waManager) buildReplyContextInfo(chatID, replyToID string) *waE2E.ContextInfo {
@@ -1108,7 +1130,7 @@ func (w *waManager) syncJoinedGroups() {
 		if g == nil || g.JID.IsEmpty() {
 			continue
 		}
-		chatID := FormatWAChatID(g.JID)
+		chatID := w.chatID(g.JID)
 		if g.Name != "" {
 			w.mu.Lock()
 			w.groupNames[chatID] = g.Name
@@ -1178,7 +1200,7 @@ func (w *waManager) handleHistorySync(evt *events.HistorySync) {
 			}
 		}
 		chatJID := w.canonicalChatJID(w.ctx, cli, rawJID, altJID)
-		chatID := FormatWAChatID(chatJID)
+		chatID := w.chatID(chatJID)
 		isGroup := chatJID.Server == types.GroupServer
 
 		name := conv.GetName()
@@ -1409,7 +1431,7 @@ func (w *waManager) handleMessage(evt *events.Message, isLive bool, sortOrder in
 		}
 	}
 	chatJID := w.canonicalChatJID(w.ctx, cli, evt.Info.Chat, altJID)
-	chatID := FormatWAChatID(chatJID)
+	chatID := w.chatID(chatJID)
 
 	if rm := evt.Message.GetReactionMessage(); rm != nil {
 		targetID := rm.GetKey().GetID()
@@ -1685,7 +1707,7 @@ func (w *waManager) handleReceipt(evt *events.Receipt) {
 	cli := w.client
 	w.mu.Unlock()
 	chatJID := w.canonicalChatJID(w.ctx, cli, evt.Chat, types.EmptyJID)
-	chatID := FormatWAChatID(chatJID)
+	chatID := w.chatID(chatJID)
 
 	ids := make([]string, 0, len(evt.MessageIDs))
 	for _, id := range evt.MessageIDs {
@@ -1720,7 +1742,7 @@ func (w *waManager) handleChatPresence(evt *events.ChatPresence) {
 	cli := w.client
 	w.mu.Unlock()
 	chatJID := w.canonicalChatJID(w.ctx, cli, evt.Chat, evt.SenderAlt)
-	chatID := FormatWAChatID(chatJID)
+	chatID := w.chatID(chatJID)
 	senderJID := evt.Sender.ToNonAD()
 	if !evt.SenderAlt.IsEmpty() && senderJID.Server == types.HiddenUserServer && evt.SenderAlt.ToNonAD().Server == types.DefaultUserServer {
 		senderJID = evt.SenderAlt.ToNonAD()
@@ -1741,7 +1763,7 @@ func (w *waManager) handlePushName(evt *events.PushName) {
 	cli := w.client
 	w.mu.Unlock()
 	jid := w.canonicalChatJID(w.ctx, cli, evt.JID, evt.JIDAlt)
-	chatID := FormatWAChatID(jid)
+	chatID := w.chatID(jid)
 	if name := w.lookupContactName(jid); name != "" {
 		if changed, _ := w.store.UpdateChatName(chatID, name); changed {
 			w.batcher.markChat(chatID)
@@ -1759,7 +1781,7 @@ func (w *waManager) handleContact(evt *events.Contact) {
 	cli := w.client
 	w.mu.Unlock()
 	jid := w.canonicalChatJID(w.ctx, cli, evt.JID, types.EmptyJID)
-	chatID := FormatWAChatID(jid)
+	chatID := w.chatID(jid)
 	if name := w.lookupContactName(jid); name != "" {
 		if changed, _ := w.store.UpdateChatName(chatID, name); changed {
 			w.batcher.markChat(chatID)
@@ -1775,7 +1797,7 @@ func (w *waManager) handlePin(evt *events.Pin) {
 	cli := w.client
 	w.mu.Unlock()
 	jid := w.canonicalChatJID(w.ctx, cli, evt.JID, types.EmptyJID)
-	chatID := FormatWAChatID(jid)
+	chatID := w.chatID(jid)
 	pinned := evt.Action.GetPinned()
 	if err := w.store.SetChatFlags(chatID, &pinned, nil, nil); err == nil {
 		w.batcher.markChat(chatID)
@@ -1790,7 +1812,7 @@ func (w *waManager) handleArchive(evt *events.Archive) {
 	cli := w.client
 	w.mu.Unlock()
 	jid := w.canonicalChatJID(w.ctx, cli, evt.JID, types.EmptyJID)
-	chatID := FormatWAChatID(jid)
+	chatID := w.chatID(jid)
 	archived := evt.Action.GetArchived()
 	if err := w.store.SetChatFlags(chatID, nil, &archived, nil); err == nil {
 		w.batcher.markChat(chatID)
@@ -1805,7 +1827,7 @@ func (w *waManager) handleMute(evt *events.Mute) {
 	cli := w.client
 	w.mu.Unlock()
 	jid := w.canonicalChatJID(w.ctx, cli, evt.JID, types.EmptyJID)
-	chatID := FormatWAChatID(jid)
+	chatID := w.chatID(jid)
 	muted := evt.Action.GetMuted()
 	if muted && evt.Action.GetMuteEndTimestamp() > 0 && evt.Action.GetMuteEndTimestamp() < time.Now().Unix() {
 		muted = false
@@ -1823,7 +1845,7 @@ func (w *waManager) handleMarkChatAsRead(evt *events.MarkChatAsRead) {
 	cli := w.client
 	w.mu.Unlock()
 	jid := w.canonicalChatJID(w.ctx, cli, evt.JID, types.EmptyJID)
-	chatID := FormatWAChatID(jid)
+	chatID := w.chatID(jid)
 	if evt.Action.GetRead() {
 		if _, _, err := w.store.MarkChatRead(chatID, ""); err == nil {
 			w.batcher.markChat(chatID)
@@ -1839,7 +1861,7 @@ func (w *waManager) handleDeleteForMe(evt *events.DeleteForMe) {
 	cli := w.client
 	w.mu.Unlock()
 	jid := w.canonicalChatJID(w.ctx, cli, evt.ChatJID, types.EmptyJID)
-	chatID := FormatWAChatID(jid)
+	chatID := w.chatID(jid)
 	if changed, _ := w.store.DeleteMessage(chatID, evt.MessageID); changed {
 		w.batcher.markMessage(chatID, evt.MessageID)
 		w.batcher.markChat(chatID)
@@ -1850,7 +1872,7 @@ func (w *waManager) handleGroupInfo(evt *events.GroupInfo) {
 	if evt == nil || evt.JID.IsEmpty() || evt.Name == nil || evt.Name.Name == "" {
 		return
 	}
-	chatID := FormatWAChatID(evt.JID)
+	chatID := w.chatID(evt.JID)
 	w.mu.Lock()
 	w.groupNames[chatID] = evt.Name.Name
 	w.mu.Unlock()
@@ -1863,7 +1885,7 @@ func (w *waManager) handleJoinedGroup(evt *events.JoinedGroup) {
 	if evt == nil || evt.JID.IsEmpty() {
 		return
 	}
-	chatID := FormatWAChatID(evt.JID)
+	chatID := w.chatID(evt.JID)
 	if evt.Name != "" {
 		w.mu.Lock()
 		w.groupNames[chatID] = evt.Name
@@ -1888,7 +1910,7 @@ func (w *waManager) handlePicture(evt *events.Picture) {
 	cli := w.client
 	w.mu.Unlock()
 	jid := w.canonicalChatJID(w.ctx, cli, evt.JID, types.EmptyJID)
-	chatID := FormatWAChatID(jid)
+	chatID := w.chatID(jid)
 	_ = w.store.InvalidateChatAvatar(chatID, !evt.Remove)
 	w.batcher.markChat(chatID)
 }
@@ -1912,7 +1934,7 @@ func (w *waManager) resolveSender(evt *events.Message, senderJID types.JID) stri
 }
 
 func (w *waManager) resolveChatName(evt *events.Message, chatJID types.JID, sender string) string {
-	chatID := FormatWAChatID(chatJID)
+	chatID := w.chatID(chatJID)
 	if evt.Info.IsGroup {
 		w.mu.Lock()
 		cached := w.groupNames[chatID]

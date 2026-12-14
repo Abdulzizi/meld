@@ -179,7 +179,7 @@ func newTGManager(parentCtx context.Context, dataDir string, apiID int, apiHash 
 		broadcastChannels: make(map[int64]bool),
 		membersCache:      make(map[string]memberCacheEntry),
 	}
-	_ = store.SetAccount(NetworkTelegram, "logged_out", "", "")
+	_ = store.SetAccount(NetworkTelegram, "", "logged_out", "", "")
 
 	if apiID > 0 && apiHash != "" {
 		if info, err := os.Stat(t.sessionPath); err == nil && info.Size() > 0 {
@@ -201,7 +201,7 @@ func (t *tgManager) setState(state, user string) {
 		if state == "connected" && selfID != 0 {
 			idStr = strconv.FormatInt(selfID, 10)
 		}
-		_ = t.store.SetAccount(NetworkTelegram, state, idStr, user)
+		_ = t.store.SetAccount(NetworkTelegram, "", state, idStr, user)
 	}
 	t.emit(EventTGState{Type: "tg_state", State: state, User: user})
 }
@@ -233,6 +233,7 @@ func (t *tgManager) accountInfo() AccountInfo {
 		State:   state,
 		ID:      idStr,
 		Name:    user,
+		Label:   "Telegram",
 	}
 }
 
