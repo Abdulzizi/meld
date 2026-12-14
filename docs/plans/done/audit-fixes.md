@@ -1,6 +1,8 @@
 # Audit fixes for daily use
 
-Status: active · Opened 2026-12-14 · Approved 2026-12-14 · Phase 1 bug fixes from the 2026-12-14 code audit
+Status: done · Opened 2026-12-14 · Closed 2026-12-14 · Phase 1 bug fixes from the 2026-12-14 code audit
+
+Outcome: all 14 audit findings fixed in P1-P9 with automated checks passing; the manual checks listed under each phase remain.
 
 ## Goal
 
