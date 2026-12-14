@@ -214,10 +214,13 @@ pub async fn open_room_around(
     Ok(msgs.into_iter().map(map_message).collect())
 }
 
+fn peek_limit(limit: Option<u16>) -> usize {
+    usize::from(limit.unwrap_or(20)).max(1)
+}
+
 #[tauri::command]
 pub async fn peek_room(room_id: String, limit: Option<u16>) -> Result<Vec<TimelineItem>, String> {
-    let limit = usize::from(limit.unwrap_or(20)).max(1);
-    let msgs = query_room_messages(&room_id, None, limit).await?;
+    let msgs = query_room_messages(&room_id, None, peek_limit(limit)).await?;
     Ok(msgs.into_iter().map(map_message).collect())
 }
 
@@ -1099,5 +1102,17 @@ pub fn set_autostart(app: AppHandle, enabled: bool) -> Result<(), String> {
         manager.enable().map_err(|e| e.to_string())
     } else {
         manager.disable().map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::peek_limit;
+
+    #[test]
+    fn peek_limit_defaults_and_clamps() {
+        assert_eq!(peek_limit(None), 20);
+        assert_eq!(peek_limit(Some(0)), 1);
+        assert_eq!(peek_limit(Some(5)), 5);
     }
 }
