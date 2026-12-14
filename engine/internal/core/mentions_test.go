@@ -199,3 +199,19 @@ func TestRepairWhatsAppMentions(t *testing.T) {
 		t.Fatalf("message text = %q, want %q", msg.Text, want)
 	}
 }
+
+func TestCleanWAName(t *testing.T) {
+	cases := map[string]string{
+		"Sari":                   "Sari",
+		"-":                      "",
+		"~":                      "",
+		"6283@s.whatsapp.net":    "",
+		"6283:12@s.whatsapp.net": "",
+		"   ":                    "",
+	}
+	for input, want := range cases {
+		if got := cleanWAName(input); got != want {
+			t.Fatalf("cleanWAName(%q) = %q, want %q", input, got, want)
+		}
+	}
+}

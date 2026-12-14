@@ -1169,7 +1169,7 @@ func (s *Store) resolveWANumberMentions(text string) string {
 			return token
 		}
 		for _, server := range []string{"s.whatsapp.net", "lid"} {
-			name := cleanMentionName(s.LookupSenderName("wa:", raw+"@"+server))
+			name := cleanWAName(s.LookupSenderName("wa:", raw+"@"+server))
 			if name != "" && name != raw {
 				return "@" + name
 			}
@@ -1203,6 +1203,14 @@ func cleanMentionName(names ...string) string {
 		return name
 	}
 	return ""
+}
+
+func cleanWAName(name string) string {
+	cleaned := cleanMentionName(name)
+	if cleaned == "" || strings.Contains(cleaned, "@") {
+		return ""
+	}
+	return cleaned
 }
 
 func (s *Store) EditMessage(chatID, msgID, newText string) (bool, error) {

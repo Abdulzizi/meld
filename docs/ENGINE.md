@@ -66,7 +66,7 @@ Optional fields are omitted when empty. `text` is the caption for media.
 - Incoming Telegram `MessageEntityMentionName` entities, and `MessageEntityTextURL` entities with a `tg://user?id=` URL, are resolved to `@username` or the member display name before the message is stored. WhatsApp `MentionedJID` phone tokens are resolved through the whatsmeow contact store.
 - Outgoing Telegram mentions are sent as `MessageEntityMentionName` entities. The `mentions` array on `send` carries the Telegram user id plus the UTF-16 offset and length of the `@Name` token in the message text.
 - Outgoing WhatsApp mentions replace each `@Name` token with `@<phone>` in the network payload and list the JIDs in `ContextInfo.MentionedJID`; the local pending message keeps the display name until the network echo resolves it.
-- WhatsApp has no `@username`; names come from the contact store, the message push name, or a sender name cached in message history. When none is known, the phone number stays in the text; placeholder names such as `-` are ignored.
+- WhatsApp has no `@username`; names come from the contact store, the message push name, or a sender name cached in message history. Placeholder names such as `-` and raw JIDs are ignored, and when no name is known the phone number stays in the text.
 
 ## Queries
 
