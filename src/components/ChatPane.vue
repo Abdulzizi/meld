@@ -3065,7 +3065,7 @@ watch(
             v-if="mentionOpen"
             role="listbox"
             aria-label="Tag a member"
-            class="absolute bottom-full left-0 right-0 z-20 mb-2 max-h-[min(280px,40vh)] overflow-y-auto rounded-[14px] border border-border bg-popover p-1 shadow-float"
+            class="absolute bottom-full left-0 right-0 z-20 mb-2 max-h-72 overflow-y-auto rounded-[14px] border border-border bg-popover p-1 shadow-float"
           >
             <div class="px-2 pb-1 pt-1 text-[0.75rem] font-medium text-muted-foreground">
               Tag a member
