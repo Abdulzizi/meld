@@ -2609,6 +2609,7 @@ watch(
                               </span>
                               <span
                                 v-else-if="entry.item.send_state === 'sending'"
+                                :title="entry.item.send_error || 'Sending'"
                                 class="meld-fade-in inline-flex items-center gap-0.5"
                               >
                                 <HugeiconsIcon
@@ -2617,7 +2618,7 @@ watch(
                                   :stroke-width="2"
                                   aria-hidden="true"
                                 />
-                                <span>Sending</span>
+                                <span>{{ entry.item.send_error ? "Reconnecting…" : "Sending" }}</span>
                               </span>
                               <time :datetime="toIsoString(entry.item.ts)">
                                 {{ formatTime(entry.item.ts) }}

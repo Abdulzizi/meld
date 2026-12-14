@@ -1,39 +1,67 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/gotd/td/tgerr"
 )
 
 type fakeSender struct {
-	mu      sync.Mutex
-	failErr error
-	nextID  int
-	sent    []string
+	mu         sync.Mutex
+	failErr    error
+	failFinite bool
+	failLeft   int
+	attempts   int
+	nextID     int
+	sent       []string
+	netIDs     []string
 }
 
-func (f *fakeSender) SendText(chatID, text, replyTo, clientID string, mentions []Mention) (string, int64, int64, error) {
+func (f *fakeSender) failAttempt() error {
+	if f.failErr == nil {
+		return nil
+	}
+	if f.failFinite {
+		if f.failLeft <= 0 {
+			return nil
+		}
+		f.failLeft--
+	}
+	return f.failErr
+}
+
+func (f *fakeSender) SendText(chatID, text, replyTo, netID string, mentions []Mention) (string, int64, int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.failErr != nil {
-		return "", 0, 0, f.failErr
+	f.attempts++
+	f.netIDs = append(f.netIDs, netID)
+	if err := f.failAttempt(); err != nil {
+		return "", 0, 0, err
 	}
 	f.nextID++
 	f.sent = append(f.sent, text)
-	return "srv-" + clientID, time.Now().UnixMilli(), int64(f.nextID), nil
+	return fmt.Sprintf("srv-%d", f.nextID), time.Now().UnixMilli(), int64(f.nextID), nil
 }
 
-func (f *fakeSender) SendMedia(chatID, path, mime, caption string, voice bool, durationMS int64, replyTo, clientID string) (string, int64, int64, string, error) {
+func (f *fakeSender) SendMedia(chatID, path, mime, caption string, voice bool, durationMS int64, replyTo, netID string) (string, int64, int64, string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.failErr != nil {
-		return "", 0, 0, "", f.failErr
+	f.attempts++
+	f.netIDs = append(f.netIDs, netID)
+	if err := f.failAttempt(); err != nil {
+		return "", 0, 0, "", err
 	}
 	f.nextID++
-	return "srv-med-" + clientID, time.Now().UnixMilli(), int64(f.nextID), path, nil
+	return fmt.Sprintf("srv-med-%d", f.nextID), time.Now().UnixMilli(), int64(f.nextID), path, nil
 }
 
 func (f *fakeSender) React(chatID, msgID, key string) error   { return nil }
@@ -205,7 +233,7 @@ func TestPendingToSentAndFailedTransitions(t *testing.T) {
 
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		msg, ok, err := eng.store.GetMessage("wa:wa1:15551234567@s.whatsapp.net", "srv-cid-ok")
+		msg, ok, err := eng.store.GetPendingByClientID("wa:wa1:15551234567@s.whatsapp.net", "cid-ok")
 		if err == nil && ok && msg.Status == "sent" {
 			if msg.ClientID != "cid-ok" || msg.Text != "hello world" {
 				t.Fatalf("unexpected promoted message: %+v", msg)
@@ -220,6 +248,7 @@ func TestPendingToSentAndFailedTransitions(t *testing.T) {
 
 	fake.mu.Lock()
 	fake.failErr = errors.New("network timeout")
+	fake.failLeft = 0
 	fake.mu.Unlock()
 
 	if err := eng.Command(`{"cmd":"send","chat_id":"tg:user:55","text":"will fail","client_id":"cid-fail"}`); err != nil {
@@ -250,7 +279,7 @@ func TestPendingToSentAndFailedTransitions(t *testing.T) {
 	}
 	deadline = time.Now().Add(2 * time.Second)
 	for {
-		msg, ok, err := eng.store.GetMessage("tg:user:55", "srv-cid-fail")
+		msg, ok, err := eng.store.GetPendingByClientID("tg:user:55", "cid-fail")
 		if err == nil && ok && msg.Status == "sent" {
 			break
 		}
@@ -298,5 +327,188 @@ func TestPendingToSentAndFailedTransitions(t *testing.T) {
 	mu.Unlock()
 	if !sawChatsChanged || !sawMsgsChanged {
 		t.Fatalf("expected coalesced chats_changed and messages_changed events, got %+v", events)
+	}
+}
+
+func TestIsRetryableSendError(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"nil", nil, false},
+		{"not connected", fmt.Errorf("%w: whatsapp", ErrNotConnected), true},
+		{"deadline", context.DeadlineExceeded, true},
+		{"network", &net.OpError{Op: "dial", Err: errors.New("connection refused")}, true},
+		{"flood wait", tgerr.New(420, "FLOOD_WAIT_5"), true},
+		{"permanent", errors.New("message too long"), false},
+	}
+	for _, tc := range cases {
+		if got := isRetryableSendError(tc.err); got != tc.want {
+			t.Fatalf("%s: isRetryableSendError(%v) = %v, want %v", tc.name, tc.err, got, tc.want)
+		}
+	}
+}
+
+func waitFor(t *testing.T, timeout time.Duration, label string, check func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for !check() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", label)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestOfflineSendRetriesWithStableNetID(t *testing.T) {
+	old := sendRetryInitialBackoff
+	sendRetryInitialBackoff = 5 * time.Millisecond
+	defer func() { sendRetryInitialBackoff = old }()
+
+	fake := &fakeSender{failErr: ErrNotConnected, failFinite: true, failLeft: 2}
+	eng, err := newTestEngine(t.TempDir(), fake, fake, nil)
+	if err != nil {
+		t.Fatalf("newTestEngine: %v", err)
+	}
+	defer eng.Stop()
+
+	chatID := "wa:wa1:15550001111@s.whatsapp.net"
+	if err := eng.Command(`{"cmd":"send","chat_id":"` + chatID + `","text":"offline hello","client_id":"off-1"}`); err != nil {
+		t.Fatalf("send command: %v", err)
+	}
+
+	waitFor(t, 3*time.Second, "offline message to be sent", func() bool {
+		msg, ok, err := eng.store.GetPendingByClientID(chatID, "off-1")
+		return err == nil && ok && msg.Status == "sent"
+	})
+
+	fake.mu.Lock()
+	attempts := fake.attempts
+	sent := len(fake.sent)
+	netIDs := append([]string(nil), fake.netIDs...)
+	fake.mu.Unlock()
+
+	if attempts != 3 {
+		t.Fatalf("attempts = %d, want 3", attempts)
+	}
+	if sent != 1 {
+		t.Fatalf("sent = %d, want exactly 1", sent)
+	}
+	if len(netIDs) != 3 {
+		t.Fatalf("netIDs = %v, want 3 entries", netIDs)
+	}
+	for _, id := range netIDs {
+		if id == "" || id != netIDs[0] {
+			t.Fatalf("netIDs = %v, want one stable non-empty id", netIDs)
+		}
+	}
+	if !strings.HasPrefix(netIDs[0], "3EB0") {
+		t.Fatalf("whatsapp net id = %q, want 3EB0 prefix", netIDs[0])
+	}
+	var rows int
+	if err := eng.store.db.QueryRow(`SELECT COUNT(*) FROM messages WHERE client_id = 'off-1'`).Scan(&rows); err != nil {
+		t.Fatalf("count rows: %v", err)
+	}
+	if rows != 1 {
+		t.Fatalf("message rows for client_id = %d, want 1", rows)
+	}
+}
+
+func TestOfflineSendCancelStopsRetries(t *testing.T) {
+	old := sendRetryInitialBackoff
+	sendRetryInitialBackoff = 5 * time.Millisecond
+	defer func() { sendRetryInitialBackoff = old }()
+
+	fake := &fakeSender{failErr: ErrNotConnected}
+	eng, err := newTestEngine(t.TempDir(), fake, fake, nil)
+	if err != nil {
+		t.Fatalf("newTestEngine: %v", err)
+	}
+	defer eng.Stop()
+
+	chatID := "tg:user:77"
+	if err := eng.Command(`{"cmd":"send","chat_id":"` + chatID + `","text":"stuck","client_id":"off-2"}`); err != nil {
+		t.Fatalf("send command: %v", err)
+	}
+	waitFor(t, 2*time.Second, "retries to start", func() bool {
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		return fake.attempts >= 2
+	})
+
+	if err := eng.Command(`{"cmd":"cancel","chat_id":"` + chatID + `","client_id":"off-2"}`); err != nil {
+		t.Fatalf("cancel command: %v", err)
+	}
+	if _, ok, _ := eng.store.GetPendingByClientID(chatID, "off-2"); ok {
+		t.Fatal("canceled message should be removed")
+	}
+	fake.mu.Lock()
+	before := fake.attempts
+	fake.mu.Unlock()
+	time.Sleep(80 * time.Millisecond)
+	fake.mu.Lock()
+	after := fake.attempts
+	sent := len(fake.sent)
+	fake.mu.Unlock()
+	if after > before {
+		t.Fatalf("retries continued after cancel: %d -> %d", before, after)
+	}
+	if sent != 0 {
+		t.Fatalf("sent = %d, want 0", sent)
+	}
+}
+
+func TestResumePendingSendsSkipsExpired(t *testing.T) {
+	fake := &fakeSender{}
+	eng, err := newTestEngine(t.TempDir(), fake, fake, nil)
+	if err != nil {
+		t.Fatalf("newTestEngine: %v", err)
+	}
+	defer eng.Stop()
+
+	insert := func(id string, ts int64) {
+		t.Helper()
+		msg := StoredMessage{
+			Message: Message{
+				ID:         "pending:" + id,
+				ChatID:     "tg:user:88",
+				TS:         ts,
+				Kind:       "text",
+				Text:       id,
+				Status:     "pending",
+				ClientID:   id,
+				SenderName: "me",
+			},
+			SendPayload: `{"kind":"text","text":"` + id + `"}`,
+		}
+		if err := eng.store.InsertPendingMessage(msg); err != nil {
+			t.Fatalf("insert pending %s: %v", id, err)
+		}
+	}
+	insert("recent", time.Now().UnixMilli())
+	insert("stale", time.Now().Add(-8*24*time.Hour).UnixMilli())
+
+	eng.resumePendingSends()
+
+	waitFor(t, 2*time.Second, "recent pending to send", func() bool {
+		msg, ok, err := eng.store.GetPendingByClientID("tg:user:88", "recent")
+		return err == nil && ok && msg.Status == "sent"
+	})
+	msg, ok, err := eng.store.GetPendingByClientID("tg:user:88", "stale")
+	if err != nil || !ok {
+		t.Fatalf("stale pending row missing: ok=%v err=%v", ok, err)
+	}
+	if msg.Status != "failed" || msg.Error != "expired while offline" {
+		t.Fatalf("stale row = %+v, want failed with expired while offline", msg)
+	}
+	fake.mu.Lock()
+	netIDs := append([]string(nil), fake.netIDs...)
+	fake.mu.Unlock()
+	if len(netIDs) != 1 {
+		t.Fatalf("attempts = %v, want only the recent row", netIDs)
+	}
+	if _, perr := strconv.ParseInt(netIDs[0], 10, 64); perr != nil {
+		t.Fatalf("telegram net id %q is not an int64", netIDs[0])
 	}
 }

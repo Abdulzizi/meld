@@ -241,7 +241,7 @@ func TestEngineWAAccountRouting(t *testing.T) {
 		t.Fatalf("telegram send: %v", err)
 	}
 	eng.wg.Wait()
-	msg, ok, err := store.GetMessage("tg:user:55", "srv-c-tg")
+	msg, ok, err := store.GetPendingByClientID("tg:user:55", "c-tg")
 	if err != nil || !ok || msg.Status != "sent" || msg.Text != "hello" {
 		t.Fatalf("telegram send did not route: msg=%+v ok=%v err=%v", msg, ok, err)
 	}

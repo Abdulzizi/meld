@@ -645,9 +645,16 @@ func (w *waManager) connectedClient() (*whatsmeow.Client, error) {
 	cli := w.client
 	w.mu.Unlock()
 	if cli == nil || cli.Store == nil || cli.Store.ID == nil || !cli.IsConnected() {
-		return nil, errors.New("whatsapp is not connected")
+		return nil, fmt.Errorf("%w: whatsapp", ErrNotConnected)
 	}
 	return cli, nil
+}
+
+func waSendExtra(netID string) whatsmeow.SendRequestExtra {
+	if netID == "" {
+		return whatsmeow.SendRequestExtra{}
+	}
+	return whatsmeow.SendRequestExtra{ID: types.MessageID(netID)}
 }
 
 func (w *waManager) isSkippedJID(jid types.JID) bool {
@@ -784,7 +791,7 @@ func applyWAMentions(text string, mentions []Mention) (string, []string) {
 	return string(runes), jids
 }
 
-func (w *waManager) SendText(chatID, text, replyTo, clientID string, mentions []Mention) (string, int64, int64, error) {
+func (w *waManager) SendText(chatID, text, replyTo, netID string, mentions []Mention) (string, int64, int64, error) {
 	cli, err := w.connectedClient()
 	if err != nil {
 		return "", 0, 0, err
@@ -814,7 +821,7 @@ func (w *waManager) SendText(chatID, text, replyTo, clientID string, mentions []
 			Conversation: proto.String(networkText),
 		}
 	}
-	resp, err := cli.SendMessage(w.ctx, jid, msg)
+	resp, err := cli.SendMessage(w.ctx, jid, msg, waSendExtra(netID))
 	if err != nil {
 		return "", 0, 0, err
 	}
@@ -825,7 +832,7 @@ func (w *waManager) SendText(chatID, text, replyTo, clientID string, mentions []
 	return resp.ID, ts, 0, nil
 }
 
-func (w *waManager) SendMedia(chatID, path, mime, caption string, voice bool, durationMS int64, replyTo, clientID string) (string, int64, int64, string, error) {
+func (w *waManager) SendMedia(chatID, path, mime, caption string, voice bool, durationMS int64, replyTo, netID string) (string, int64, int64, string, error) {
 	cli, err := w.connectedClient()
 	if err != nil {
 		return "", 0, 0, "", err
@@ -959,7 +966,7 @@ func (w *waManager) SendMedia(chatID, path, mime, caption string, voice bool, du
 		}
 	}
 
-	resp, err := cli.SendMessage(w.ctx, jid, waMsg)
+	resp, err := cli.SendMessage(w.ctx, jid, waMsg, waSendExtra(netID))
 	if err != nil {
 		return "", 0, 0, "", err
 	}

@@ -548,7 +548,7 @@ func (t *tgManager) connectedClient() (*telegram.Client, int64, error) {
 	selfID := t.selfID
 	t.mu.Unlock()
 	if cli == nil || state != "connected" {
-		return nil, 0, errors.New("telegram is not connected")
+		return nil, 0, fmt.Errorf("%w: telegram", ErrNotConnected)
 	}
 	return cli, selfID, nil
 }
@@ -737,7 +737,7 @@ func (t *tgManager) chatMembers(chatID string, limit int) ([]Member, error) {
 	return members, nil
 }
 
-func (t *tgManager) SendText(chatID, text, replyTo, _ string, mentions []Mention) (string, int64, int64, error) {
+func (t *tgManager) SendText(chatID, text, replyTo, netID string, mentions []Mention) (string, int64, int64, error) {
 	cli, _, err := t.connectedClient()
 	if err != nil {
 		return "", 0, 0, err
@@ -746,10 +746,7 @@ func (t *tgManager) SendText(chatID, text, replyTo, _ string, mentions []Mention
 	if err != nil {
 		return "", 0, 0, err
 	}
-	rnd, err := cli.RandInt64()
-	if err != nil {
-		rnd = time.Now().UnixNano()
-	}
+	rnd := telegramSendID(netID, cli)
 	req := &tg.MessagesSendMessageRequest{
 		Peer:     peer,
 		Message:  text,
@@ -794,7 +791,7 @@ func (t *tgManager) SendText(chatID, text, replyTo, _ string, mentions []Mention
 	return strconv.Itoa(msgID), tsMS, int64(msgID), nil
 }
 
-func (t *tgManager) SendMedia(chatID, path, mime, caption string, voice bool, durationMS int64, replyTo, _ string) (string, int64, int64, string, error) {
+func (t *tgManager) SendMedia(chatID, path, mime, caption string, voice bool, durationMS int64, replyTo, netID string) (string, int64, int64, string, error) {
 	cli, _, err := t.connectedClient()
 	if err != nil {
 		return "", 0, 0, "", err
@@ -868,10 +865,7 @@ func (t *tgManager) SendMedia(chatID, path, mime, caption string, voice bool, du
 		}
 	}
 
-	rnd, err := cli.RandInt64()
-	if err != nil {
-		rnd = time.Now().UnixNano()
-	}
+	rnd := telegramSendID(netID, cli)
 	req := &tg.MessagesSendMediaRequest{
 		Peer:     peer,
 		Media:    inputMedia,
@@ -897,6 +891,16 @@ func (t *tgManager) SendMedia(chatID, path, mime, caption string, voice bool, du
 	realID := strconv.Itoa(msgID)
 	cachedPath, _ := writeMediaCache(t.dataDir, chatID, realID, false, effectiveMime, data)
 	return realID, tsMS, int64(msgID), cachedPath, nil
+}
+
+func telegramSendID(netID string, cli *telegram.Client) int64 {
+	if v, err := strconv.ParseInt(netID, 10, 64); err == nil && v > 0 {
+		return v
+	}
+	if rnd, err := cli.RandInt64(); err == nil {
+		return rnd
+	}
+	return time.Now().UnixNano()
 }
 
 func extractSentUpdateInfo(res tg.UpdatesClass, rnd int64) (int, int64) {

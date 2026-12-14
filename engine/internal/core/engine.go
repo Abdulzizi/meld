@@ -2,20 +2,35 @@ package core
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/gotd/td/tgerr"
+)
+
+var ErrNotConnected = errors.New("network is not connected")
+
+var sendRetryInitialBackoff = 2 * time.Second
+
+const (
+	sendRetryMaxBackoff = 30 * time.Second
+	pendingSendMaxAge   = 7 * 24 * time.Hour
 )
 
 type NetworkSender interface {
-	SendText(chatID, text, replyTo, clientID string, mentions []Mention) (realID string, tsMS int64, sortOrder int64, err error)
-	SendMedia(chatID, path, mime, caption string, voice bool, durationMS int64, replyTo, clientID string) (realID string, tsMS int64, sortOrder int64, cachedPath string, err error)
+	SendText(chatID, text, replyTo, netID string, mentions []Mention) (realID string, tsMS int64, sortOrder int64, err error)
+	SendMedia(chatID, path, mime, caption string, voice bool, durationMS int64, replyTo, netID string) (realID string, tsMS int64, sortOrder int64, cachedPath string, err error)
 	React(chatID, msgID, key string) error
 	Edit(chatID, msgID, text string) error
 	Delete(chatID, msgID string) error
@@ -26,6 +41,7 @@ type NetworkSender interface {
 
 type sendPayload struct {
 	Kind       string    `json:"kind"`
+	NetID      string    `json:"net_id,omitempty"`
 	Text       string    `json:"text,omitempty"`
 	ReplyTo    string    `json:"reply_to,omitempty"`
 	Path       string    `json:"path,omitempty"`
@@ -100,6 +116,7 @@ func Start(configJSON string, onEvent EventFunc) (*Engine, error) {
 	e.wa = wa
 	e.tg = tg
 	e.tgSender = tg
+	e.resumePendingSends()
 	return e, nil
 }
 
@@ -329,6 +346,7 @@ func (e *Engine) handleSendCommand(cmd Command) error {
 		ReplyTo:  cmd.ReplyTo,
 		Mentions: cmd.Mentions,
 	}
+	ensurePayloadNetID(parsed.Network, cmd.ClientID, &pl)
 	plBytes, _ := json.Marshal(pl)
 
 	msg := StoredMessage{
@@ -384,6 +402,7 @@ func (e *Engine) handleSendMediaCommand(cmd Command) error {
 		DurationMS: cmd.DurationMS,
 		ReplyTo:    cmd.ReplyTo,
 	}
+	ensurePayloadNetID(parsed.Network, cmd.ClientID, &pl)
 	plBytes, _ := json.Marshal(pl)
 
 	msg := StoredMessage{
@@ -460,38 +479,147 @@ func (e *Engine) launchSend(sender NetworkSender, parsed ParsedChatID, clientID 
 	e.wg.Add(1)
 	go func() {
 		defer e.wg.Done()
-		var realID string
-		var tsMS, sortOrder int64
-		var cachedPath string
-		var err error
-
-		if pl.Kind == "media" {
-			realID, tsMS, sortOrder, cachedPath, err = sender.SendMedia(parsed.Raw, pl.Path, pl.Mime, pl.Caption, pl.Voice, pl.DurationMS, pl.ReplyTo, clientID)
-		} else {
-			realID, tsMS, sortOrder, err = sender.SendText(parsed.Raw, pl.Text, pl.ReplyTo, clientID, pl.Mentions)
-		}
-
-		if err != nil {
-			id, ferr := e.store.MarkPendingFailed(parsed.Raw, clientID, err.Error())
-			if ferr == nil && id != "" {
-				e.batcher.markMessage(parsed.Raw, id)
-				e.batcher.markChat(parsed.Raw)
+		backoff := sendRetryInitialBackoff
+		for {
+			stored, ok, err := e.store.GetPendingByClientID(parsed.Raw, clientID)
+			if err != nil || !ok {
+				return
 			}
-			if e.ctx.Err() == nil {
-				e.emit(EventError{Type: "error", Network: parsed.Network, Account: parsed.WAAccount, Message: err.Error()})
+			if stored.SendPayload != "" {
+				var latest sendPayload
+				if json.Unmarshal([]byte(stored.SendPayload), &latest) == nil {
+					pl = latest
+				}
+			}
+			ensurePayloadNetID(parsed.Network, clientID, &pl)
+
+			var realID string
+			var tsMS, sortOrder int64
+			var cachedPath string
+			var sendErr error
+
+			if pl.Kind == "media" {
+				realID, tsMS, sortOrder, cachedPath, sendErr = sender.SendMedia(parsed.Raw, pl.Path, pl.Mime, pl.Caption, pl.Voice, pl.DurationMS, pl.ReplyTo, pl.NetID)
+			} else {
+				realID, tsMS, sortOrder, sendErr = sender.SendText(parsed.Raw, pl.Text, pl.ReplyTo, pl.NetID, pl.Mentions)
+			}
+
+			if sendErr != nil {
+				if e.ctx.Err() != nil {
+					return
+				}
+				if !isRetryableSendError(sendErr) {
+					e.failPending(parsed, clientID, sendErr)
+					return
+				}
+				if id, ferr := e.store.MarkPendingRetry(parsed.Raw, clientID, sendErr.Error()); ferr == nil && id != "" {
+					e.batcher.markMessage(parsed.Raw, id)
+				}
+				select {
+				case <-e.ctx.Done():
+					return
+				case <-time.After(backoff):
+				}
+				if backoff < sendRetryMaxBackoff {
+					backoff *= 2
+					if backoff > sendRetryMaxBackoff {
+						backoff = sendRetryMaxBackoff
+					}
+				}
+				continue
+			}
+
+			finalID, perr := e.store.PromotePendingMessage(parsed.Raw, clientID, realID, tsMS, sortOrder)
+			if perr == nil {
+				if cachedPath != "" {
+					_ = e.store.SaveMessageMediaCache(parsed.Raw, finalID, false, cachedPath, pl.Mime)
+				}
+				e.batcher.markMessage(parsed.Raw, finalID)
+				e.batcher.markChat(parsed.Raw)
 			}
 			return
 		}
-
-		finalID, perr := e.store.PromotePendingMessage(parsed.Raw, clientID, realID, tsMS, sortOrder)
-		if perr == nil {
-			if cachedPath != "" {
-				_ = e.store.SaveMessageMediaCache(parsed.Raw, finalID, false, cachedPath, pl.Mime)
-			}
-			e.batcher.markMessage(parsed.Raw, finalID)
-			e.batcher.markChat(parsed.Raw)
-		}
 	}()
+}
+
+func (e *Engine) failPending(parsed ParsedChatID, clientID string, sendErr error) {
+	id, ferr := e.store.MarkPendingFailed(parsed.Raw, clientID, sendErr.Error())
+	if ferr == nil && id != "" {
+		e.batcher.markMessage(parsed.Raw, id)
+		e.batcher.markChat(parsed.Raw)
+	}
+	if e.ctx.Err() == nil {
+		e.emit(EventError{Type: "error", Network: parsed.Network, Account: parsed.WAAccount, Message: sendErr.Error()})
+	}
+}
+
+func isRetryableSendError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, ErrNotConnected) {
+		return true
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded) {
+		return true
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) {
+		return true
+	}
+	if _, ok := tgerr.AsFloodWait(err); ok {
+		return true
+	}
+	return false
+}
+
+func ensurePayloadNetID(network, clientID string, pl *sendPayload) {
+	if pl.NetID != "" || clientID == "" {
+		return
+	}
+	sum := sha256.Sum256([]byte(clientID))
+	switch network {
+	case NetworkWhatsApp:
+		pl.NetID = "3EB0" + strings.ToUpper(hex.EncodeToString(sum[:8]))
+	case NetworkTelegram:
+		pl.NetID = strconv.FormatInt(int64(binary.BigEndian.Uint64(sum[:8])>>1), 10)
+	}
+}
+
+func (e *Engine) resumePendingSends() {
+	pending, err := e.store.ListPending()
+	if err != nil {
+		return
+	}
+	cutoff := time.Now().Add(-pendingSendMaxAge).UnixMilli()
+	for _, row := range pending {
+		if row.TS > 0 && row.TS < cutoff {
+			_, _ = e.store.MarkPendingFailed(row.ChatID, row.ClientID, "expired while offline")
+			e.batcher.markMessage(row.ChatID, row.ID)
+			e.batcher.markChat(row.ChatID)
+			continue
+		}
+		parsed, perr := ParseChatID(row.ChatID)
+		if perr != nil {
+			continue
+		}
+		sender, serr := e.senderFor(parsed)
+		if serr != nil {
+			_, _ = e.store.MarkPendingFailed(row.ChatID, row.ClientID, serr.Error())
+			continue
+		}
+		var pl sendPayload
+		if row.SendPayload != "" {
+			_ = json.Unmarshal([]byte(row.SendPayload), &pl)
+		}
+		if pl.Kind == "" {
+			pl = sendPayload{Kind: "text", Text: row.Text}
+			if row.ReplyTo != nil {
+				pl.ReplyTo = row.ReplyTo.ID
+			}
+		}
+		e.launchSend(sender, parsed, row.ClientID, pl)
+	}
 }
 
 const defaultMediaCacheCapBytes int64 = 2 << 30

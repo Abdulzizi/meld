@@ -1555,23 +1555,22 @@ func (s *Store) MarkPendingFailed(chatID, clientID, errMsg string) (string, erro
 	return id, err
 }
 
-func (s *Store) GetPendingByClientID(chatID, clientID string) (StoredMessage, bool, error) {
+const pendingMessageColumns = `chat_id, id, sender_id, sender_name, from_me, ts, sort_order, kind, text,
+	 media_json, media_path, media_mime, thumb_path, thumb_mime, reply_to_json, edited, status, error, client_id, send_payload`
+
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanStoredMessage(sc rowScanner) (StoredMessage, error) {
 	var m StoredMessage
 	var fromMe, edited int
 	var mediaJSON, replyJSON string
-	err := s.db.QueryRow(
-		`SELECT chat_id, id, sender_id, sender_name, from_me, ts, sort_order, kind, text,
-		 media_json, media_path, media_mime, thumb_path, thumb_mime, reply_to_json, edited, status, error, client_id, send_payload
-		 FROM messages WHERE chat_id = ? AND client_id = ? LIMIT 1`, chatID, clientID,
-	).Scan(
+	if err := sc.Scan(
 		&m.ChatID, &m.ID, &m.SenderID, &m.SenderName, &fromMe, &m.TS, &m.SortOrder, &m.Kind, &m.Text,
 		&mediaJSON, &m.MediaPath, &m.MediaMime, &m.ThumbPath, &m.ThumbMime, &replyJSON, &edited, &m.Status, &m.Error, &m.ClientID, &m.SendPayload,
-	)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return StoredMessage{}, false, nil
-		}
-		return StoredMessage{}, false, err
+	); err != nil {
+		return StoredMessage{}, err
 	}
 	m.FromMe = fromMe != 0
 	m.Edited = edited != 0
@@ -1587,7 +1586,55 @@ func (s *Store) GetPendingByClientID(chatID, clientID string) (StoredMessage, bo
 			m.ReplyTo = &rt
 		}
 	}
+	return m, nil
+}
+
+func (s *Store) GetPendingByClientID(chatID, clientID string) (StoredMessage, bool, error) {
+	m, err := scanStoredMessage(s.db.QueryRow(
+		`SELECT `+pendingMessageColumns+` FROM messages WHERE chat_id = ? AND client_id = ? LIMIT 1`, chatID, clientID,
+	))
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return StoredMessage{}, false, nil
+		}
+		return StoredMessage{}, false, err
+	}
 	return m, true, nil
+}
+
+func (s *Store) ListPending() ([]StoredMessage, error) {
+	rows, err := s.db.Query(
+		`SELECT ` + pendingMessageColumns + ` FROM messages
+		 WHERE status = 'pending' AND client_id != '' ORDER BY ts ASC, id ASC`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []StoredMessage
+	for rows.Next() {
+		m, err := scanStoredMessage(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) MarkPendingRetry(chatID, clientID, note string) (string, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	var id string
+	err := s.db.QueryRow(`SELECT id FROM messages WHERE chat_id = ? AND client_id = ? LIMIT 1`, chatID, clientID).Scan(&id)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", nil
+		}
+		return "", err
+	}
+	_, err = s.db.Exec(`UPDATE messages SET status='pending', error=? WHERE chat_id=? AND id=?`, note, chatID, id)
+	return id, err
 }
 
 func (s *Store) ResetPendingForRetry(chatID, clientID string) (string, error) {

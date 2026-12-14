@@ -317,11 +317,14 @@ pub fn map_message(msg: EngineMessage) -> TimelineItem {
         "sent" | "delivered" | "read" => Some("sent".to_owned()),
         _ => None,
     };
-    let send_error = if msg.status == "failed" {
+    let mut send_error = if msg.status == "failed" {
         non_empty(msg.error.clone())
     } else {
         None
     };
+    if send_error.is_none() && msg.status == "pending" && !msg.error.is_empty() {
+        send_error = non_empty(msg.error.clone());
+    }
     let local_echo_id = if is_pending_or_failed {
         non_empty(msg.client_id.clone()).or_else(|| non_empty(msg.id.clone()))
     } else {

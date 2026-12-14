@@ -117,10 +117,11 @@ Rejected: keep growing the newest-message window until a search hit appears. It 
   - Exit: pruning holds the 2 GiB cap, Clear cache frees disk, and a 100 MB file shows the size error instead of loading.
   - Note: cap is 2 GiB (`MELD_MEDIA_CACHE_MB` override), pruned at start and on a 24-hour ticker; `cache_info`/`clear_media_cache` are live in Settings → General → Storage with a confirm step and a freed-space toast. `fetch_media` refuses `mode: "file"` above 64 MiB with `media_too_large: <bytes>`; the bubble and lightbox render "Too large to preview — X MB". Store tests cover eviction order, missing files, clear-cache, and size info. The 100 MB end-to-end check needs a real oversized message and stays manual.
 
-- [ ] **P4 Offline queue and idempotent retries** — sentinel errors, retry loop, stable ids, resume.
+- [x] **P4 Offline queue and idempotent retries** — sentinel errors, retry loop, stable ids, resume.
   - Files: `engine/internal/core/engine.go`, `engine/internal/core/store.go`, `engine/internal/core/whatsapp.go`, `engine/internal/core/telegram.go`, `engine/internal/core/engine_test.go`.
   - Verify: `cd engine && go test ./...`; `cargo check --manifest-path src-tauri/Cargo.toml`.
   - Exit: a message sent offline stays pending and sends once after reconnect; a restart resumes it; a retry does not duplicate it.
+  - Note: `ErrNotConnected` is wrapped by both `connectedClient`s; retryable errors are that sentinel, deadlines, `net.Error`, and `FLOOD_WAIT`, with a 2s → 30s backoff. `send_payload.net_id` is derived once from `client_id` (`3EB0…` for WhatsApp, positive int64 for Telegram) and reused on every attempt. Startup resumes pending rows under seven days and fails older ones with "expired while offline"; the pending chip reads "Reconnecting…" while a retry note is stored. Tests cover classification, two failures then one send, stable ids across attempts, cancel stopping the loop, and resume expiry. Real reconnect behavior stays manual.
 
 - [ ] **P5 Diagnostics and startup error screen** — file logger, export, startup state.
   - Files: `engine/internal/core/logging.go` (new), `engine/internal/core/engine.go`, `engine/internal/core/whatsapp.go`, `engine/internal/core/telegram.go`, `src-tauri/src/lib.rs`, `src-tauri/src/local/mod.rs`, `src-tauri/src/commands/mod.rs`, `src/lib/ipc.ts`, `src/App.vue`, `src/components/SettingsModal.vue`, `docs/ARCHITECTURE.md`.

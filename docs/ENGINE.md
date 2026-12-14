@@ -82,13 +82,14 @@ Optional fields are omitted when empty. `text` is the caption for media.
 | `{"q":"search","text","limit"}` | `[{"chat_id","chat_name","network","message":Message}]`, SQLite FTS5 over message text, newest first |
 | `{"q":"media","chat_id","id","thumbnail"?}` | `{"path","mime"}`: downloads on first call (network, may block), then cached under `data_dir/media/` |
 | `{"q":"avatar","chat_id"}` | `{"path","mime"}` or `{"path":""}` when there is none: downloads on first call, cached under `data_dir/avatars/` |
+| `{"q":"cache_info"}` | `{"media_bytes","avatar_bytes","files"}` for the media and avatar directories |
 
 ## Commands
 
 | Command | Effect |
 | :--- | :--- |
 | `wa_login{account?}`, `wa_logout{account?}`, `tg_qr_login`, `tg_login{phone}`, `tg_code{code}`, `tg_password{password}`, `tg_logout`, `status` | WhatsApp QR pairing (code arrives as `wa_qr`). An absent `wa_login` account reuses an unlinked number or reserves the next slug; a slug re-links that number. `wa_logout` with an account unlinks only it, without an account unlinks every number. Telegram linking by QR (URL arrives as `tg_qr`) or by phone/code/2FA; `status` re-emits every state |
-| `send{chat_id,text,reply_to?,client_id,mentions?}` | stores a pending message (with `client_id`) at once, then sends it. The status moves to sent or failed. `mentions` is `[{id,offset,length}]`: Telegram user ids or WhatsApp JIDs with UTF-16 offsets into `text` |
+| `send{chat_id,text,reply_to?,client_id,mentions?}` | stores a pending message (with `client_id`) at once, then sends it. The status moves to sent or failed. Transient failures (not connected, timeouts, `net.Error`, Telegram `FLOOD_WAIT`) keep the row pending and retry with a 2s → 30s backoff under a stable network id; older pending rows resume at startup and expire after seven days. `mentions` is `[{id,offset,length}]`: Telegram user ids or WhatsApp JIDs with UTF-16 offsets into `text` |
 | `send_media{chat_id,path,mime,caption?,voice?,duration_ms?,client_id}` | same, for a file on disk. `voice:true` sends a voice note (ogg/opus) |
 | `react{chat_id,id,key}` | an empty `key` removes own reaction |
 | `edit{chat_id,id,text}` | own messages only |
@@ -97,7 +98,8 @@ Optional fields are omitted when empty. `text` is the caption for media.
 | `typing{chat_id,active}` | chat presence/typing |
 | `set_chat{chat_id,pinned?,archived?,muted?}` | local flags in the engine store |
 | `load_history{chat_id,before_id?}` | fetches older messages from the network (TG `messages.getHistory`; WA on-demand history sync request), stores them, then emits `messages_changed` |
-| `retry{chat_id,client_id}` / `cancel{chat_id,client_id}` | resend or drop a failed pending message |
+| `retry{chat_id,client_id}` / `cancel{chat_id,client_id}` | resend a failed message or drop any pending one; cancel also stops its retry loop |
+| `clear_media_cache` | deletes cached media and avatars, clears their store columns; the Rust command reports the freed bytes |
 
 ## Events
 
