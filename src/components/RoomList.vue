@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { useVirtualizer } from "@tanstack/vue-virtual";
+import appIcon from "../../src-tauri/icons/icon.svg";
 import { HugeiconsIcon } from "@hugeicons/vue";
 import AlertCircleIcon from "@hugeicons/core-free-icons/AlertCircleIcon";
 import Archive01Icon from "@hugeicons/core-free-icons/Archive01Icon";
@@ -289,6 +290,12 @@ function resetFilters(): void {
         data-tauri-drag-region
         class="flex min-w-0 items-center gap-2 select-none"
       >
+        <img
+          :src="appIcon"
+          alt=""
+          class="h-5 w-5 shrink-0"
+          aria-hidden="true"
+        />
         <h1 class="text-[1.125rem] font-semibold leading-none tracking-[-0.025em] text-foreground">
           Meld
         </h1>

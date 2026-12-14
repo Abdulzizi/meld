@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch, type ComponentPublicInstance } from "vue";
 import { useVirtualizer } from "@tanstack/vue-virtual";
+import appIcon from "../../src-tauri/icons/icon.svg";
 import { HugeiconsIcon, type IconSvgObject } from "@hugeicons/vue";
 import AlertCircleIcon from "@hugeicons/core-free-icons/AlertCircleIcon";
 import Archive01Icon from "@hugeicons/core-free-icons/Archive01Icon";
@@ -1817,17 +1818,12 @@ watch(
       v-if="!room"
       class="flex-1 flex flex-col items-center justify-center gap-3 p-8 text-center bg-background"
     >
-      <span
-        class="inline-flex h-11 w-11 items-center justify-center rounded-full border border-border bg-sidebar text-muted-foreground"
+      <img
+        :src="appIcon"
+        alt=""
+        class="h-12 w-12"
         aria-hidden="true"
-      >
-        <HugeiconsIcon
-          :icon="BubbleChatIcon"
-          :size="20"
-          :stroke-width="1.75"
-          aria-hidden="true"
-        />
-      </span>
+      />
       <div class="flex flex-col items-center gap-1">
         <p class="text-[0.9375rem] font-semibold tracking-[-0.015em] text-foreground">
           No conversation selected
