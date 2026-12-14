@@ -402,7 +402,6 @@ pub fn map_message(msg: EngineMessage) -> TimelineItem {
         ts: msg.ts,
         kind: kind.to_owned(),
         body,
-        formatted_body: None,
         media,
         reply_to,
         thread_summary: None,

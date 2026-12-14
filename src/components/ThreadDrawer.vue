@@ -249,7 +249,7 @@ watch(
           <div
             v-else-if="rootItem.kind === 'text'"
             class="rich-body text-[0.875rem] leading-[1.42] text-foreground"
-            v-html="renderRichMessage(rootItem.body, rootItem.formatted_body, Boolean(rootItem.reply_to))"
+            v-html="renderRichMessage(rootItem.body, Boolean(rootItem.reply_to))"
           />
           <template v-else>
             <MediaMessage
@@ -259,7 +259,7 @@ watch(
             <div
               v-if="hasMediaCaption(rootItem)"
               class="rich-body mt-1.5 text-[0.875rem] leading-[1.42] text-foreground"
-              v-html="renderRichMessage(rootItem.body, rootItem.formatted_body, Boolean(rootItem.reply_to))"
+              v-html="renderRichMessage(rootItem.body, Boolean(rootItem.reply_to))"
             />
           </template>
         </div>
@@ -316,8 +316,8 @@ watch(
               class="flex max-w-[92%] items-start gap-2 rounded-[14px] border border-border bg-sidebar px-3 py-2 text-[0.8125rem] leading-[1.4] text-muted-foreground"
             >
               <HugeiconsIcon
-                v-if="parseNoticePresentation(item.body, item.formatted_body).icon"
-                :icon="parseNoticePresentation(item.body, item.formatted_body).icon!"
+                v-if="parseNoticePresentation(item.body).icon"
+                :icon="parseNoticePresentation(item.body).icon!"
                 :size="14"
                 :stroke-width="1.8"
                 class="mt-0.5 shrink-0"
@@ -327,8 +327,7 @@ watch(
                 class="rich-body min-w-0"
                 v-html="
                   renderRichMessage(
-                    parseNoticePresentation(item.body, item.formatted_body).text,
-                    parseNoticePresentation(item.body, item.formatted_body).html,
+                    parseNoticePresentation(item.body).text,
                     false,
                   )
                 "
@@ -362,7 +361,7 @@ watch(
                 v-else-if="item.kind === 'text'"
                 class="rich-body text-[0.875rem] leading-[1.42]"
                 :class="item.is_own ? 'rich-body-own' : undefined"
-                v-html="renderRichMessage(item.body, item.formatted_body, Boolean(item.reply_to))"
+                v-html="renderRichMessage(item.body, Boolean(item.reply_to))"
               />
               <template v-else>
                 <MediaMessage
@@ -373,7 +372,7 @@ watch(
                   v-if="hasMediaCaption(item)"
                   class="rich-body mt-1.5 text-[0.875rem] leading-[1.42]"
                   :class="item.is_own ? 'rich-body-own' : undefined"
-                  v-html="renderRichMessage(item.body, item.formatted_body, Boolean(item.reply_to))"
+                  v-html="renderRichMessage(item.body, Boolean(item.reply_to))"
                 />
               </template>
 

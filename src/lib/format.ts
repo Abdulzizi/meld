@@ -18,7 +18,6 @@ export interface NoticePresentation {
   icon: IconSvgObject | null;
   tone: NoticeTone;
   text: string;
-  html?: string;
 }
 
 const NOTICE_PREFIX_RULES: ReadonlyArray<{
@@ -36,10 +35,7 @@ const NOTICE_PREFIX_RULES: ReadonlyArray<{
   { pattern: /^\s*\u{1F513}\s*/u, icon: LockOpenIcon, tone: "default" },
 ];
 
-export function parseNoticePresentation(
-  body?: string,
-  formattedBody?: string,
-): NoticePresentation {
+export function parseNoticePresentation(body?: string): NoticePresentation {
   const raw = body ?? "";
   for (const rule of NOTICE_PREFIX_RULES) {
     if (rule.pattern.test(raw)) {
@@ -49,18 +45,10 @@ export function parseNoticePresentation(
         /(not bridged|failed|unsupported|rejected|error)/i.test(text)
           ? "error"
           : rule.tone;
-      let html = formattedBody;
-      if (html) {
-        const htmlPattern = new RegExp(
-          `^((?:\\s*<(?:p|span|div|strong|b|em|i)(?:\\s[^>]*)?>)*)${rule.pattern.source.slice(1)}`,
-          rule.pattern.flags,
-        );
-        html = html.replace(htmlPattern, "$1");
-      }
-      return { icon: rule.icon, tone, text, html };
+      return { icon: rule.icon, tone, text };
     }
   }
-  return { icon: null, tone: "default", text: raw, html: formattedBody };
+  return { icon: null, tone: "default", text: raw };
 }
 
 export type ViewFilter =
@@ -110,7 +98,6 @@ export function networkIcon(network: Network): IconSvgObject {
 
 export function isRemoteTimelineItem(item: TimelineItem): boolean {
   if (
-    item.send_state === "queued" ||
     item.send_state === "sending" ||
     item.send_state === "failed"
   ) {

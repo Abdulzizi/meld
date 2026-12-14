@@ -772,7 +772,6 @@ function showInlineMeta(entry: GroupedTimelineEntry): boolean {
   return (
     entry.isLast ||
     entry.item.edited ||
-    entry.item.send_state === "queued" ||
     entry.item.send_state === "sending" ||
     entry.item.send_state === "failed"
   );
@@ -2229,13 +2228,13 @@ watch(
                     :data-event-id="entry.item.event_id"
                     class="max-w-[min(86%,520px)] mx-auto my-2 flex items-start gap-2 rounded-[14px] border px-3.5 py-2 text-[0.8125rem] leading-[1.4]"
                     :class="[
-                      noticeSurfaceClass(parseNoticePresentation(entry.item.body, entry.item.formatted_body).tone),
+                      noticeSurfaceClass(parseNoticePresentation(entry.item.body).tone),
                       flashedEventId === entry.item.event_id ? 'reply-flash' : undefined,
                     ]"
                   >
                     <HugeiconsIcon
-                      v-if="parseNoticePresentation(entry.item.body, entry.item.formatted_body).icon"
-                      :icon="parseNoticePresentation(entry.item.body, entry.item.formatted_body).icon!"
+                      v-if="parseNoticePresentation(entry.item.body).icon"
+                      :icon="parseNoticePresentation(entry.item.body).icon!"
                       :size="15"
                       :stroke-width="1.8"
                       class="mt-0.5 shrink-0"
@@ -2245,8 +2244,7 @@ watch(
                       class="rich-body min-w-0"
                       v-html="
                         renderRichMessage(
-                          parseNoticePresentation(entry.item.body, entry.item.formatted_body).text,
-                          parseNoticePresentation(entry.item.body, entry.item.formatted_body).html,
+                          parseNoticePresentation(entry.item.body).text,
                           false,
                         )
                       "
@@ -2567,7 +2565,6 @@ watch(
                               v-html="
                                 renderRichMessage(
                                   entry.item.body,
-                                  entry.item.formatted_body,
                                   Boolean(entry.item.reply_to),
                                 )
                               "
@@ -2589,7 +2586,6 @@ watch(
                                 v-html="
                                   renderRichMessage(
                                     entry.item.body,
-                                    entry.item.formatted_body,
                                     Boolean(entry.item.reply_to),
                                   )
                                 "
@@ -2614,21 +2610,8 @@ watch(
                               ]"
                             >
                               <span v-if="entry.item.edited">edited</span>
-                              <span
-                                v-if="entry.item.send_state === 'queued'"
-                                :title="entry.item.send_error || 'Queued until back online'"
-                                class="meld-fade-in inline-flex items-center gap-0.5"
-                              >
-                                <HugeiconsIcon
-                                  :icon="Clock01Icon"
-                                  :size="11"
-                                  :stroke-width="2"
-                                  aria-hidden="true"
-                                />
-                                <span>Queued</span>
-                              </span>
                               <button
-                                v-else-if="
+                                v-if="
                                   entry.item.send_state === 'sending' &&
                                   entry.item.send_error &&
                                   entry.item.local_echo_id
@@ -3032,27 +3015,6 @@ watch(
                         @click="emit('cancel-send', entry.item.local_echo_id)"
                       >
                         Discard
-                      </button>
-                    </div>
-
-                    <div
-                      v-else-if="
-                        entry.item.is_own &&
-                        entry.item.send_state === 'queued' &&
-                        syncState.state === 'running' &&
-                        entry.item.local_echo_id
-                      "
-                      class="mt-1 flex items-center justify-end gap-2 px-1 text-[0.6875rem] text-muted-foreground"
-                    >
-                      <span :title="entry.item.send_error || 'Pending retry'">
-                        Waiting to send
-                      </span>
-                      <button
-                        type="button"
-                        class="font-medium text-accent-text hover:underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
-                        @click="emit('retry-send', entry.item.local_echo_id)"
-                      >
-                        Retry now
                       </button>
                     </div>
 

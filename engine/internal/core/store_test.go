@@ -464,8 +464,8 @@ func TestStoreMigratesLegacyWhatsAppIDs(t *testing.T) {
 			('tg:user:42', 'telegram', 'Bob', 0, 4000, '42')`,
 		`INSERT INTO messages (chat_id, id, sender_id, sender_name, ts, kind, text, status, client_id, send_payload) VALUES
 			('wa:15551234567@s.whatsapp.net', 'm1', '15551234567@s.whatsapp.net', 'Alice', 1000, 'text', 'alpha one', 'sent', '', ''),
-			('wa:120363000000@g.us', 'm2', '15551234567@s.whatsapp.net', 'Alice', 2000, 'text', 'group beta', 'queued', 'c2', '{"kind":"text","reply_to":"wa:15551234567@s.whatsapp.net"}'),
-			('wa:15551234567@s.whatsapp.net', 'm3', '15551234567@s.whatsapp.net', 'Alice', 3000, 'text', 'later', 'queued', 'c3', '{"kind":"text","text":"wa:19998887777@s.whatsapp.net"}'),
+			('wa:120363000000@g.us', 'm2', '15551234567@s.whatsapp.net', 'Alice', 2000, 'text', 'group beta', 'pending', 'c2', '{"kind":"text","reply_to":"wa:15551234567@s.whatsapp.net"}'),
+			('wa:15551234567@s.whatsapp.net', 'm3', '15551234567@s.whatsapp.net', 'Alice', 3000, 'text', 'later', 'pending', 'c3', '{"kind":"text","text":"wa:19998887777@s.whatsapp.net"}'),
 			('tg:user:42', '42', '42', 'Bob', 4000, 'text', 'telegram gamma', 'sent', '', '')`,
 		`INSERT INTO reactions (chat_id, message_id, sender_id, key, mine, count) VALUES
 			('wa:15551234567@s.whatsapp.net', 'm1', '15551234567@s.whatsapp.net', 'x', 0, 1)`,

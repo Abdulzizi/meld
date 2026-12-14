@@ -106,7 +106,8 @@ Rejected:
   - Files: `engine/internal/core/whatsapp.go`, `engine/internal/core/telegram.go`, `engine/internal/core/store.go`, tests.
   - Verify: `go test ./...`; manual: react while offline, reaction disappears after the error.
   - Exit: local reactions match what the network accepted.
-- [ ] **P9 Dead code** — delete `formatted_body` end to end; drop `queued` UI branches; migration uses `'pending'`.
+- [x] **P9 Dead code** — delete `formatted_body` end to end; drop `queued` UI branches; migration uses `'pending'`.
+  - Note: `go test ./...`, `cargo check`, `cargo test` and `vue-tsc --noEmit` passed; both verify greps are empty. Net 315 lines removed (29 added, 344 deleted). `isSafeHref` stays because `linkifyEscapedText` still uses it. The `x-formatted-caption` upload header was removed too. Manual checks remain: messages, notices and captions render as before; send, edit and thread send work.
   - Files: `src/lib/richtext.ts`, `src/lib/format.ts`, `src/lib/ipc.ts`, `src/stores/session.ts`, `src/components/ChatPane.vue`, `src/components/ThreadDrawer.vue`, `src-tauri/src/commands/mod.rs`, `src-tauri/src/dto.rs`, `src-tauri/src/local/mapper.rs`, `engine/internal/core/store.go`, `engine/internal/core/store_test.go`, `docs/ARCHITECTURE.md`.
   - Verify: full set from `AGENTS.md`; `grep -rn "formatted_body\|formattedBody\|'queued'" src src-tauri/src engine` returns only the migration line.
   - Exit: about 300 lines removed, rendering unchanged.

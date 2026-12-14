@@ -581,7 +581,7 @@ func (s *Store) migrateLegacyWA() error {
 	}
 
 	var failedRowIDs []int64
-	rows, err := tx.Query(`SELECT rowid, send_payload FROM messages WHERE status = 'queued' AND send_payload != ''`)
+	rows, err := tx.Query(`SELECT rowid, send_payload FROM messages WHERE status = 'pending' AND send_payload != ''`)
 	if err != nil {
 		return err
 	}

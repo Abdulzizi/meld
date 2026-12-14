@@ -277,9 +277,8 @@ pub async fn send_thread_text(
     room_id: String,
     root_event_id: String,
     body: String,
-    formatted_body: Option<String>,
 ) -> Result<(), String> {
-    let _ = (room_id, root_event_id, body, formatted_body);
+    let _ = (room_id, root_event_id, body);
     Ok(())
 }
 
@@ -429,11 +428,9 @@ pub async fn send_text(
     state: State<'_, LocalState>,
     room_id: String,
     body: String,
-    formatted_body: Option<String>,
     reply_to: Option<String>,
     mentions: Option<Vec<MentionInput>>,
 ) -> Result<(), String> {
-    let _ = formatted_body;
     if body.trim().is_empty() {
         return Ok(());
     }
@@ -490,9 +487,7 @@ pub async fn edit_message(
     room_id: String,
     event_id: String,
     body: String,
-    formatted_body: Option<String>,
 ) -> Result<(), String> {
-    let _ = formatted_body;
     if body.trim().is_empty() {
         return Err("message body cannot be empty".to_owned());
     }

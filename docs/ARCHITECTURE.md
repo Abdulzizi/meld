@@ -149,8 +149,8 @@ paginate_back(room_id) -> boolean
 open_thread(room_id, root_event_id, limit?) -> TimelineItem[]
 close_thread()
 paginate_thread_back(room_id, root_event_id) -> boolean
-send_thread_text(room_id, root_event_id, body, formatted_body?)
-send_text(room_id, body, formatted_body?, reply_to?, mentions?)
+send_thread_text(room_id, root_event_id, body)
+send_text(room_id, body, reply_to?, mentions?)
 fetch_media(source, mode?, width?, height?, crop?) -> bytes
 startup_error() -> StartupFailure | null     // { message, data_dir }
 export_diagnostics() -> string                // file path written to Downloads
@@ -159,7 +159,7 @@ clear_media_cache() -> u64                    // bytes freed
 get_chat_members(room_id) -> ChatMember[]
 send_media(bytes, headers)
 send_reaction(room_id, event_id, key) -> boolean
-edit_message(room_id, event_id, body, formatted_body?)
+edit_message(room_id, event_id, body)
 delete_message(room_id, event_id)
 prepare_voice_recording() -> string
 discard_voice_note(file_path)

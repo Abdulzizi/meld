@@ -136,7 +136,6 @@ export interface TimelineItem {
     | "redacted"
     | "unsupported";
   body?: string;
-  formatted_body?: string;
   media?: MediaAttachment;
   reply_to?: ReplyTo;
   thread_summary?: ThreadSummary;
@@ -144,7 +143,7 @@ export interface TimelineItem {
   read_by: ReadReceipt[];
   edited: boolean;
   local_echo_id?: string;
-  send_state?: "queued" | "sending" | "sent" | "failed";
+  send_state?: "sending" | "sent" | "failed";
   send_error?: string;
 }
 
@@ -230,13 +229,11 @@ export function sendThreadText(
   roomId: string,
   rootEventId: string,
   body: string,
-  formattedBody?: string,
 ): Promise<void> {
   return invoke<void>("send_thread_text", {
     roomId,
     rootEventId,
     body,
-    formattedBody: formattedBody ?? null,
   });
 }
 
@@ -247,14 +244,12 @@ export function paginateBack(roomId: string): Promise<boolean> {
 export function sendText(
   roomId: string,
   body: string,
-  formattedBody?: string,
   replyTo?: string,
   mentions?: MentionRange[],
 ): Promise<void> {
   return invoke<void>("send_text", {
     roomId,
     body,
-    formattedBody: formattedBody ?? null,
     replyTo: replyTo ?? null,
     mentions: mentions && mentions.length > 0 ? mentions : null,
   });
@@ -276,13 +271,11 @@ export function editMessage(
   roomId: string,
   eventId: string,
   body: string,
-  formattedBody?: string,
 ): Promise<void> {
   return invoke<void>("edit_message", {
     roomId,
     eventId,
     body,
-    formattedBody: formattedBody ?? null,
   });
 }
 
@@ -349,7 +342,6 @@ export function sendMedia(payload: {
   filename: string;
   mime: string;
   caption?: string;
-  formattedCaption?: string;
   replyTo?: string;
   width?: number;
   height?: number;
@@ -362,9 +354,6 @@ export function sendMedia(payload: {
   };
   if (payload.caption && payload.caption.trim().length > 0) {
     headers["x-caption"] = encodeURIComponent(payload.caption);
-  }
-  if (payload.formattedCaption && payload.formattedCaption.trim().length > 0) {
-    headers["x-formatted-caption"] = encodeURIComponent(payload.formattedCaption);
   }
   if (payload.replyTo && payload.replyTo.trim().length > 0) {
     headers["x-reply-to"] = encodeURIComponent(payload.replyTo);

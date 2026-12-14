@@ -53,7 +53,6 @@ import {
   readVideoMetadata,
 } from "../lib/media";
 import { isRemoteTimelineItem } from "../lib/format";
-import { markdownToHtml } from "../lib/richtext";
 import { showToast, warnQuiet } from "../lib/toast";
 
 const TIMELINE_CACHE_LIMIT = 15;
@@ -539,8 +538,7 @@ async function sendThreadMessage(body: string): Promise<boolean> {
   threadSending.value = true;
   error.value = null;
   try {
-    const formatted = markdownToHtml(body);
-    await ipcSendThreadText(roomId, rootId, body, formatted);
+    await ipcSendThreadText(roomId, rootId, body);
     return true;
   } catch (err) {
     error.value = formatError(err);
@@ -580,8 +578,7 @@ async function sendMessage(
   }
   error.value = null;
   try {
-    const formatted = markdownToHtml(body);
-    await sendText(roomId, body, formatted, replyTo, mentions);
+    await sendText(roomId, body, replyTo, mentions);
     return true;
   } catch (err) {
     error.value = formatError(err);
@@ -610,8 +607,7 @@ async function editMessage(eventId: string, body: string): Promise<boolean> {
   }
   error.value = null;
   try {
-    const formatted = markdownToHtml(body);
-    await ipcEditMessage(roomId, eventId, body, formatted);
+    await ipcEditMessage(roomId, eventId, body);
     return true;
   } catch (err) {
     error.value = formatError(err);
@@ -664,9 +660,6 @@ async function sendAttachment(
 
     const buffer = await file.arrayBuffer();
     const trimmedCaption = caption?.trim() ? caption : undefined;
-    const formattedCaption = trimmedCaption
-      ? markdownToHtml(trimmedCaption)
-      : undefined;
 
     await ipcSendMedia({
       roomId,
@@ -674,7 +667,6 @@ async function sendAttachment(
       filename: file.name || "attachment",
       mime,
       caption: trimmedCaption,
-      formattedCaption,
       replyTo,
       width,
       height,
