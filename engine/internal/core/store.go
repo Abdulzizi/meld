@@ -343,6 +343,7 @@ func (s *Store) init() error {
 		`CREATE INDEX IF NOT EXISTS idx_messages_chat_ts ON messages(chat_id, ts DESC, sort_order DESC, id DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_messages_client_id ON messages(chat_id, client_id) WHERE client_id != ''`,
 		`CREATE INDEX IF NOT EXISTS idx_reactions_msg ON reactions(chat_id, message_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_messages_sender ON messages(sender_id, ts DESC)`,
 	} {
 		if _, err := s.db.Exec(stmt); err != nil {
 			return fmt.Errorf("init meld.db (%s): %w", stmt, err)

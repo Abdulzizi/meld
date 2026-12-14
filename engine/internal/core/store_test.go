@@ -1055,3 +1055,32 @@ func TestStoreGetMessagesPastFiveHundred(t *testing.T) {
 		t.Fatalf("GetMessages returned %d messages, want 540", len(msgs))
 	}
 }
+
+func TestStoreSenderLookupUsesIndex(t *testing.T) {
+	st, err := OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer st.Close()
+
+	rows, err := st.db.Query(
+		`EXPLAIN QUERY PLAN SELECT sender_name FROM messages WHERE chat_id LIKE ? AND sender_id=? AND sender_name != '' ORDER BY ts DESC LIMIT 1`,
+		"wa:%", "111@s.whatsapp.net",
+	)
+	if err != nil {
+		t.Fatalf("explain: %v", err)
+	}
+	defer rows.Close()
+	var plan string
+	for rows.Next() {
+		var id, parent, notused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+			t.Fatalf("scan: %v", err)
+		}
+		plan += detail + "\n"
+	}
+	if !strings.Contains(plan, "idx_messages_sender") || strings.Contains(plan, "SCAN messages") {
+		t.Fatalf("sender lookup plan = %q", plan)
+	}
+}

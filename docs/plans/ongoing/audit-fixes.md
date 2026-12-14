@@ -86,7 +86,8 @@ Rejected:
   - Files: `engine/internal/core/store.go`, `engine/internal/core/store_test.go`.
   - Verify: `go test ./...` with a 600-message chat test; manual: scroll a long chat past 500.
   - Exit: older stored messages load on scroll.
-- [ ] **P5 Sender index** — `idx_messages_sender`.
+- [x] **P5 Sender index** — `idx_messages_sender`.
+  - Note: `go test ./...` passed, including the `EXPLAIN QUERY PLAN` test. No manual checks remain.
   - Files: `engine/internal/core/store.go`, `docs/ENGINE.md` if it lists indexes.
   - Verify: `go test ./...`; `EXPLAIN QUERY PLAN` test or manual check shows `USING INDEX`.
   - Exit: lookup no longer scans the table.
