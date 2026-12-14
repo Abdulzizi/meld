@@ -39,6 +39,14 @@ pub fn human_bytes(bytes: u64) -> String {
 }
 
 pub fn redact_sensitive(text: &str) -> String {
+    redact_with_home(text, std::env::var("HOME").ok().as_deref())
+}
+
+fn redact_with_home(text: &str, home: Option<&str>) -> String {
+    let text = match home {
+        Some(home) if !home.is_empty() => text.replace(home, "~"),
+        _ => text.to_owned(),
+    };
     let mut out = String::with_capacity(text.len());
     let mut run = String::new();
     for ch in text.chars() {
@@ -170,6 +178,22 @@ mod tests {
             last_error: None,
             log_tail: "INFO engine starting\n".to_owned(),
         }
+    }
+
+    #[test]
+    fn redact_replaces_home_prefix() {
+        let home = "/home/alice";
+        let text = format!("{home}/Library/Meld 1234567");
+        assert_eq!(
+            redact_with_home(&text, Some(home)),
+            "~/Library/Meld <redacted>"
+        );
+    }
+
+    #[test]
+    fn redact_without_home_keeps_text() {
+        assert_eq!(redact_with_home("/a/b 12", None), "/a/b 12");
+        assert_eq!(redact_with_home("/a/b 12", Some("")), "/a/b 12");
     }
 
     #[test]

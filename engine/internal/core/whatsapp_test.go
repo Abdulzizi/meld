@@ -6,6 +6,10 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/types/events"
+	"google.golang.org/protobuf/proto"
 )
 
 func newTestWASet(t *testing.T, dir string, emit func(any)) *waManagerSet {
@@ -256,5 +260,20 @@ func TestWANewClientRetriesInitialConnect(t *testing.T) {
 	cli := w.newClient(w.container.NewDevice())
 	if !cli.InitialAutoReconnect || !cli.EnableAutoReconnect {
 		t.Fatalf("initial=%v enable=%v", cli.InitialAutoReconnect, cli.EnableAutoReconnect)
+	}
+}
+
+func TestExtractWAEventContentViewOnce(t *testing.T) {
+	msg := &waE2E.Message{ImageMessage: &waE2E.ImageMessage{
+		Caption:  proto.String("secret"),
+		Mimetype: proto.String("image/jpeg"),
+	}}
+	kind, text, media, _, store := extractWAEventContent(&events.Message{Message: msg, IsViewOnce: true})
+	if kind != "text" || text != waViewOnceBody || media != nil || store {
+		t.Fatalf("view once: %q %q %v %v", kind, text, media, store)
+	}
+	kind, text, media, _, store = extractWAEventContent(&events.Message{Message: msg})
+	if kind != "image" || text != "secret" || media == nil || !store {
+		t.Fatalf("normal: %q %q %v %v", kind, text, media, store)
 	}
 }

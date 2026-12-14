@@ -96,7 +96,8 @@ Rejected:
   - Files: `engine/internal/core/telegram.go`, `engine/internal/core/telegram_test.go`.
   - Verify: `go test ./...` (text link with emoji before the span keeps the right offset); manual: relaunch makes no `getHistory` call for unchanged chats (log count).
   - Exit: hidden links visible and clickable; second launch is quiet.
-- [ ] **P7 Privacy** — view-once placeholder, home-folder redaction.
+- [x] **P7 Privacy** — view-once placeholder, home-folder redaction.
+  - Note: `go test ./...`, `cargo test` and `cargo check` passed. Manual checks remain: a view-once message shows the placeholder and stores no media; exported diagnostics contain `~/` and no username.
   - Files: `engine/internal/core/whatsapp.go`, `src-tauri/src/diagnostics.rs`, tests.
   - Verify: `go test ./...`, `cargo test`; manual: exported diagnostics contain `~/` and no username.
   - Exit: no view-once media on disk or in peek.

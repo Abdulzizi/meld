@@ -1789,7 +1789,7 @@ func (w *waManager) handleMessage(evt *events.Message, isLive bool, sortOrder in
 		return
 	}
 
-	kind, text, mediaInfo, ctxInfo, storeMediaMeta := extractWAMessageContent(evt.Message)
+	kind, text, mediaInfo, ctxInfo, storeMediaMeta := extractWAEventContent(evt)
 	text = w.resolveWAMentions(cli, text, ctxInfo)
 	if evt.IsEdit || evt.Info.Edit == types.EditAttributeMessageEdit {
 		if changed, _ := w.store.EditMessage(chatID, evt.Info.ID, text); changed {
@@ -1917,6 +1917,16 @@ func (w *waManager) handleMessage(evt *events.Message, isLive bool, sortOrder in
 			Status:     stored.Status,
 		})
 	}
+}
+
+const waViewOnceBody = "View once message. Open it on your phone."
+
+func extractWAEventContent(evt *events.Message) (kind, text string, media *MediaInfo, ctxInfo *waE2E.ContextInfo, storeMeta bool) {
+	kind, text, media, ctxInfo, storeMeta = extractWAMessageContent(evt.Message)
+	if evt.IsViewOnce {
+		return "text", waViewOnceBody, nil, ctxInfo, false
+	}
+	return kind, text, media, ctxInfo, storeMeta
 }
 
 func extractWAMessageContent(msg *waE2E.Message) (kind, text string, media *MediaInfo, ctxInfo *waE2E.ContextInfo, storeMeta bool) {
