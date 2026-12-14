@@ -317,6 +317,14 @@ export function exportDiagnostics(): Promise<string> {
   return invoke<string>("export_diagnostics");
 }
 
+export function autostartEnabled(): Promise<boolean> {
+  return invoke<boolean>("autostart_enabled");
+}
+
+export function setAutostart(enabled: boolean): Promise<void> {
+  return invoke<void>("set_autostart", { enabled });
+}
+
 export interface CacheInfo {
   media_bytes: number;
   avatar_bytes: number;

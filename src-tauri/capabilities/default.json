@@ -1,5 +1,10 @@
 {
   "identifier": "default",
   "windows": ["main"],
-  "permissions": ["core:default", "audio-recorder:default", "notification:default"]
+  "permissions": [
+    "core:default",
+    "audio-recorder:default",
+    "notification:default",
+    "autostart:default"
+  ]
 }

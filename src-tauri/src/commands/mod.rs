@@ -13,6 +13,7 @@ use tauri::{
     ipc::{InvokeBody, Request, Response},
     AppHandle, Emitter, Manager, State,
 };
+use tauri_plugin_autostart::ManagerExt;
 
 use crate::{
     dto::{
@@ -1084,4 +1085,19 @@ pub async fn export_diagnostics(
         .await
         .map_err(|e| format!("write diagnostics: {e}"))?;
     Ok(path.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+pub fn autostart_enabled(app: AppHandle) -> Result<bool, String> {
+    app.autolaunch().is_enabled().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn set_autostart(app: AppHandle, enabled: bool) -> Result<(), String> {
+    let manager = app.autolaunch();
+    if enabled {
+        manager.enable().map_err(|e| e.to_string())
+    } else {
+        manager.disable().map_err(|e| e.to_string())
+    }
 }

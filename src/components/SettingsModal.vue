@@ -39,9 +39,11 @@ import { formatFileSize } from "@/lib/media";
 import { showToast } from "@/lib/toast";
 import { telegramChannelsEnabled } from "@/lib/features";
 import {
+  autostartEnabled as readAutostart,
   cacheInfo,
   clearMediaCache as clearDiskMediaCache,
   exportDiagnostics,
+  setAutostart as writeAutostart,
   telegramChannelOptIn,
   telegramSyncChats,
   type Folder,
@@ -82,6 +84,8 @@ const cacheFiles = ref(0);
 const confirmingClearCache = ref(false);
 const clearingCache = ref(false);
 const exportingDiagnostics = ref(false);
+const autostartOn = ref(false);
+const autostartBusy = ref(false);
 
 const channelTarget = ref("");
 const channelFilter = ref("");
@@ -154,6 +158,34 @@ async function handleExportDiagnostics(): Promise<void> {
   }
 }
 
+async function refreshAutostart(): Promise<void> {
+  try {
+    autostartOn.value = await readAutostart();
+  } catch {
+    autostartOn.value = false;
+  }
+}
+
+async function toggleAutostart(): Promise<void> {
+  if (autostartBusy.value) {
+    return;
+  }
+  const next = !autostartOn.value;
+  autostartBusy.value = true;
+  try {
+    await writeAutostart(next);
+    autostartOn.value = await readAutostart();
+  } catch {
+    showToast(
+      next
+        ? "Could not turn on launch at login"
+        : "Could not turn off launch at login",
+    );
+  } finally {
+    autostartBusy.value = false;
+  }
+}
+
 async function confirmClearCache(): Promise<void> {
   if (clearingCache.value) {
     return;
@@ -213,6 +245,7 @@ watch(
       editingFolderId.value = null;
       editFolderValue.value = "";
       void refreshCacheInfo();
+      void refreshAutostart();
     } else {
       confirmingSignOut.value = false;
       editingFolderId.value = null;
@@ -381,7 +414,7 @@ function confirmSignOut(): void {
               General
             </h3>
             <p class="mt-1 text-[0.8125rem] text-muted-foreground">
-              Appearance, shortcuts, and your active session.
+              Appearance, startup, shortcuts, and your active session.
             </p>
           </div>
 
@@ -470,6 +503,49 @@ function confirmSignOut(): void {
                   />
                   <span>Clear cache</span>
                 </Button>
+              </div>
+            </div>
+          </section>
+
+          <section class="space-y-2.5">
+            <h4 class="text-[0.8125rem] font-semibold text-foreground">
+              Startup
+            </h4>
+            <div class="rounded-[12px] border border-border bg-sidebar p-3.5">
+              <div class="flex items-start justify-between gap-4">
+                <div class="min-w-0 text-[0.8125rem]">
+                  <p id="settings-autostart-label" class="text-foreground">
+                    Launch at login
+                  </p>
+                  <p
+                    id="settings-autostart-hint"
+                    class="mt-0.5 text-[0.75rem] leading-[1.45] text-muted-foreground"
+                  >
+                    Start Meld when you log in. macOS may ask you to allow the login
+                    item in System Settings → General → Login Items.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-labelledby="settings-autostart-label"
+                  aria-describedby="settings-autostart-hint"
+                  :aria-checked="autostartOn"
+                  :disabled="autostartBusy"
+                  class="mt-0.5 inline-flex h-6 w-11 shrink-0 items-center rounded-full border p-0.5 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-60"
+                  :class="
+                    autostartOn
+                      ? 'border-primary bg-primary'
+                      : 'border-border bg-muted'
+                  "
+                  @click="toggleAutostart"
+                >
+                  <span
+                    class="h-4 w-4 rounded-full bg-background shadow-raised transition-transform duration-150"
+                    :class="autostartOn ? 'translate-x-[22px]' : 'translate-x-0'"
+                    aria-hidden="true"
+                  />
+                </button>
               </div>
             </div>
           </section>
