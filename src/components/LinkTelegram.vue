@@ -41,7 +41,14 @@ const displayError = computed(() => {
   if (validationError.value) {
     return validationError.value;
   }
-  return props.error && props.error.trim().length > 0 ? props.error : null;
+  const message = props.error?.trim() ?? "";
+  if (!message) {
+    return null;
+  }
+  if (message.toLowerCase().includes("api_id and api_hash are required")) {
+    return "This build is missing Telegram API credentials. Install an official release, or rebuild with MELD_TG_API_ID and MELD_TG_API_HASH exported.";
+  }
+  return message;
 });
 
 const accountSummary = computed(() => {
