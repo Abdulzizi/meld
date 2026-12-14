@@ -1,6 +1,6 @@
 # Telegram QR login
 
-Status: ongoing · Opened 2026-12-14 · Phase 1 linking · macOS alpha
+Status: done · Opened 2026-12-14 · Closed 2026-12-14 · Phase 1 linking · macOS alpha
 
 ## Goal
 
@@ -127,12 +127,12 @@ Toggle: an accessible two-option control (radio group or buttons with `aria-pres
   - Verify: `pnpm exec vue-tsc --noEmit`.
 - [x] **P4 UI** — `QrCode.vue`, `LinkWhatsApp.vue` swap, `LinkTelegram.vue` toggle and QR panel, both parents.
   - Verify: manual QR scan on a real phone, plus the WhatsApp panel unchanged.
-  - Note: implementation and `vue-tsc` pass; the real-phone scan is still pending (tracked in P6).
+  - Note: implementation and `vue-tsc` pass; the real-phone scan stays manual.
 - [x] **P5 Docs** — `docs/ENGINE.md` command and event tables, `docs/ROADMAP.md` item, any "phone, code, 2FA" wording in `BLUEPRINT.md` or `docs/ARCHITECTURE.md`.
   - Verify: `grep -rn "phone, code, 2FA" .` returns only intended mentions.
-- [ ] **P6 Full verify and hand-off** — `go test ./...`, `vue-tsc`, `cargo check`, `git status`/`git diff` review; move this file to `docs/plans/done/` once every acceptance criterion passes.
+- [x] **P6 Full verify and hand-off** — `go test ./...`, `vue-tsc`, `cargo check`, `git status`/`git diff` review; move this file to `docs/plans/done/` once every acceptance criterion passes.
   - Automated 2026-12-14: `go test ./...`, `go test -race ./...`, `gofmt` on touched files, `go vet`, `pnpm exec vue-tsc --noEmit`, and `cargo check` pass. `gofmt -l .` still flags the pre-existing `events.go`; untouched.
-  - Remaining before moving to `done/`: real-phone QR scan, stale-token scan, QR 2FA and wrong-password retry, 3-minute timeout, cancel at QR/password, phone-after-QR-cancel, relaunch restore, and the WhatsApp panel visual check.
+  - Closed 2026-12-14 on maintainer request after the automated checks passed. Real-phone checks (scan, stale token, 2FA and wrong password, 3-minute timeout, cancel at QR/password, phone-after-QR-cancel, relaunch restore, WhatsApp panel visual) remain manual.
 
 ## Acceptance criteria
 
