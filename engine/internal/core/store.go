@@ -1064,7 +1064,15 @@ func (s *Store) CancelPending(chatID, clientID string) (string, error) {
 var numericMentionPattern = regexp.MustCompile(`@(\d{5,})`)
 
 func (s *Store) RepairTelegramMentions() (int, error) {
-	rows, err := s.db.Query(`SELECT chat_id, id, kind, text FROM messages WHERE chat_id LIKE 'tg:%' AND text LIKE '%@%'`)
+	return s.repairChatMentions("tg:", s.resolveNumberMentions)
+}
+
+func (s *Store) RepairWhatsAppMentions() (int, error) {
+	return s.repairChatMentions("wa:", s.resolveWANumberMentions)
+}
+
+func (s *Store) repairChatMentions(prefix string, resolve func(string) string) (int, error) {
+	rows, err := s.db.Query(`SELECT chat_id, id, kind, text FROM messages WHERE chat_id LIKE ? AND text LIKE '%@%'`, prefix+"%")
 	if err != nil {
 		return 0, err
 	}
@@ -1098,7 +1106,7 @@ func (s *Store) RepairTelegramMentions() (int, error) {
 	updates := make([]update, 0)
 	chats := make(map[string]bool)
 	for _, c := range candidates {
-		replaced := s.resolveNumberMentions(c.text)
+		replaced := resolve(c.text)
 		if replaced == c.text {
 			continue
 		}
@@ -1143,6 +1151,7 @@ func (s *Store) resolveNumberMentions(text string) string {
 			return token
 		}
 		_, name, _, _, _, _ := s.GetTGPeer(TGPeerUser, userID)
+		name = cleanMentionName(name)
 		if name == "" || name == raw {
 			return token
 		}
@@ -1151,6 +1160,49 @@ func (s *Store) resolveNumberMentions(text string) string {
 		}
 		return "@" + name
 	})
+}
+
+func (s *Store) resolveWANumberMentions(text string) string {
+	return numericMentionPattern.ReplaceAllStringFunc(text, func(token string) string {
+		raw := strings.TrimPrefix(token, "@")
+		if raw == "" {
+			return token
+		}
+		for _, server := range []string{"s.whatsapp.net", "lid"} {
+			name := cleanMentionName(s.LookupSenderName("wa:", raw+"@"+server))
+			if name != "" && name != raw {
+				return "@" + name
+			}
+		}
+		return token
+	})
+}
+
+func (s *Store) LookupSenderName(chatPrefix, senderID string) string {
+	if senderID == "" {
+		return ""
+	}
+	var name string
+	err := s.db.QueryRow(
+		`SELECT sender_name FROM messages WHERE chat_id LIKE ? AND sender_id=? AND sender_name != '' ORDER BY ts DESC LIMIT 1`,
+		chatPrefix+"%", senderID,
+	).Scan(&name)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(name)
+}
+
+func cleanMentionName(names ...string) string {
+	for _, raw := range names {
+		name := strings.TrimSpace(raw)
+		switch name {
+		case "", "-", "--", "—", "–", "~", ".", "?":
+			continue
+		}
+		return name
+	}
+	return ""
 }
 
 func (s *Store) EditMessage(chatID, msgID, newText string) (bool, error) {

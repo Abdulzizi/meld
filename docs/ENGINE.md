@@ -66,6 +66,7 @@ Optional fields are omitted when empty. `text` is the caption for media.
 - Incoming Telegram `MessageEntityMentionName` entities, and `MessageEntityTextURL` entities with a `tg://user?id=` URL, are resolved to `@username` or the member display name before the message is stored. WhatsApp `MentionedJID` phone tokens are resolved through the whatsmeow contact store.
 - Outgoing Telegram mentions are sent as `MessageEntityMentionName` entities. The `mentions` array on `send` carries the Telegram user id plus the UTF-16 offset and length of the `@Name` token in the message text.
 - Outgoing WhatsApp mentions replace each `@Name` token with `@<phone>` in the network payload and list the JIDs in `ContextInfo.MentionedJID`; the local pending message keeps the display name until the network echo resolves it.
+- WhatsApp has no `@username`; names come from the contact store, the message push name, or a sender name cached in message history. When none is known, the phone number stays in the text; placeholder names such as `-` are ignored.
 
 ## Queries
 
@@ -114,4 +115,4 @@ Optional fields are omitted when empty. `text` is the caption for media.
 - WhatsApp: ingest `HistorySync` on linking, capped to 90 days. Ingest live messages, receipts, reactions, edits, revokes, and push names. Skip status broadcasts and newsletters.
 - Telegram: on connect, fetch dialogs (up to 300) and store the last 30 messages of each. Persist update state so messages received while the app was closed are recovered on the next start. Skip broadcast channels; keep groups and supergroups.
 - Unread: Telegram uses the server dialog count, kept current through read updates. WhatsApp counts incoming messages after the chat's last read marker.
-- Mentions: on startup, stored Telegram messages containing `@<id>` tokens are rewritten with cached peer names so older messages render mentions after an upgrade.
+- Mentions: on startup, stored Telegram `@<id>` and WhatsApp `@<phone>` tokens are rewritten from cached peer and sender names, so older messages render mentions after an upgrade.

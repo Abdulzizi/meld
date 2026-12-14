@@ -71,6 +71,7 @@ func Start(configJSON string, onEvent EventFunc) (*Engine, error) {
 		return nil, err
 	}
 	_, _ = store.RepairTelegramMentions()
+	_, _ = store.RepairWhatsAppMentions()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	e := &Engine{

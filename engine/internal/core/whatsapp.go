@@ -1327,7 +1327,7 @@ func (w *waManager) chatMembers(chatID string, limit int) ([]Member, error) {
 			}
 			name := w.waMentionName(cli, lookupJID)
 			if name == "" {
-				name = strings.TrimSpace(p.DisplayName)
+				name = cleanMentionName(p.DisplayName)
 			}
 			if name == "" {
 				name = participantJID.User
@@ -1377,15 +1377,15 @@ func (w *waManager) resolveWAMentions(cli *whatsmeow.Client, text string, ctxInf
 
 func (w *waManager) waMentionName(cli *whatsmeow.Client, jid types.JID) string {
 	info, err := cli.Store.Contacts.GetContact(w.ctx, jid.ToNonAD())
-	if err != nil {
-		return ""
-	}
-	for _, name := range []string{info.FullName, info.PushName, info.BusinessName, info.FirstName} {
-		if trimmed := strings.TrimSpace(name); trimmed != "" {
-			return trimmed
+	if err == nil {
+		if name := cleanMentionName(info.FullName, info.PushName, info.BusinessName, info.FirstName); name != "" {
+			return name
 		}
 	}
-	return ""
+	if name := cleanMentionName(w.store.LookupSenderName("wa:", jid.ToNonAD().String())); name != "" {
+		return name
+	}
+	return cleanMentionName(w.store.LookupSenderName("wa:", jid.String()))
 }
 
 func (w *waManager) handleMessage(evt *events.Message, isLive bool, sortOrder int64) {

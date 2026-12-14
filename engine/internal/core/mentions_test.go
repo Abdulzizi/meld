@@ -74,14 +74,14 @@ func TestApplyWAMentions(t *testing.T) {
 	text += "@Budi"
 
 	got, jids := applyWAMentions(text, []Mention{
-		{ID: "6281@s.whatsapp.net", Offset: firstOffset, Length: utf16Length("@Sari")},
+		{ID: "6281234567890@s.whatsapp.net", Offset: firstOffset, Length: utf16Length("@Sari")},
 		{ID: "6282@s.whatsapp.net", Offset: secondOffset, Length: utf16Length("@Budi")},
 	})
-	want := "Hai 😀 @6281 dan @6282"
+	want := "Hai 😀 @6281234567890 dan @6282"
 	if got != want {
 		t.Fatalf("applyWAMentions() = %q, want %q", got, want)
 	}
-	if len(jids) != 2 || jids[0] != "6281@s.whatsapp.net" || jids[1] != "6282@s.whatsapp.net" {
+	if len(jids) != 2 || jids[0] != "6281234567890@s.whatsapp.net" || jids[1] != "6282@s.whatsapp.net" {
 		t.Fatalf("applyWAMentions() jids = %v", jids)
 	}
 }
@@ -134,6 +134,67 @@ func TestRepairTelegramMentions(t *testing.T) {
 		t.Fatalf("GetMessage: ok=%v err=%v", ok, err)
 	}
 	want := "Peserta: @Fachrizal dan @fachri plus @99999"
+	if msg.Text != want {
+		t.Fatalf("message text = %q, want %q", msg.Text, want)
+	}
+}
+
+func TestRepairWhatsAppMentions(t *testing.T) {
+	dir := t.TempDir()
+	store, err := OpenStore(dir)
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer store.Close()
+
+	if err := store.UpsertChatFromSync(ChatSyncUpdate{
+		ID:      "wa:120363000000@g.us",
+		Network: NetworkWhatsApp,
+		Name:    "Project Group",
+	}); err != nil {
+		t.Fatalf("UpsertChatFromSync: %v", err)
+	}
+	if _, err := store.UpsertMessage(StoredMessage{
+		Message: Message{
+			ID:         "a1",
+			ChatID:     "wa:120363000000@g.us",
+			SenderID:   "6281234567890@s.whatsapp.net",
+			SenderName: "Sari",
+			TS:         1,
+			Kind:       "text",
+			Text:       "hello",
+		},
+		SortOrder: 1,
+	}, false, false); err != nil {
+		t.Fatalf("UpsertMessage sender: %v", err)
+	}
+	if _, err := store.UpsertMessage(StoredMessage{
+		Message: Message{
+			ID:         "a2",
+			ChatID:     "wa:120363000000@g.us",
+			SenderID:   "6282@s.whatsapp.net",
+			SenderName: "Budi",
+			TS:         2,
+			Kind:       "text",
+			Text:       "Peserta: @6281234567890 dan @99999",
+		},
+		SortOrder: 2,
+	}, false, false); err != nil {
+		t.Fatalf("UpsertMessage mention: %v", err)
+	}
+
+	changed, err := store.RepairWhatsAppMentions()
+	if err != nil {
+		t.Fatalf("RepairWhatsAppMentions: %v", err)
+	}
+	if changed != 1 {
+		t.Fatalf("RepairWhatsAppMentions changed = %d, want 1", changed)
+	}
+	msg, ok, err := store.GetMessage("wa:120363000000@g.us", "a2")
+	if err != nil || !ok {
+		t.Fatalf("GetMessage: ok=%v err=%v", ok, err)
+	}
+	want := "Peserta: @Sari dan @99999"
 	if msg.Text != want {
 		t.Fatalf("message text = %q, want %q", msg.Text, want)
 	}
