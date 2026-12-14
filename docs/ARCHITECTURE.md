@@ -139,6 +139,7 @@ ping() -> "ok"
 restore_session() -> Session | null
 logout()
 set_app_foreground(foreground)
+open_external(url)                    // https, http, mailto only; runs /usr/bin/open
 rooms_snapshot() -> RoomSummary[]
 open_room(room_id, limit?) -> TimelineItem[]
 open_room_around(room_id, event_id, limit?) -> TimelineItem[]   // anchored window; paginate_back returns true

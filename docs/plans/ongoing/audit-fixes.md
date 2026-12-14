@@ -71,7 +71,8 @@ Rejected:
   - Files: `engine/internal/core/whatsapp.go`, `engine/internal/core/whatsapp_test.go`.
   - Verify: `cd engine && go test ./...`; manual: Wi-Fi off, launch Meld, Wi-Fi on, account turns connected without restart.
   - Exit: Link on a still-valid account reconnects with no QR.
-- [ ] **P2 Links open** — `open_external` command and click handler.
+- [x] **P2 Links open** — `open_external` command and click handler.
+  - Note: `cargo test`, `cargo check` and `pnpm exec vue-tsc --noEmit` passed. Manual checks remain: message link and Settings "Bug reports" open in the default browser; `javascript:` and `file:` are rejected.
   - Files: `src-tauri/src/commands/mod.rs`, `src-tauri/src/lib.rs`, `src/lib/ipc.ts`, `src/App.vue`, `docs/ARCHITECTURE.md`.
   - Verify: `cargo test --manifest-path src-tauri/Cargo.toml`, `pnpm exec vue-tsc --noEmit`; manual: message link and Settings "Bug reports" open in the default browser; `javascript:` and `file:` are rejected.
   - Exit: every link opens or is refused.

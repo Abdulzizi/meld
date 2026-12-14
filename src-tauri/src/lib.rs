@@ -75,6 +75,7 @@ pub fn run() {
             commands::ping,
             commands::logout,
             commands::set_app_foreground,
+            commands::open_external,
             commands::restore_session,
             commands::rooms_snapshot,
             commands::open_room,

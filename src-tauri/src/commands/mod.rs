@@ -41,6 +41,30 @@ pub fn ping() -> &'static str {
     "ok"
 }
 
+fn is_openable_url(url: &str) -> bool {
+    ["https://", "http://", "mailto:"]
+        .iter()
+        .any(|scheme| url.starts_with(scheme))
+}
+
+#[tauri::command]
+pub fn open_external(url: String) -> Result<(), String> {
+    if !is_openable_url(&url) {
+        return Err("unsupported link".into());
+    }
+    std::process::Command::new("/usr/bin/open")
+        .arg(&url)
+        .status()
+        .map_err(|e| e.to_string())
+        .and_then(|status| {
+            if status.success() {
+                Ok(())
+            } else {
+                Err(format!("open exited with {status}"))
+            }
+        })
+}
+
 #[tauri::command]
 pub async fn set_app_foreground(foreground: bool) -> Result<(), String> {
     if foreground {
@@ -1107,7 +1131,18 @@ pub fn set_autostart(app: AppHandle, enabled: bool) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::peek_limit;
+    use super::{is_openable_url, peek_limit};
+
+    #[test]
+    fn open_external_scheme_allow_list() {
+        assert!(is_openable_url("https://example.com"));
+        assert!(is_openable_url("http://example.com"));
+        assert!(is_openable_url("mailto:a@b.co"));
+        assert!(!is_openable_url("javascript:alert(1)"));
+        assert!(!is_openable_url("file:///etc/passwd"));
+        assert!(!is_openable_url("-a"));
+        assert!(!is_openable_url(""));
+    }
 
     #[test]
     fn peek_limit_defaults_and_clamps() {

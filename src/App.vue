@@ -12,7 +12,7 @@ import ToastHost from "@/components/ToastHost.vue";
 import { Button } from "@/components/ui/button";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { ViewFilter } from "@/lib/format";
-import { exportDiagnostics, type RoomSummary, type SearchHit } from "@/lib/ipc";
+import { exportDiagnostics, openExternal, type RoomSummary, type SearchHit } from "@/lib/ipc";
 import {
   notifyNewMessages,
   resetNotifications,
@@ -185,9 +185,19 @@ function onGlobalKeydown(event: KeyboardEvent): void {
   }
 }
 
+function onDocumentClick(event: MouseEvent): void {
+  const anchor = (event.target as Element | null)?.closest<HTMLAnchorElement>("a[target=_blank]");
+  if (!anchor || !anchor.href) {
+    return;
+  }
+  event.preventDefault();
+  void openExternal(anchor.href).catch(() => {});
+}
+
 onMounted(() => {
   cleanupBootstrap = bootstrap();
   window.addEventListener("keydown", onGlobalKeydown);
+  document.addEventListener("click", onDocumentClick);
   void startNotifications((roomId) => void selectRoom(roomId))
     .then((stop) => {
       if (unmounted) {
@@ -204,6 +214,7 @@ onUnmounted(() => {
   stopNotifications?.();
   stopNotifications = null;
   window.removeEventListener("keydown", onGlobalKeydown);
+  document.removeEventListener("click", onDocumentClick);
   cleanupBootstrap?.();
   cleanupBootstrap = null;
   if (copiedDataPathTimer !== null) {

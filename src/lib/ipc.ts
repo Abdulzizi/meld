@@ -168,6 +168,10 @@ export function logout(): Promise<void> {
   return invoke<void>("logout");
 }
 
+export function openExternal(url: string): Promise<void> {
+  return invoke<void>("open_external", { url });
+}
+
 export function setAppForeground(foreground: boolean): Promise<void> {
   return invoke<void>("set_app_foreground", { foreground });
 }
