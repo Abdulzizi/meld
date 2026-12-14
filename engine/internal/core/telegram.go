@@ -12,11 +12,13 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gotd/td/session"
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/telegram/auth"
+	"github.com/gotd/td/telegram/auth/qrlogin"
 	"github.com/gotd/td/telegram/downloader"
 	"github.com/gotd/td/telegram/updates"
 	"github.com/gotd/td/telegram/uploader"
@@ -98,6 +100,7 @@ type tgManager struct {
 	passCh            chan string
 	stopped           bool
 	broadcastChannels map[int64]bool
+	startMu           sync.Mutex
 	wg                sync.WaitGroup
 
 	membersMu    sync.Mutex
@@ -107,6 +110,56 @@ type tgManager struct {
 type memberCacheEntry struct {
 	members []Member
 	at      time.Time
+}
+
+type tgRunMode int
+
+const (
+	tgRunAuto tgRunMode = iota
+	tgRunPhone
+	tgRunQR
+)
+
+type tgUpdateHandler interface {
+	Handle(ctx context.Context, u tg.UpdatesClass) error
+}
+
+type tgLoginTokenRouter struct {
+	gaps       tgUpdateHandler
+	dispatcher *tg.UpdateDispatcher
+}
+
+func (r *tgLoginTokenRouter) OnLoginToken(h tg.LoginTokenHandler) {
+	r.dispatcher.OnLoginToken(h)
+}
+
+func (r *tgLoginTokenRouter) Handle(ctx context.Context, u tg.UpdatesClass) error {
+	if hasLoginToken(u) {
+		return r.dispatcher.Handle(ctx, u)
+	}
+	return r.gaps.Handle(ctx, u)
+}
+
+func hasLoginToken(u tg.UpdatesClass) bool {
+	switch v := u.(type) {
+	case *tg.Updates:
+		for _, upd := range v.Updates {
+			if _, ok := upd.(*tg.UpdateLoginToken); ok {
+				return true
+			}
+		}
+	case *tg.UpdatesCombined:
+		for _, upd := range v.Updates {
+			if _, ok := upd.(*tg.UpdateLoginToken); ok {
+				return true
+			}
+		}
+	case *tg.UpdateShort:
+		if _, ok := v.Update.(*tg.UpdateLoginToken); ok {
+			return true
+		}
+	}
+	return false
 }
 
 func newTGManager(parentCtx context.Context, dataDir string, apiID int, apiHash string, store *Store, batcher *eventBatcher, typing *typingTracker, emit func(any)) *tgManager {
@@ -130,7 +183,7 @@ func newTGManager(parentCtx context.Context, dataDir string, apiID int, apiHash 
 
 	if apiID > 0 && apiHash != "" {
 		if info, err := os.Stat(t.sessionPath); err == nil && info.Size() > 0 {
-			t.startClient("", true)
+			t.startClient(tgRunAuto, "")
 		}
 	}
 
@@ -191,8 +244,32 @@ func (t *tgManager) login(phone string) {
 	t.wg.Add(1)
 	go func() {
 		defer t.wg.Done()
+		t.startMu.Lock()
+		defer t.startMu.Unlock()
 		t.cancelRunAndWait()
-		t.startClient(phone, false)
+		t.startClient(tgRunPhone, phone)
+	}()
+}
+
+func (t *tgManager) loginQR() {
+	if t.apiID <= 0 || strings.TrimSpace(t.apiHash) == "" {
+		t.emit(EventError{Type: "error", Network: NetworkTelegram, Message: "telegram api_id and api_hash are required"})
+		return
+	}
+	t.wg.Add(1)
+	go func() {
+		defer t.wg.Done()
+		t.startMu.Lock()
+		defer t.startMu.Unlock()
+		t.cancelRunAndWait()
+		t.mu.Lock()
+		connected := t.state == "connected"
+		t.mu.Unlock()
+		if !connected {
+			_ = os.Remove(t.sessionPath)
+			_ = t.store.ClearTGUpdateState()
+		}
+		t.startClient(tgRunQR, "")
 	}()
 }
 
@@ -215,7 +292,7 @@ func (t *tgManager) cancelRunAndWait() {
 	}
 }
 
-func (t *tgManager) startClient(phone string, autoOnly bool) {
+func (t *tgManager) startClient(mode tgRunMode, phone string) {
 	t.mu.Lock()
 	if t.stopped {
 		t.mu.Unlock()
@@ -262,9 +339,10 @@ func (t *tgManager) startClient(phone string, autoOnly bool) {
 		return nil
 	})
 
+	router := &tgLoginTokenRouter{gaps: gaps, dispatcher: &dispatcher}
 	client := telegram.NewClient(t.apiID, t.apiHash, telegram.Options{
 		SessionStorage: &session.FileStorage{Path: t.sessionPath},
-		UpdateHandler:  gaps,
+		UpdateHandler:  router,
 	})
 
 	t.client = client
@@ -283,7 +361,8 @@ func (t *tgManager) startClient(phone string, autoOnly bool) {
 		defer runCancel()
 
 		err := client.Run(runCtx, func(ctx context.Context) error {
-			if autoOnly {
+			switch mode {
+			case tgRunAuto:
 				status, err := client.Auth().Status(ctx)
 				if err != nil {
 					return err
@@ -292,7 +371,7 @@ func (t *tgManager) startClient(phone string, autoOnly bool) {
 					t.setState("logged_out", "")
 					return nil
 				}
-			} else {
+			case tgRunPhone:
 				authImpl := &tgAuthenticator{
 					mgr:    t,
 					phone:  phone,
@@ -301,6 +380,10 @@ func (t *tgManager) startClient(phone string, autoOnly bool) {
 				}
 				flow := auth.NewFlow(authImpl, auth.SendCodeOptions{})
 				if err := client.Auth().IfNecessary(ctx, flow); err != nil {
+					return err
+				}
+			case tgRunQR:
+				if err := t.runQRLogin(ctx, client, router, passCh); err != nil {
 					return err
 				}
 			}
@@ -347,12 +430,53 @@ func (t *tgManager) startClient(phone string, autoOnly bool) {
 		if !stopped && isCurrent && runCtx.Err() == nil {
 			if err != nil {
 				t.setState("logged_out", "")
-				t.emit(EventError{Type: "error", Network: NetworkTelegram, Message: err.Error()})
-			} else if autoOnly {
+				t.emit(EventError{Type: "error", Network: NetworkTelegram, Message: strings.TrimPrefix(err.Error(), "callback: ")})
+			} else if mode == tgRunAuto {
 				t.setState("logged_out", "")
 			}
 		}
 	}()
+}
+
+func (t *tgManager) runQRLogin(ctx context.Context, client *telegram.Client, router *tgLoginTokenRouter, passCh <-chan string) error {
+	loggedIn := qrlogin.OnLoginToken(router)
+	authCtx, cancelAuth := context.WithCancel(ctx)
+	defer cancelAuth()
+
+	var passwordPhase atomic.Bool
+	scanWatchdog := time.AfterFunc(3*time.Minute, cancelAuth)
+	defer scanWatchdog.Stop()
+
+	passwordCallback := func(ctx context.Context) (string, error) {
+		passwordPhase.Store(true)
+		scanWatchdog.Reset(3 * time.Minute)
+		t.setState("wait_password", "")
+		select {
+		case pass := <-passCh:
+			return pass, nil
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}
+	q := qrlogin.NewQR(client.API(), t.apiID, t.apiHash, qrlogin.Options{
+		Migrate:  client.MigrateTo,
+		Password: passwordCallback,
+	})
+	t.setState("pairing", "")
+	_, err := q.Auth(authCtx, loggedIn, func(_ context.Context, tok qrlogin.Token) error {
+		t.emit(EventTGQR{Type: "tg_qr", URL: tok.URL()})
+		return nil
+	})
+	if err != nil {
+		if errors.Is(err, context.Canceled) && ctx.Err() == nil {
+			if passwordPhase.Load() {
+				return errors.New("2FA prompt timed out")
+			}
+			return errors.New("QR pairing timed out")
+		}
+		return err
+	}
+	return nil
 }
 
 func (t *tgManager) submitCode(code string) {
@@ -389,6 +513,8 @@ func (t *tgManager) logout() {
 	t.wg.Add(1)
 	go func() {
 		defer t.wg.Done()
+		t.startMu.Lock()
+		defer t.startMu.Unlock()
 		t.mu.Lock()
 		cli := t.client
 		stopped := t.stopped

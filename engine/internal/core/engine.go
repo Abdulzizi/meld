@@ -191,6 +191,10 @@ func (e *Engine) Command(commandJSON string) error {
 		if e.tg != nil {
 			e.tg.login(cmd.Phone)
 		}
+	case "tg_qr_login":
+		if e.tg != nil {
+			e.tg.loginQR()
+		}
 	case "tg_code":
 		if e.tg != nil {
 			e.tg.submitCode(cmd.Code)

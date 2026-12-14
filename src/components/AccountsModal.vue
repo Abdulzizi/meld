@@ -510,12 +510,14 @@ defineExpose({
               :state="telegram.state"
               :account-id="telegram.id"
               :account-name="telegram.name"
+              :qr-code="telegram.qrCode"
               :error="telegram.error"
               :busy="telegram.busy"
               allow-cancel
               @submit-phone="runNetworkCommand('telegram', { cmd: 'tg_login', phone: $event })"
               @submit-code="runNetworkCommand('telegram', { cmd: 'tg_code', code: $event })"
               @submit-password="runNetworkCommand('telegram', { cmd: 'tg_password', password: $event })"
+              @start-qr="runNetworkCommand('telegram', { cmd: 'tg_qr_login' })"
               @cancel="cancelLink('telegram')"
             />
           </div>

@@ -158,6 +158,11 @@ type EventWAQR struct {
 	Code string `json:"code"`
 }
 
+type EventTGQR struct {
+	Type string `json:"type"`
+	URL  string `json:"url"`
+}
+
 type EventWAState struct {
 	Type  string `json:"type"`
 	State string `json:"state"`
@@ -238,7 +243,7 @@ func ParseCommand(raw string) (Command, error) {
 		return Command{}, fmt.Errorf("invalid command json: %w", err)
 	}
 	switch cmd.Cmd {
-	case "wa_login", "wa_logout", "tg_logout", "status":
+	case "wa_login", "wa_logout", "tg_logout", "tg_qr_login", "status":
 		return cmd, nil
 	case "tg_login":
 		if strings.TrimSpace(cmd.Phone) == "" {

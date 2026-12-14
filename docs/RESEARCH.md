@@ -22,7 +22,7 @@ Engine notes:
 | `tauri` / `@tauri-apps/api` / `@tauri-apps/cli` | `2.13.0` | Desktop app runtime and IPC (`tauri-build` `2.8.0`) |
 | `vue` | `3.5.47` | Reactive UI framework |
 | `@tanstack/vue-virtual` | `3.13.58` | Virtualized message timeline |
-| `uqr` | `^0.1.3` | In-app QR code rendering for WhatsApp pairing |
+| `uqr` | `^0.1.3` | In-app QR code rendering for WhatsApp and Telegram pairing |
 | `tauri-plugin-notification` | `2.8.1` | Native macOS desktop notifications |
 | `tauri-plugin-audio-recorder` / `-api` | `0.1.2` | Native microphone capture (WAV on macOS) |
 | `ogg` / `rusty-opus` / `symphonia` | `0.9.2` / `1.2.1` / `0.6.1` | Rust-side WAV/audio decode and OGG/Opus voice note encoding |

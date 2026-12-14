@@ -86,7 +86,7 @@ Optional fields are omitted when empty. `text` is the caption for media.
 
 | Command | Effect |
 | :--- | :--- |
-| `wa_login`, `wa_logout`, `tg_login{phone}`, `tg_code{code}`, `tg_password{password}`, `tg_logout`, `status` | WhatsApp QR pairing (code arrives as `wa_qr`), Telegram phone/code/2FA auth, and a state re-emit on `status` |
+| `wa_login`, `wa_logout`, `tg_qr_login`, `tg_login{phone}`, `tg_code{code}`, `tg_password{password}`, `tg_logout`, `status` | WhatsApp QR pairing (code arrives as `wa_qr`); Telegram linking by QR (URL arrives as `tg_qr`) or by phone/code/2FA; and a state re-emit on `status` |
 | `send{chat_id,text,reply_to?,client_id,mentions?}` | stores a pending message (with `client_id`) at once, then sends it. The status moves to sent or failed. `mentions` is `[{id,offset,length}]`: Telegram user ids or WhatsApp JIDs with UTF-16 offsets into `text` |
 | `send_media{chat_id,path,mime,caption?,voice?,duration_ms?,client_id}` | same, for a file on disk. `voice:true` sends a voice note (ogg/opus) |
 | `react{chat_id,id,key}` | an empty `key` removes own reaction |
@@ -103,6 +103,7 @@ Optional fields are omitted when empty. `text` is the caption for media.
 | Event | Payload |
 | :--- | :--- |
 | `wa_qr` | `{"type":"wa_qr","code":"..."}`: WhatsApp pairing code to render |
+| `tg_qr` | `{"type":"tg_qr","url":"tg://login?token=..."}`: Telegram login URL to render as a QR code; a new token arrives roughly every 30 seconds until it is scanned or the 3-minute window expires |
 | `wa_state`, `tg_state`, `error` | `{"state","jid"}` / `{"state","user"}` connection state and `{"network","message"}` errors |
 | `chats_changed` | `{"chat_ids":[...]}`: chat rows changed (new message, unread, name, flags). Rust re-queries them and emits `rooms_updated` |
 | `messages_changed` | `{"chat_id","ids":[...]}`: messages inserted or updated (new, edit, delete, reaction, status, history). Rust re-queries them for the open chat and emits `timeline_items` |

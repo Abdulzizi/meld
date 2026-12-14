@@ -457,6 +457,7 @@ export type EngineCommand =
   | { cmd: "wa_login" }
   | { cmd: "wa_logout" }
   | { cmd: "tg_login"; phone: string }
+  | { cmd: "tg_qr_login" }
   | { cmd: "tg_code"; code: string }
   | { cmd: "tg_password"; password: string }
   | { cmd: "tg_logout" }
@@ -478,6 +479,7 @@ export type EngineEvent =
   | { type: "wa_qr"; code: string }
   | { type: "wa_state"; state: EngineConnectionState; jid?: string }
   | { type: "tg_state"; state: EngineConnectionState; user?: string }
+  | { type: "tg_qr"; url: string }
   | EngineMessageEvent
   | { type: "error"; network: string; message: string };
 

@@ -97,6 +97,9 @@ export function useEngineAccounts() {
           telegram.state = acc.state;
           telegram.id = acc.id;
           telegram.name = acc.name;
+          if (acc.state !== "pairing") {
+            telegram.qrCode = "";
+          }
         }
       }
     } catch (err) {
@@ -135,10 +138,18 @@ export function useEngineAccounts() {
       }
       return;
     }
+    if (event.type === "tg_qr") {
+      telegram.qrCode = event.url;
+      telegram.error = null;
+      return;
+    }
     if (event.type === "tg_state") {
       telegram.state = event.state;
       if (event.user !== undefined) {
         telegram.name = event.user;
+      }
+      if (event.state === "connected" || event.state === "logged_out") {
+        telegram.qrCode = "";
       }
       if (event.state === "logged_out") {
         telegram.id = "";
