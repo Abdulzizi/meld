@@ -2,6 +2,7 @@ import { fetchMedia } from "./ipc";
 
 export const MAX_UPLOAD_BYTES = 24 * 1024 * 1024;
 const MAX_CACHE_ENTRIES = 200;
+const PREVIEW_MAX_DIM = 1280;
 
 export interface MediaFetchOptions {
   mode?: "file" | "thumbnail";
@@ -81,6 +82,92 @@ export function loadMediaUrl(
       setCachedUrl(key, objectUrl);
       return objectUrl;
     })
+    .finally(() => {
+      inFlight.delete(key);
+    });
+
+  inFlight.set(key, task);
+  return task;
+}
+
+function previewKey(source: string): string {
+  return `preview:${PREVIEW_MAX_DIM}:${source.trim()}`;
+}
+
+function decodeImage(url: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.decoding = "async";
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error("image decode failed"));
+    img.src = url;
+  });
+}
+
+async function shrinkImageBlob(blob: Blob, maxDim: number): Promise<Blob> {
+  const rawUrl = URL.createObjectURL(blob);
+  try {
+    const img = await decodeImage(rawUrl);
+    const longest = Math.max(img.naturalWidth, img.naturalHeight);
+    if (longest <= maxDim) {
+      return blob;
+    }
+    const scale = maxDim / longest;
+    const width = Math.max(1, Math.round(img.naturalWidth * scale));
+    const height = Math.max(1, Math.round(img.naturalHeight * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      return blob;
+    }
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(img, 0, 0, width, height);
+    const type = blob.type === "image/png" ? "image/png" : "image/jpeg";
+    const resized = await new Promise<Blob | null>((resolve) => {
+      canvas.toBlob(resolve, type, 0.85);
+    });
+    return resized && resized.size > 0 ? resized : blob;
+  } finally {
+    URL.revokeObjectURL(rawUrl);
+  }
+}
+
+export function getCachedPreviewUrl(source: string): string | null {
+  const key = previewKey(source);
+  const existing = urlCache.get(key);
+  if (!existing) {
+    return null;
+  }
+  urlCache.delete(key);
+  urlCache.set(key, existing);
+  return existing;
+}
+
+export function loadPreviewUrl(source: string, mime?: string): Promise<string> {
+  const cached = getCachedPreviewUrl(source);
+  if (cached) {
+    return Promise.resolve(cached);
+  }
+  const key = previewKey(source);
+  const active = inFlight.get(key);
+  if (active) {
+    return active;
+  }
+
+  const task = fetchMedia(source, { mode: "file" })
+    .then(async (buffer) => {
+      const blob = new Blob([buffer], {
+        type: mime || "application/octet-stream",
+      });
+      const preview = await shrinkImageBlob(blob, PREVIEW_MAX_DIM);
+      const objectUrl = URL.createObjectURL(preview);
+      setCachedUrl(key, objectUrl);
+      return objectUrl;
+    })
+    .catch(() => loadMediaUrl(source, mime, { mode: "thumbnail" }))
     .finally(() => {
       inFlight.delete(key);
     });

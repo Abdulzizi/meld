@@ -15,17 +15,13 @@ import {
   formatDuration,
   formatFileSize,
   getCachedMediaUrl,
+  getCachedPreviewUrl,
   loadMediaUrl,
+  loadPreviewUrl,
   shortMimeLabel,
 } from "@/lib/media";
 
 const GIF_AUTOLOAD_MAX_BYTES = 8 * 1024 * 1024;
-const PHOTO_THUMB_OPTS = {
-  mode: "thumbnail" as const,
-  width: 640,
-  height: 640,
-  crop: false,
-};
 
 const props = defineProps<{
   item: TimelineItem;
@@ -441,10 +437,10 @@ function loadPreview(): void {
   }
 
   if (props.item.kind === "image") {
-    const opts = shouldAnimateImage.value
-      ? { mode: "file" as const }
-      : PHOTO_THUMB_OPTS;
-    const cached = getCachedMediaUrl(att.source, opts);
+    const animate = shouldAnimateImage.value;
+    const cached = animate
+      ? getCachedMediaUrl(att.source, { mode: "file" })
+      : getCachedPreviewUrl(att.source);
     if (cached) {
       previewUrl.value = cached;
       return;
@@ -453,7 +449,10 @@ function loadPreview(): void {
       return;
     }
     previewLoading.value = true;
-    void loadMediaUrl(att.source, att.mime || "image/jpeg", opts)
+    const load = animate
+      ? loadMediaUrl(att.source, att.mime || "image/gif", { mode: "file" })
+      : loadPreviewUrl(att.source, att.mime || "image/jpeg");
+    void load
       .then((url) => {
         if (token === tokenCounter) {
           previewUrl.value = url;
