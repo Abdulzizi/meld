@@ -26,7 +26,7 @@ Unlike webview wrappers, Meld talks to both networks directly through an embedde
 | Feature | What it does |
 | :--- | :--- |
 | One inbox | WhatsApp and Telegram chats merged in a single two-pane window, with network badges and filter pills. |
-| Chat parity | Text, quote-replies, reactions, edits, deletes, images, video, files, voice notes, read receipts, and typing indicators. |
+| Chat parity | Text, quote-replies, mentions with `@` member suggestions, reactions, edits, deletes, images, video, files, voice notes, read receipts, and typing indicators. |
 | Local search | SQLite FTS5 across every message on both networks. |
 | On-device by design | Messages, sessions, and media live in your app data directory. Nothing is sent to a Meld server. |
 | Custom categories | Local folders, pin/mute/archive, and unread filters. |

@@ -61,6 +61,12 @@ Message:
 
 Optional fields are omitted when empty. `text` is the caption for media.
 
+## Mentions
+
+- Incoming Telegram `MessageEntityMentionName` entities, and `MessageEntityTextURL` entities with a `tg://user?id=` URL, are resolved to `@username` or the member display name before the message is stored. WhatsApp `MentionedJID` phone tokens are resolved through the whatsmeow contact store.
+- Outgoing Telegram mentions are sent as `MessageEntityMentionName` entities. The `mentions` array on `send` carries the Telegram user id plus the UTF-16 offset and length of the `@Name` token in the message text.
+- Outgoing WhatsApp mentions replace each `@Name` token with `@<phone>` in the network payload and list the JIDs in `ContextInfo.MentionedJID`; the local pending message keeps the display name until the network echo resolves it.
+
 ## Queries
 
 | Query | Result |
@@ -68,6 +74,7 @@ Optional fields are omitted when empty. `text` is the caption for media.
 | `{"q":"accounts"}` | `[{"network","state","id","name"}]` for whatsapp and telegram (states as in the `wa_state`/`tg_state` events) |
 | `{"q":"chats"}` | `[Chat]`, sorted pinned first, then `last_ts` desc |
 | `{"q":"chat","chat_id"}` | `Chat` |
+| `{"q":"members","chat_id","limit"?}` | `[{"id","name","username"}]` for a chat: participants are fetched from the network on first call and cached for 5 minutes. Telegram groups, channels, and DMs plus WhatsApp groups and DMs are supported |
 | `{"q":"messages","chat_id","before_id"?,"limit"}` | `[Message]` oldest to newest, the `limit` messages before `before_id` (or the latest when absent), local store only |
 | `{"q":"message","chat_id","id"}` | `Message` |
 | `{"q":"search","text","limit"}` | `[{"chat_id","chat_name","network","message":Message}]`, SQLite FTS5 over message text, newest first |
@@ -79,7 +86,7 @@ Optional fields are omitted when empty. `text` is the caption for media.
 | Command | Effect |
 | :--- | :--- |
 | `wa_login`, `wa_logout`, `tg_login{phone}`, `tg_code{code}`, `tg_password{password}`, `tg_logout`, `status` | WhatsApp QR pairing (code arrives as `wa_qr`), Telegram phone/code/2FA auth, and a state re-emit on `status` |
-| `send{chat_id,text,reply_to?,client_id}` | stores a pending message (with `client_id`) at once, then sends it. The status moves to sent or failed |
+| `send{chat_id,text,reply_to?,client_id,mentions?}` | stores a pending message (with `client_id`) at once, then sends it. The status moves to sent or failed. `mentions` is `[{id,offset,length}]`: Telegram user ids or WhatsApp JIDs with UTF-16 offsets into `text` |
 | `send_media{chat_id,path,mime,caption?,voice?,duration_ms?,client_id}` | same, for a file on disk. `voice:true` sends a voice note (ogg/opus) |
 | `react{chat_id,id,key}` | an empty `key` removes own reaction |
 | `edit{chat_id,id,text}` | own messages only |

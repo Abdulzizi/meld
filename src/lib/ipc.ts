@@ -83,6 +83,18 @@ export interface TypingUpdateEvent {
   users: TypingUser[];
 }
 
+export interface ChatMember {
+  id: string;
+  name: string;
+  username?: string;
+}
+
+export interface MentionRange {
+  id: string;
+  offset: number;
+  length: number;
+}
+
 export interface MediaAttachment {
   source: string;
   thumbnail_source?: string;
@@ -216,13 +228,19 @@ export function sendText(
   body: string,
   formattedBody?: string,
   replyTo?: string,
+  mentions?: MentionRange[],
 ): Promise<void> {
   return invoke<void>("send_text", {
     roomId,
     body,
     formattedBody: formattedBody ?? null,
     replyTo: replyTo ?? null,
+    mentions: mentions && mentions.length > 0 ? mentions : null,
   });
+}
+
+export function getChatMembers(roomId: string): Promise<ChatMember[]> {
+  return invoke<ChatMember[]>("get_chat_members", { roomId });
 }
 
 export function sendReaction(

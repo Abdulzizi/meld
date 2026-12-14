@@ -16,8 +16,8 @@ use tauri::{
 
 use crate::{
     dto::{
-        Folder, Network, RoomCapabilities, RoomSummary, SearchResponse, Session, TimelineItem,
-        TimelineUpdateEvent,
+        ChatMember, Folder, MentionInput, Network, RoomCapabilities, RoomSummary, SearchResponse,
+        Session, TimelineItem, TimelineUpdateEvent,
     },
     engine as core_engine,
     local::{
@@ -327,12 +327,26 @@ pub async fn paginate_back(
 }
 
 #[tauri::command]
+pub async fn get_chat_members(room_id: String) -> Result<Vec<ChatMember>, String> {
+    let data = core_engine::query_async(json!({
+        "q": "members",
+        "chat_id": room_id,
+    }))
+    .await?;
+    if data.is_null() {
+        return Ok(Vec::new());
+    }
+    serde_json::from_value(data).map_err(|e| format!("invalid members payload: {e}"))
+}
+
+#[tauri::command]
 pub async fn send_text(
     state: State<'_, LocalState>,
     room_id: String,
     body: String,
     formatted_body: Option<String>,
     reply_to: Option<String>,
+    mentions: Option<Vec<MentionInput>>,
 ) -> Result<(), String> {
     let _ = formatted_body;
     if body.trim().is_empty() {
@@ -347,6 +361,9 @@ pub async fn send_text(
     });
     if let Some(reply_id) = reply_to.filter(|s| !s.trim().is_empty()) {
         cmd["reply_to"] = json!(reply_id.trim());
+    }
+    if let Some(list) = mentions.filter(|m| !m.is_empty()) {
+        cmd["mentions"] = json!(list);
     }
     core_engine::command_async(cmd).await
 }

@@ -34,6 +34,7 @@ pub fn run() {
             commands::get_room_capabilities,
             commands::paginate_back,
             commands::send_text,
+            commands::get_chat_members,
             commands::send_reaction,
             commands::edit_message,
             commands::delete_message,

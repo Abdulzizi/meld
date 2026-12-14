@@ -43,7 +43,8 @@ meld/
 │   │                          SettingsModal, AccountsModal, SearchModal, ThreadDrawer,
 │   │                          MediaMessage, MediaLightbox, ToastHost, ui/*
 │   ├── lib/                   ipc.ts (typed invoke/listen), media.ts (blob cache + photo
-│   │                          preview downscaling), engineAccounts.ts, notifications.ts,
+│   │                          preview downscaling), mentions.ts (@ query + mention ranges),
+│   │                          engineAccounts.ts, notifications.ts,
 │   │                          richtext.ts, theme.ts, toast.ts, format.ts, utils.ts
 │   ├── stores/                session.ts (room list + timeline state)
 │   └── types/                 ambient declarations (hugeicons.d.ts)
@@ -143,8 +144,9 @@ open_thread(room_id, root_event_id, limit?) -> TimelineItem[]
 close_thread()
 paginate_thread_back(room_id, root_event_id) -> boolean
 send_thread_text(room_id, root_event_id, body, formatted_body?)
-send_text(room_id, body, formatted_body?, reply_to?)
+send_text(room_id, body, formatted_body?, reply_to?, mentions?)
 fetch_media(source, mode?, width?, height?, crop?) -> bytes
+get_chat_members(room_id) -> ChatMember[]
 send_media(bytes, headers)
 send_reaction(room_id, event_id, key) -> boolean
 edit_message(room_id, event_id, body, formatted_body?)

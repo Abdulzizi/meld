@@ -6,7 +6,7 @@ Rules for every package: minimal surgical diff · no code comments · Convention
 
 ## Current status (verified 2026-12-14)
 
-- **On-device engine shipped** (Batch 7, E0-E4): WhatsApp QR + Telegram phone/code/2FA linking, merged chat list, history, text/replies/reactions/edits/deletes, media, voice notes, FTS5 search, categories, and session restore. **Gate E passed 2026-12-11.**
+- **On-device engine shipped** (Batch 7, E0-E4): WhatsApp QR + Telegram phone/code/2FA linking, merged chat list, history, text/replies/reactions/edits/deletes, mentions, media, voice notes, FTS5 search, categories, and session restore. **Gate E passed 2026-12-11.**
 - **Remaining Phase 1 gaps:**
   - Slide-over threads: the drawer shell ships, but `open_thread`, `paginate_thread_back`, and `send_thread_text` are stubs that return empty data.
   - Telegram broadcast-channel opt-in: `telegram_channel_opt_in` and `telegram_sync_chats` are compatibility stubs; broadcast channels are always skipped.
@@ -52,6 +52,9 @@ Rules for every package: minimal surgical diff · no code comments · Convention
 - [x] **5.4 Receipts, typing, offline queue UX** (done 2026-12-11)
   - Files: receipt/typing indicators, queued/sending/failed chips, `retry_send`/`cancel_send`.
   - Done when: read receipts + typing visible; failed/queued sends offer retry.
+- [x] **5.5 Mentions** (done 2026-12-14)
+  - Files: engine mention resolution, Telegram/WhatsApp member query, `send_text` mention metadata, `ChatPane.vue` `@` suggestions.
+  - Done when: incoming numeric and phone mentions render as names; typing `@` in a group lists members and sends a real mention on Telegram and WhatsApp.
 
 **GATE M5:** covered by Gate E (2026-12-11).
 

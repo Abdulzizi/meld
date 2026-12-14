@@ -44,8 +44,11 @@ import {
 } from "tauri-plugin-audio-recorder-api";
 import {
   discardVoiceNote,
+  getChatMembers,
   prepareVoiceRecording,
+  type ChatMember,
   type Folder,
+  type MentionRange,
   type ReplyTo,
   type RoomCapabilities,
   type RoomSummary,
@@ -70,6 +73,13 @@ import {
   MAX_UPLOAD_BYTES,
 } from "@/lib/media";
 import { renderRichMessage, stripReplyFallback } from "@/lib/richtext";
+import {
+  buildMentionRanges,
+  filterMentionCandidates,
+  findMentionQuery,
+  mentionToken,
+  type PendingMention,
+} from "@/lib/mentions";
 import { showToast, warnQuiet } from "@/lib/toast";
 import { getDraft, setDraft } from "@/stores/session";
 import MediaLightbox from "./MediaLightbox.vue";
@@ -142,7 +152,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: "back"): void;
-  (e: "send", body: string, replyTo?: string): void;
+  (e: "send", body: string, replyTo?: string, mentions?: MentionRange[]): void;
   (e: "send-media", file: File, caption?: string, replyTo?: string): void;
   (e: "send-voice", filePath: string, durationMs: number, replyTo?: string): void;
   (e: "react", eventId: string, key: string): void;
@@ -164,6 +174,13 @@ const emit = defineEmits<{
 }>();
 
 const draft = ref(props.room ? getDraft(props.room.room_id) : "");
+const mentionOpen = ref(false);
+const mentionMembers = ref<ChatMember[]>([]);
+const mentionCandidates = ref<ChatMember[]>([]);
+const mentionIndex = ref(0);
+const pendingMentions = ref<PendingMention[]>([]);
+let mentionMembersRoomId: string | null = null;
+let mentionLoading = false;
 const scroller = ref<HTMLElement | null>(null);
 const textareaRef = ref<HTMLTextAreaElement | null>(null);
 const fileInputRef = ref<HTMLInputElement | null>(null);
@@ -1080,6 +1097,112 @@ function focusComposer(): void {
   });
 }
 
+function closeMention(): void {
+  mentionOpen.value = false;
+  mentionCandidates.value = [];
+  mentionIndex.value = 0;
+}
+
+const canMention = computed(
+  () =>
+    props.room?.is_dm === false &&
+    !editTarget.value &&
+    !pendingFile.value,
+);
+
+async function loadMentionMembers(): Promise<void> {
+  const roomId = props.room?.room_id;
+  if (
+    !roomId ||
+    mentionLoading ||
+    props.room?.is_dm !== false ||
+    mentionMembersRoomId === roomId
+  ) {
+    return;
+  }
+  mentionLoading = true;
+  try {
+    const members = await getChatMembers(roomId);
+    if (props.room?.room_id !== roomId) {
+      return;
+    }
+    mentionMembers.value = members;
+    mentionMembersRoomId = roomId;
+    updateMentionState();
+  } catch {
+    closeMention();
+  } finally {
+    mentionLoading = false;
+  }
+}
+
+function updateMentionState(): void {
+  const el = textareaRef.value;
+  if (!canMention.value || !el || el.disabled) {
+    closeMention();
+    return;
+  }
+  const found = findMentionQuery(draft.value, el.selectionStart ?? draft.value.length);
+  if (!found) {
+    closeMention();
+    return;
+  }
+  if (mentionMembersRoomId !== props.room?.room_id) {
+    mentionCandidates.value = [];
+    mentionOpen.value = false;
+    void loadMentionMembers();
+    return;
+  }
+  mentionCandidates.value = filterMentionCandidates(
+    mentionMembers.value,
+    found.query,
+  );
+  mentionIndex.value = 0;
+  mentionOpen.value = mentionCandidates.value.length > 0;
+}
+
+function moveMention(delta: number): void {
+  if (!mentionOpen.value || mentionCandidates.value.length === 0) {
+    return;
+  }
+  const count = mentionCandidates.value.length;
+  mentionIndex.value = (mentionIndex.value + delta + count) % count;
+}
+
+function selectMention(member: ChatMember): void {
+  const el = textareaRef.value;
+  if (!el) {
+    return;
+  }
+  const caret = el.selectionStart ?? draft.value.length;
+  const found = findMentionQuery(draft.value, caret);
+  if (!found) {
+    closeMention();
+    return;
+  }
+  const token = mentionToken(member);
+  const start = found.start;
+  const next = `${draft.value.slice(0, start)}${token} ${draft.value.slice(caret)}`;
+  draft.value = next;
+  pendingMentions.value.push({ id: member.id, token });
+  const nextCaret = start + token.length + 1;
+  closeMention();
+  void nextTick(() => {
+    el.focus();
+    el.setSelectionRange(nextCaret, nextCaret);
+    resizeComposer();
+  });
+}
+
+function takeMentionRanges(text: string): MentionRange[] {
+  if (pendingMentions.value.length === 0) {
+    return [];
+  }
+  const ranges = buildMentionRanges(text, pendingMentions.value);
+  pendingMentions.value = [];
+  return ranges;
+}
+
 function startReply(item: TimelineItem): void {
   editTarget.value = null;
   replyTarget.value = item;
@@ -1088,6 +1211,8 @@ function startReply(item: TimelineItem): void {
 
 function startEdit(item: TimelineItem): void {
   clearPendingFile();
+  closeMention();
+  pendingMentions.value = [];
   replyTarget.value = null;
   editTarget.value = item;
   const raw = item.body ?? "";
@@ -1273,6 +1398,8 @@ function handleSend(): void {
     const caption = draft.value.trim() ? draft.value : undefined;
     const replyId = replyTarget.value?.event_id;
     clearPendingFile();
+    closeMention();
+    pendingMentions.value = [];
     replyTarget.value = null;
     draft.value = "";
     resetComposerHeight();
@@ -1294,6 +1421,8 @@ function handleSend(): void {
       ? stripReplyFallback(target.body ?? "")
       : (target.body ?? "");
     editTarget.value = null;
+    closeMention();
+    pendingMentions.value = [];
     draft.value = "";
     resetComposerHeight();
     if (value.trim() !== original.trim()) {
@@ -1303,17 +1432,48 @@ function handleSend(): void {
   }
 
   const replyId = replyTarget.value?.event_id;
+  const mentions = takeMentionRanges(value);
+  closeMention();
   clearTypingNotice();
   replyTarget.value = null;
   draft.value = "";
   resetComposerHeight();
   pinnedToBottom = true;
   showJumpButton.value = false;
-  emit("send", value, replyId);
+  emit("send", value, replyId, mentions.length > 0 ? mentions : undefined);
   void nextTick(() => scrollToBottom(false));
 }
 
 function handleKeydown(event: KeyboardEvent): void {
+  if (mentionOpen.value && mentionCandidates.value.length > 0) {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      moveMention(1);
+      return;
+    }
+    if (event.key === "ArrowUp") {
+      event.preventDefault();
+      moveMention(-1);
+      return;
+    }
+    if (
+      (event.key === "Enter" || event.key === "Tab") &&
+      !event.shiftKey &&
+      !event.isComposing
+    ) {
+      event.preventDefault();
+      const member = mentionCandidates.value[mentionIndex.value];
+      if (member) {
+        selectMention(member);
+      }
+      return;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeMention();
+      return;
+    }
+  }
   if (
     event.key === "Escape" &&
     (replyTarget.value || editTarget.value || pendingFile.value)
@@ -1401,6 +1561,10 @@ watch(
     replyTarget.value = null;
     clearTypingNotice();
     clearPendingFile();
+    closeMention();
+    pendingMentions.value = [];
+    mentionMembers.value = [];
+    mentionMembersRoomId = null;
     void discardVoiceRecording();
     lastMarkedEventId = null;
     lightboxItem.value = null;
@@ -2896,7 +3060,38 @@ watch(
         class="shrink-0 border-t border-border bg-background pt-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom))] pl-[calc(0.75rem+env(safe-area-inset-left))] pr-[calc(0.75rem+env(safe-area-inset-right))] md:px-6 md:py-3"
         @submit.prevent="handleSend"
       >
-        <div class="mx-auto w-full max-w-[820px]">
+        <div class="relative mx-auto w-full max-w-[820px]">
+          <div
+            v-if="mentionOpen"
+            role="listbox"
+            aria-label="Tag a member"
+            class="absolute bottom-full left-0 right-0 z-20 mb-2 max-h-[min(280px,40vh)] overflow-y-auto rounded-[14px] border border-border bg-popover p-1 shadow-float"
+          >
+            <div class="px-2 pb-1 pt-1 text-[0.75rem] font-medium text-muted-foreground">
+              Tag a member
+            </div>
+            <button
+              v-for="(member, index) in mentionCandidates"
+              :key="member.id"
+              type="button"
+              role="option"
+              :aria-selected="index === mentionIndex"
+              class="flex w-full items-center gap-2.5 rounded-[9px] px-2 py-1.5 text-left transition-colors"
+              :class="index === mentionIndex ? 'bg-row-hover' : ''"
+              @mousedown.prevent="selectMention(member)"
+              @mouseenter="mentionIndex = index"
+            >
+              <span
+                class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-accent text-[0.75rem] font-semibold text-accent-text"
+              >
+                {{ member.name.trim().slice(0, 1).toUpperCase() || "?" }}
+              </span>
+              <span class="min-w-0 flex-1">
+                <span class="block truncate text-[0.8125rem] font-medium text-foreground">{{ member.name }}</span>
+                <span v-if="member.username" class="block truncate text-[0.75rem] text-muted-foreground">@{{ member.username }}</span>
+              </span>
+            </button>
+          </div>
           <Transition name="meld-bar">
             <div
               v-if="replyTarget || editTarget"
@@ -3175,8 +3370,10 @@ watch(
               :disabled="sending && pendingFile !== null"
               class="flex-1 min-w-0 min-h-[36px] md:min-h-[32px] max-h-[120px] resize-none bg-transparent py-[7px] md:py-[6px] text-[0.9375rem] md:text-[0.875rem] leading-[22px] md:leading-[20px] text-foreground placeholder:text-muted-foreground overflow-y-auto focus-visible:outline-none"
               :class="editTarget ? 'pl-2.5' : undefined"
-              @input="resizeComposer(); handleComposerTyping()"
+              @input="resizeComposer(); handleComposerTyping(); updateMentionState()"
               @keydown="handleKeydown"
+              @click="updateMentionState"
+              @blur="closeMention"
               @paste="handlePaste"
             ></textarea>
             <Tooltip v-if="showMicButton">

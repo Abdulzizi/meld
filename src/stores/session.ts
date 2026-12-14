@@ -33,6 +33,7 @@ import {
   setRoomPinned,
   setTyping as ipcSetTyping,
   type Folder,
+  type MentionRange,
   type RoomCapabilities,
   type RoomSummary,
   type Session,
@@ -574,7 +575,11 @@ async function loadOlderMessages(): Promise<void> {
   }
 }
 
-async function sendMessage(body: string, replyTo?: string): Promise<boolean> {
+async function sendMessage(
+  body: string,
+  replyTo?: string,
+  mentions?: MentionRange[],
+): Promise<boolean> {
   const roomId = selectedRoomId.value;
   const trimmed = body.trim();
   if (!roomId || !trimmed) {
@@ -583,7 +588,7 @@ async function sendMessage(body: string, replyTo?: string): Promise<boolean> {
   error.value = null;
   try {
     const formatted = markdownToHtml(body);
-    await sendText(roomId, body, formatted, replyTo);
+    await sendText(roomId, body, formatted, replyTo, mentions);
     return true;
   } catch (err) {
     error.value = formatError(err);

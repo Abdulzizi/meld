@@ -24,7 +24,7 @@ Free, 0 USD-budget personal unified chat app for macOS (`WhatsApp` + `Telegram` 
 | **Phase 1 Networks** | WhatsApp and Telegram (direct on-device clients in a merged feed). Discord is on hold (no engine support in Phase 1) |
 | **Noisy Channels** | DMs and groups auto-synced; Telegram broadcast channels skipped in Phase 1 (per-channel opt-in deferred, see `docs/ROADMAP.md` F2); per-chat mute and hide/archive controls |
 | **UI Direction** | Minimal native-feeling 2-pane chat (Telegram / Apple Messages feel) |
-| **Chat Parity (Phase 1)** | Text, quote-replies, images/video/files, voice notes, reactions, edit/delete, read receipts, typing. Slide-over threads are shelled but not wired to thread data yet (`docs/ROADMAP.md` F1) |
+| **Chat Parity (Phase 1)** | Text, quote-replies, mentions with member suggestions, images/video/files, voice notes, reactions, edit/delete, read receipts, typing. Slide-over threads are shelled but not wired to thread data yet (`docs/ROADMAP.md` F1) |
 | **Deferred (Phase 2)** | Multi-account per network, calls, sticker packs, polls, WA Status, local app-lock / DB encryption |
 | **Power Tools (Phase 1)** | Local SQLite FTS5 universal search + network/unread filter pills + custom categories/folders |
 | **Power Tools (Phase 2)** | Incognito read, snooze/archive/send-later, merged contacts, local/free AI summaries & voice transcription, Obsidian/task capture |

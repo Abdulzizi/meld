@@ -113,6 +113,21 @@ pub struct TypingUpdateEvent {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChatMember {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MentionInput {
+    pub id: String,
+    pub offset: u32,
+    pub length: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MediaAttachment {
     pub source: String,
     #[serde(skip_serializing_if = "Option::is_none")]
