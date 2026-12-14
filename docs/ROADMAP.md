@@ -13,7 +13,8 @@ Rules for every package: minimal surgical diff · no code comments · Convention
   - Search pagination: `search_messages` ignores `next_batch` and returns a single page of up to 50 hits.
 - **macOS alpha release:** `.github/workflows/release.yml` is committed, but no `v*` tag has been pushed and no GitHub release exists yet.
 - **Android:** deferred past the macOS alpha (needs a foreground service for background receive). The generated scaffold was removed from the repo and is regenerable with `tauri android init`.
-- **Multi-account WhatsApp:** in execution under the maintainer override of 2026-12-14 (R1 macOS alpha stays open); plan: [multi-account-whatsapp.md](./plans/ongoing/multi-account-whatsapp.md).
+- **Multi-account WhatsApp:** implemented in the engine, Rust, and UI (W1-W5); two-number manual verification and the alpha-DB copy check remain; plan: [multi-account-whatsapp.md](./plans/ongoing/multi-account-whatsapp.md).
+- **Quiet chat peek (incognito read):** planned, awaiting maintainer approval; Phase 2 override requested 2026-12-14; plan: [chat-peek.md](./plans/ongoing/chat-peek.md).
 - **Phase 2** stays deferred except for approved plans (see the end of this file).
 
 ## Batch 4: 2-pane UI + power tools

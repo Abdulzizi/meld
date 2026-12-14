@@ -30,7 +30,7 @@ void  meld_engine_stop(void);
 ## Identifiers
 
 - `chat_id`: network-prefixed and stable across restarts.
-  - WhatsApp: `wa:<jid>` (for example `wa:123@s.whatsapp.net`, `wa:123@g.us`, `wa:123@lid`). LID and phone-number JIDs of the same person map to one chat. Prefer the phone-number JID when known.
+  - WhatsApp: `wa:<account>:<jid>`, where `account` is the local slug (`wa1`, `wa2`, …) and the JID is `123@s.whatsapp.net`, `123@g.us`, or `123@lid`. LID and phone-number JIDs of the same person map to one chat. Prefer the phone-number JID when known. The slug, not the phone number, is the account identity, so it survives a number change and a re-link.
   - Telegram: `tg:user:<id>`, `tg:chat:<id>`, `tg:channel:<id>`. Access hashes live in the engine store, never in ids.
 - `id` (message): the network message id as a string (WA message id, TG message id). It is unique within a chat only.
 - `client_id`: random id chosen by the caller for a send, echoed back on the pending/sent/failed message.
@@ -41,7 +41,8 @@ void  meld_engine_stop(void);
 Chat:
 
 ```json
-{"id":"wa:...","network":"whatsapp","name":"...","is_group":false,
+{"id":"wa:wa1:...","network":"whatsapp","account":"wa1","account_label":"WhatsApp · 1234567890",
+ "name":"...","is_group":false,
  "has_avatar":true,"is_pinned":false,"is_archived":false,"is_muted":false,
  "unread_count":0,"mention_count":0,"last_preview":"...","last_ts":0,"last_message_id":"..."}
 ```
@@ -72,7 +73,7 @@ Optional fields are omitted when empty. `text` is the caption for media.
 
 | Query | Result |
 | :--- | :--- |
-| `{"q":"accounts"}` | `[{"network","state","id","name"}]` for whatsapp and telegram (states as in the `wa_state`/`tg_state` events) |
+| `{"q":"accounts"}` | `[{"network","account","state","id","name","label"}]`, one row per linked WhatsApp number plus one Telegram row (`account` is `""` for Telegram; states as in the `wa_state`/`tg_state` events) |
 | `{"q":"chats"}` | `[Chat]`, sorted pinned first, then `last_ts` desc |
 | `{"q":"chat","chat_id"}` | `Chat` |
 | `{"q":"members","chat_id","limit"?}` | `[{"id","name","username"}]` for a chat: participants are fetched from the network on first call and cached for 5 minutes. Telegram groups, channels, and DMs plus WhatsApp groups and DMs are supported |
@@ -86,7 +87,7 @@ Optional fields are omitted when empty. `text` is the caption for media.
 
 | Command | Effect |
 | :--- | :--- |
-| `wa_login`, `wa_logout`, `tg_qr_login`, `tg_login{phone}`, `tg_code{code}`, `tg_password{password}`, `tg_logout`, `status` | WhatsApp QR pairing (code arrives as `wa_qr`); Telegram linking by QR (URL arrives as `tg_qr`) or by phone/code/2FA; and a state re-emit on `status` |
+| `wa_login{account?}`, `wa_logout{account?}`, `tg_qr_login`, `tg_login{phone}`, `tg_code{code}`, `tg_password{password}`, `tg_logout`, `status` | WhatsApp QR pairing (code arrives as `wa_qr`). An absent `wa_login` account reuses an unlinked number or reserves the next slug; a slug re-links that number. `wa_logout` with an account unlinks only it, without an account unlinks every number. Telegram linking by QR (URL arrives as `tg_qr`) or by phone/code/2FA; `status` re-emits every state |
 | `send{chat_id,text,reply_to?,client_id,mentions?}` | stores a pending message (with `client_id`) at once, then sends it. The status moves to sent or failed. `mentions` is `[{id,offset,length}]`: Telegram user ids or WhatsApp JIDs with UTF-16 offsets into `text` |
 | `send_media{chat_id,path,mime,caption?,voice?,duration_ms?,client_id}` | same, for a file on disk. `voice:true` sends a voice note (ogg/opus) |
 | `react{chat_id,id,key}` | an empty `key` removes own reaction |
@@ -102,9 +103,9 @@ Optional fields are omitted when empty. `text` is the caption for media.
 
 | Event | Payload |
 | :--- | :--- |
-| `wa_qr` | `{"type":"wa_qr","code":"..."}`: WhatsApp pairing code to render |
+| `wa_qr` | `{"type":"wa_qr","account":"wa2","code":"..."}`: WhatsApp pairing code for that number to render |
 | `tg_qr` | `{"type":"tg_qr","url":"tg://login?token=..."}`: Telegram login URL to render as a QR code; a new token arrives roughly every 30 seconds until it is scanned or the 3-minute window expires |
-| `wa_state`, `tg_state`, `error` | `{"state","jid"}` / `{"state","user"}` connection state and `{"network","message"}` errors |
+| `wa_state`, `tg_state`, `error` | `{"account","state","jid"}` / `{"state","user"}` connection state and `{"network","account"?,"message"}` errors. The WhatsApp account is the slug, so one number's state never overwrites another's |
 | `chats_changed` | `{"chat_ids":[...]}`: chat rows changed (new message, unread, name, flags). Rust re-queries them and emits `rooms_updated` |
 | `messages_changed` | `{"chat_id","ids":[...]}`: messages inserted or updated (new, edit, delete, reaction, status, history). Rust re-queries them for the open chat and emits `timeline_items` |
 | `message` | a new incoming live message (full `Message` plus `chat_name`), used for notifications only |
@@ -113,6 +114,7 @@ Optional fields are omitted when empty. `text` is the caption for media.
 ## Sync and storage rules
 
 - One SQLite database (`data_dir/meld.db`, modernc driver, WAL) holds chats, messages, reactions, Telegram peers (access hashes), Telegram update state, and FTS5. whatsmeow keeps its own device store in `data_dir/whatsapp.db`.
+- WhatsApp accounts: `wa_accounts` maps a slug (`wa1`, `wa2`, …) to its JID, label, and push name. `accounts` is keyed by `(network, account)` with Telegram on `account = ''`. One `sqlstore.Container` holds every paired device; the engine runs one client per device and routes each chat command by the slug in the chat id. Logout keeps the row, so the slug, label, and history survive a re-link. A pre-multi-account `meld.db` migrates its `accounts` table and rewrites `wa:<jid>` ids to `wa:wa1:<jid>` in chats, messages, reactions, FTS, and send payloads in one transaction.
 - WhatsApp: ingest `HistorySync` on linking, capped to 90 days. Ingest live messages, receipts, reactions, edits, revokes, and push names. Skip status broadcasts and newsletters.
 - Telegram: on connect, fetch dialogs (up to 300) and store the last 30 messages of each. Persist update state so messages received while the app was closed are recovered on the next start. Skip broadcast channels; keep groups and supergroups.
 - Unread: Telegram uses the server dialog count, kept current through read updates. WhatsApp counts incoming messages after the chat's last read marker.

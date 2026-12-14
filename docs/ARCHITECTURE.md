@@ -23,7 +23,8 @@ meld/
 │   ├── ENGINE.md              C ABI, queries, commands, events, sync/storage rules
 │   ├── RELEASING.md           maintainer release checklist (secrets, tags, verification)
 │   ├── RESEARCH.md            pinned library/toolchain versions + verified facts
-│   └── ROADMAP.md             batches, packages, gates
+│   ├── ROADMAP.md             batches, packages, gates
+│   └── plans/                 plan → execution workflow, ongoing/ and done/ plans
 ├── design/
 │   └── meld-hero.figcraft     FigCraft source for the README hero (export: docs/assets/hero.png)
 ├── package.json               Vue 3 + Vite + Tauri CLI (pnpm)
@@ -107,8 +108,8 @@ All persistent state lives inside Tauri's `app_data_dir()` (on macOS: `~/Library
 
 | Path (relative to `app_data_dir`) | Owner | Contents |
 | :--- | :--- | :--- |
-| `engine/meld.db` | Go engine (`modernc.org/sqlite`) | Chats, messages, reactions, read markers, Telegram peers/access hashes, Telegram update state, SQLite FTS5 index (WAL mode) |
-| `engine/whatsapp.db` | Go engine (`whatsmeow` sqlstore) | WhatsApp linked-device keys, Signal sessions, contact/store state |
+| `engine/meld.db` | Go engine (`modernc.org/sqlite`) | Chats, messages, reactions, read markers, WhatsApp accounts (`wa_accounts`), Telegram peers/access hashes, Telegram update state, SQLite FTS5 index (WAL mode) |
+| `engine/whatsapp.db` | Go engine (`whatsmeow` sqlstore) | One linked-device session per WhatsApp number: keys, Signal sessions, contact/store state |
 | `engine/telegram.session` | Go engine (`gotd/td`) | Serialized Telegram MTProto auth key and session state |
 | `engine/media/` | Go engine (`downloadFlight`) | On-demand downloaded attachments and thumbnails (keyed by content hash) |
 | `engine/avatars/` | Go engine (`downloadFlight`) | Cached chat avatars downloaded on first request |
@@ -117,8 +118,9 @@ All persistent state lives inside Tauri's `app_data_dir()` (on macOS: `~/Library
 ## Network & chat semantics
 
 - **Stable IDs:**
-  - WhatsApp chats: `wa:<jid>` (`@s.whatsapp.net`, `@g.us`, `@lid`, preferring phone-number JIDs when known).
+  - WhatsApp chats: `wa:<account>:<jid>`, where `<account>` is the local slug (`wa1`, `wa2`, …) and the JID is `@s.whatsapp.net`, `@g.us`, or `@lid`, preferring phone-number JIDs when known.
   - Telegram chats: `tg:user:<id>`, `tg:chat:<id>`, `tg:channel:<id>`. Access hashes stay inside `meld.db`, never in IPC IDs.
+- **WhatsApp accounts:** one `sqlstore.Container` holds every paired device and the engine runs one client per device. `wa_accounts` maps slug → JID/label/push name; `accounts` is keyed by `(network, account)` with Telegram on `''`. A chat command is routed by the slug in its id, so send, react, edit, delete, media, members, and typing use that room's number. Logout keeps the account row and history, so a re-link resumes the same rooms. The UI shows the account label on every room and in the composer.
 - **Channel noise control:**
   - WhatsApp status broadcasts and newsletters are skipped.
   - Telegram broadcast channels are always skipped in Phase 1. `telegram_channel_opt_in` and `telegram_sync_chats` are compatibility stubs for the Settings → Channels tab and only return a notice; real opt-in is tracked as `F2` in the roadmap.
@@ -166,23 +168,25 @@ telegram_channel_opt_in(target) -> string
 telegram_sync_chats() -> string
 get_folders() -> Folder[]
 save_folders(folders)
-engine_accounts() -> EngineAccount[]
+engine_accounts() -> EngineAccount[]          // { network, account, state, id, name, label }
 engine_command(command)
 ```
 
 Events (Rust → Vue, `listen`):
 
 ```text
-rooms_updated     RoomSummary[]
+rooms_updated     RoomSummary[]              // each room carries account + account_label
 timeline_items    { room_id, items: TimelineItem[] }
 thread_items      { room_id, root_event_id, items: TimelineItem[] }   (listened for, not emitted yet)
 sync_state        { state: "running" | "offline" | "error", detail? }
 typing_update     { room_id, users: TypingUser[] }
 engine_event      { type: "wa_qr" | "tg_qr" | "wa_state" | "tg_state" | "message" | "error", ... }
+                  // WhatsApp events carry the account slug; two pairings can show two QRs
 ```
 
 ## Known gaps (verified 2026-12-14)
 
+- **Multi-account WhatsApp:** implemented end to end, but only exercised with one number so far; the two-number run and the alpha-DB copy check are still manual steps in the plan.
 - **Threads:** `open_thread` returns an empty list, `paginate_thread_back` returns `true`, `send_thread_text` is a no-op, and no `thread_items` event is emitted. The slide-over drawer shell ships; thread conversations do not (`F1`).
 - **Telegram channels:** `telegram_channel_opt_in` and `telegram_sync_chats` are stubs; broadcast channels are always skipped (`F2`).
 - **Search pagination:** `search_messages` ignores `next_batch` and returns up to 50 hits (`F3`).

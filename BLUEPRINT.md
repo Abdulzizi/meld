@@ -25,7 +25,7 @@ Free, 0 USD-budget personal unified chat app for macOS (`WhatsApp` + `Telegram` 
 | **Noisy Channels** | DMs and groups auto-synced; Telegram broadcast channels skipped in Phase 1 (per-channel opt-in deferred, see `docs/ROADMAP.md` F2); per-chat mute and hide/archive controls |
 | **UI Direction** | Minimal native-feeling 2-pane chat (Telegram / Apple Messages feel) |
 | **Chat Parity (Phase 1)** | Text, quote-replies, mentions with member suggestions, images/video/files, voice notes, reactions, edit/delete, read receipts, typing. Slide-over threads are shelled but not wired to thread data yet (`docs/ROADMAP.md` F1) |
-| **Deferred (Phase 2)** | Multi-account per network, calls, sticker packs, polls, WA Status, local app-lock / DB encryption |
+| **Deferred (Phase 2)** | Multi-account per network (WhatsApp in execution under the 2026-12-14 override, [plan](./docs/plans/ongoing/multi-account-whatsapp.md)), calls, sticker packs, polls, WA Status, local app-lock / DB encryption |
 | **Power Tools (Phase 1)** | Local SQLite FTS5 universal search + network/unread filter pills + custom categories/folders |
 | **Power Tools (Phase 2)** | Incognito read, snooze/archive/send-later, merged contacts, local/free AI summaries & voice transcription, Obsidian/task capture |
 | **Encryption (Phase 1)** | Direct protocol transport encryption (WhatsApp Signal/Noise via `whatsmeow`, Telegram MTProto via `gotd/td`) + private local disk storage |
@@ -64,7 +64,7 @@ Free, 0 USD-budget personal unified chat app for macOS (`WhatsApp` + `Telegram` 
 
 ## Phase 2: Optional Personal Power Tools
 
-- [ ] Per-number room labeling, switcher, and sidebar filters for multi-account logins.
+- [ ] Per-number room labeling, switcher, and sidebar filters for multi-account logins. Plan: [multi-account-whatsapp.md](./docs/plans/ongoing/multi-account-whatsapp.md). Code shipped 2026-12-14; two-number verification pending.
 - [ ] Incognito read (read messages without sending read receipts).
 - [ ] Inbox tools: archive, snooze, reminders, and send-later scheduling.
 - [ ] Merged contacts (group one person's WA and TG chats into one view).

@@ -1,6 +1,6 @@
 # WhatsApp multi-account
 
-Status: active · Opened 2026-12-14 · Phase 2 (maintainer override 2026-12-14) · W1
+Status: active · Opened 2026-12-14 · Phase 2 (maintainer override 2026-12-14) · W1-W5 landed, manual verification pending
 Roadmap: [Phase 2 power tools](../../ROADMAP.md); override granted while R1 (macOS alpha) stays open.
 
 ## Goal
@@ -42,7 +42,7 @@ Checked against the WhatsApp blog (2026-06-01) and Help Center pages read 2026-1
 
 Consequence: one QR scan cannot enroll two numbers. The user adds the second number in the official app, then links Meld to it separately.
 
-## Current state
+## Current state (before W2)
 
 - `engine/internal/core/whatsapp.go`: one `sqlstore.Container`, `GetFirstDevice()`, one `whatsmeow.Client`, one QR channel, one state/jid.
 - `engine/internal/core/store.go`: `accounts` is `network TEXT PRIMARY KEY`, so WhatsApp has one row. Chats, messages, reactions, and FTS are keyed by `wa:<jid>` with no account dimension.
@@ -58,7 +58,7 @@ Confirmed against the pinned `v0.0.0-20261209130540-c9d56b97bb4c` docs:
 - `Container.GetAllDevices(ctx)` returns every paired device; the documented multi-account pattern is one `whatsmeow.NewClient(device)` per device, each connected independently.
 - `Container.NewDevice()` returns an unpersisted device for a new QR pairing. `GetQRChannel` rejects a device that already has an ID, so a second pairing must use a fresh device.
 - Each device carries its own session, keys, push name, and history-sync state in the shared DB. No global client state prevents two clients in one process.
-- `Client.Logout()` deletes that device server-side and marks the local device deleted; other devices in the container are untouched.
+- `Client.Logout(ctx)` deletes that device server-side and marks the local device deleted; other devices in the container are untouched.
 - Event handlers attach per client, so every event can be tagged with its account.
 
 No schema fork, no second process, no second `whatsapp.db`.
@@ -117,7 +117,7 @@ Rejected: keep unscoped `wa:<jid>` for the first account and scope only addition
 - [ ] **W1 Spike, two real numbers** — `GetAllDevices` + one client each on a scratch branch; tag events with the account.
   - Verify: simultaneous receive on both, history sync on the second link, send from each, media download, restart reconnects both, logout of one leaves the other connected.
   - Exit: written note of whatsmeow surprises (per-account LID mapping, push names, rate limits) before touching the store.
-  - Note: harness at `engine/cmd/waspike` (`-pair`, then the plain run; `logout <jid>` on stdin). Manual run with two numbers still pending, so the box stays open. Pinned `Client.Logout` takes a context; it is `Logout(ctx)`, not `Logout()` as the feasibility note assumed.
+  - Note: harness at `engine/cmd/waspike` (`-pair`, then the plain run; `logout <jid>` on stdin). Manual run with two numbers still pending, so the box stays open.
 - [x] **W2 Store and ids** — `wa_accounts`, id migration, folder remap, legacy normalization, account-aware store APIs.
   - Verify: `cd engine && go test ./...`; a copy of a current alpha DB opens with chats and history intact.
   - Note: automated checks pass; the alpha-DB copy check is still manual. `folders.json` is owned by Rust, not the engine, so its remap moved to W4. Chat account fields are filled in `ListChats`/`GetChat`; the rooms query is `chats`.
@@ -127,8 +127,9 @@ Rejected: keep unscoped `wa:<jid>` for the first account and scope only addition
 - [ ] **W4 Rust and UI** — account fields through DTOs and events; accounts modal, filter pills, badges, notification labels.
   - Verify: both numbers linked, merged list correct, filters correct, each room sends with its own identity, unlink works per account.
   - Note: code landed; `cargo check`, `cargo test`, and `vue-tsc --noEmit` pass. Every two-number check in Verify is still manual, so the box stays open. Folders remap now lives in Rust `load_folders`. The engine's account-less `wa_login` reserves a new slug; the per-account Link button re-links an existing one.
-- [ ] **W5 Docs and hand-off** — `ENGINE.md`, `ARCHITECTURE.md`, `BLUEPRINT.md` Phase 2 checkbox, `ROADMAP.md` status; move this file to `docs/plans/done/` once every criterion passes.
+- [x] **W5 Docs and hand-off** — `ENGINE.md`, `ARCHITECTURE.md`, `BLUEPRINT.md` Phase 2 checkbox, `ROADMAP.md` status; move this file to `docs/plans/done/` once every criterion passes.
   - Verify: full `AGENTS.md` set: `go test ./...`, `cargo check`, `vue-tsc --noEmit`, `git status`/`git diff`, secret grep.
+  - Note: docs updated and the full set passes. The file stays in `ongoing/` because W1 and W4 manual checks are open, so the close condition is not met.
 
 Sizing: roughly 5-6 focused days; W1 is the go/no-go checkpoint.
 
@@ -142,6 +143,17 @@ Sizing: roughly 5-6 focused days; W1 is the go/no-go checkpoint.
 - Unlinking keeps history; re-linking the same number resumes its rooms.
 - Search returns hits across accounts with the account label.
 - Migration from a current alpha DB preserves chats, messages, and custom folders.
+
+## Verification status (2026-12-14)
+
+Automated and passing: `cd engine && go test ./...`, `go vet ./...`, `go test -race ./internal/core/`, `cargo check`, `cargo test --manifest-path src-tauri/Cargo.toml`, `pnpm exec vue-tsc --noEmit`, secret/path grep.
+
+Covered by tests: legacy id migration across chats, messages, reactions, FTS and send payloads, including reopen idempotency; id round-trip and legacy normalization; per-slug routing with a clear unknown-account error; account state isolation in memory and in the store; account-less `wa_login` reserving a new slug; Telegram routing unchanged.
+
+Manual and still open, both needing two real numbers:
+- W1 spike checks: simultaneous receive, history sync on the second link, send and media from each, restart reconnect, logout of one leaving the other connected.
+- W4 UI checks: second number links without touching the first session, merged list and per-number filters, badges and composer label, per-account send identity, unlink isolation, re-link resume, search labels with both accounts.
+- Opening a copy of a current alpha `meld.db`.
 
 ## Test matrix
 
