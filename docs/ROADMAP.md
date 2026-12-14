@@ -17,6 +17,7 @@ Rules for every package: minimal surgical diff · no code comments · Convention
 - **Foundation hardening:** done (2026-12-14); versioned schema with backups, 2 GiB media cap with Clear cache, offline send queue with stable network ids, rotating logs + diagnostics export, blocking startup-error screen, anchored search jump, hidden dead thread/channel UI; manual alpha-DB, oversized-media, offline, and visual checks remain; plan: [foundation-hardening.md](./plans/done/foundation-hardening.md).
 - **Menu-bar lifecycle:** active, approved 2026-12-14; tray icon, close-to-tray, and launch at login landed; manual tray/login-item checks remain; plan: [menu-bar-lifecycle.md](./plans/ongoing/menu-bar-lifecycle.md).
 - **Quiet chat peek (incognito read):** active under the Phase 2 override granted 2026-12-14; `peek_room` and the Option+click card landed, live receipt checks remain; plan: [chat-peek.md](./plans/ongoing/chat-peek.md).
+- **Audit fixes:** active, approved 2026-12-14; fixes from the 2026-12-14 code audit (WhatsApp offline-start reconnect, dead links, 500-message scroll cap, queued-send data loss, Telegram fidelity, privacy, dead code); plan: [audit-fixes.md](./plans/ongoing/audit-fixes.md).
 - **Phase 2** stays deferred except for approved plans (see the end of this file).
 
 ## Batch 4: 2-pane UI + power tools
