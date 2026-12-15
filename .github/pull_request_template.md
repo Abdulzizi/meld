@@ -4,7 +4,8 @@
 
 ## Scope
 
-- [ ] Fits Phase 1 scope in `BLUEPRINT.md` (no Phase 2 features, no unsupported networks)
+- [ ] Fits Phase 1 scope in `BLUEPRINT.md` (no Phase 2 features, no unsupported networks) or has an approved Phase 2 plan
+- [ ] Links the plan when the work spans more than one session; boxes are ticked only after their verify step
 - [ ] Small, surgical diff with no speculative abstractions
 - [ ] No secrets, `.env` files, credentials, or local engine data committed
 - [ ] Conventional Commit message, no AI attribution

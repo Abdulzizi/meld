@@ -1,16 +1,24 @@
 # AGENTS.md: Meld repo guide
 
-Read order for any session: `docs/ROADMAP.md` (current status + next package) → `docs/ARCHITECTURE.md` → `docs/ENGINE.md` → `docs/RESEARCH.md` (pinned versions) → `BLUEPRINT.md` (product scope). Check ROADMAP boxes only after a package's exit check passes.
+Read order for any session: `docs/plans/README.md` (plan → execution workflow) → `docs/ROADMAP.md` (current status + next package) → `docs/ARCHITECTURE.md` → `docs/ENGINE.md` → `docs/RESEARCH.md` (pinned versions) → `BLUEPRINT.md` (product scope). Check ROADMAP boxes only after a package's exit check passes.
 
 ## Layout
 
 - `src/` Vue 3 + TS UI · `src-tauri/` Rust core (`engine.rs` FFI, `local/` state + mapper, `commands/` IPC handlers, `build.rs` compiling the Go archive) · `engine/` embedded Go engine (`whatsmeow`, `gotd/td`, `modernc.org/sqlite`) · `.github/workflows/` release automation · `docs/` execution docs.
 - One Rust crate (`src-tauri`), one Go module (`engine`), pnpm for the frontend.
 
+## Plans & execution
+
+- Follow [docs/plans/README.md](./docs/plans/README.md). `ROADMAP.md` owns status; a plan in `docs/plans/ongoing/` owns design. Do not duplicate either.
+- New engine/API surface, schema change, migration, multi-file refactor, or more than one session: write the plan and add the roadmap line before the first code commit.
+- One phase per commit. Tick a phase only after its verify step passes; record which manual checks remain.
+- Phase 2 needs an explicit scope override. Stop at every roadmap gate and wait for go-ahead.
+- Close by setting `done`, moving the plan to `docs/plans/done/`, and updating the roadmap plus the owning docs.
+
 ## Hard constraints
 
 - 0 USD/month forever: no paid services, accounts, domains, or store fees. Personal single-user tool; runs completely on-device with no server.
-- Phase 1 scope is locked in `BLUEPRINT.md`. Do not build Phase 2 items (multi-account, calls, stickers, polls, AI features, etc.) or unsupported networks (Discord).
+- Phase 1 scope is locked in `BLUEPRINT.md`. Do not build Phase 2 items (calls, stickers, polls, AI features, etc.) or unsupported networks (Discord) without an approved plan. Multi-account WhatsApp is approved to start after the macOS alpha ([plan](./docs/plans/done/multi-account-whatsapp.md)); Telegram multi-account stays deferred.
 - Android builds are deferred past the macOS alpha; do not regenerate `src-tauri/gen/android` unless the task is the Android foreground-service work.
 - Minimal surgical changes; zero speculative abstractions.
 - **No code comments** in code/config files (exceptions: shebangs, tool-required directives, license headers).

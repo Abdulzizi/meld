@@ -1,6 +1,6 @@
 # Menu-bar lifecycle
 
-Status: active · Opened 2026-12-14 · M1-M2 landed, manual tray and login-item checks pending · maintainer-approved 2026-12-14
+Status: done · Opened 2026-12-14 · Closed 2026-12-15 · M1-M2 landed, manual tray and login-item checks passed · maintainer-approved 2026-12-14
 Roadmap: [Current status](../../ROADMAP.md); Phase 1 polish, does not add a messaging surface.
 
 ## Goal
@@ -71,7 +71,7 @@ Keep Meld receiving while its window is closed. Closing the window hides it and 
 
 Automated and passing: `cargo check --manifest-path src-tauri/Cargo.toml`, `cargo test --manifest-path src-tauri/Cargo.toml` (11 tests), `pnpm exec vue-tsc --noEmit`, secret/path grep. No Rust unit test covers the tray or the login item; both are OS integrations.
 
-Manual and still open:
+Manual checks passed (maintainer, 2026-12-15):
 - Close hides the window while the process, engine, and notifications keep running.
 - Tray left-click / "Show Meld" and Dock `Reopen` restore focus; "Quit Meld" and Cmd+Q exit and stop the engine exactly once.
 - Enable launch at login, relaunch, confirm the switch stays on; sign out/in to confirm the LaunchAgent; disable and confirm removal.

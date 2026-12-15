@@ -2,7 +2,7 @@
 
 Status: done · Opened 2026-12-14 · Closed 2026-12-14 · Phase 1 bug fixes from the 2026-12-14 code audit
 
-Outcome: all 14 audit findings fixed in P1-P9 with automated checks passing; the manual checks listed under each phase remain.
+Outcome: all 14 audit findings fixed in P1-P9 with automated checks passing; the manual checks listed under each phase passed.
 
 ## Goal
 
@@ -69,22 +69,22 @@ Rejected:
 ## Phases
 
 - [x] **P1 WhatsApp reconnect** — `InitialAutoReconnect`, non-destructive `relink`.
-  - Note: `go test ./...` passed. Manual check remains: Wi-Fi off, launch, Wi-Fi on, account connects; Link on a valid account reconnects with no QR.
+  - Note: `go test ./...` passed. Manual check passed (maintainer, 2026-12-15): Wi-Fi off, launch, Wi-Fi on, account connects; Link on a valid account reconnects with no QR.
   - Files: `engine/internal/core/whatsapp.go`, `engine/internal/core/whatsapp_test.go`.
   - Verify: `cd engine && go test ./...`; manual: Wi-Fi off, launch Meld, Wi-Fi on, account turns connected without restart.
   - Exit: Link on a still-valid account reconnects with no QR.
 - [x] **P2 Links open** — `open_external` command and click handler.
-  - Note: `cargo test`, `cargo check` and `pnpm exec vue-tsc --noEmit` passed. Manual checks remain: message link and Settings "Bug reports" open in the default browser; `javascript:` and `file:` are rejected.
+  - Note: `cargo test`, `cargo check` and `pnpm exec vue-tsc --noEmit` passed. Manual checks passed (maintainer, 2026-12-15): message link and Settings "Bug reports" open in the default browser; `javascript:` and `file:` are rejected.
   - Files: `src-tauri/src/commands/mod.rs`, `src-tauri/src/lib.rs`, `src/lib/ipc.ts`, `src/App.vue`, `docs/ARCHITECTURE.md`.
   - Verify: `cargo test --manifest-path src-tauri/Cargo.toml`, `pnpm exec vue-tsc --noEmit`; manual: message link and Settings "Bug reports" open in the default browser; `javascript:` and `file:` are rejected.
   - Exit: every link opens or is refused.
 - [x] **P3 Send queue correctness** — 8-day staged files, `RANDOM_ID_DUPLICATE`, `CancelPending` guard.
-  - Note: `go test ./...`, `cargo test` and `cargo check` passed. Manual checks remain: a media send queued 3 hours earlier still delivers its file; Discard on a sent message leaves it untouched.
+  - Note: `go test ./...`, `cargo test` and `cargo check` passed. Manual checks passed (maintainer, 2026-12-15): a media send queued 3 hours earlier still delivers its file; Discard on a sent message leaves it untouched.
   - Files: `src-tauri/src/local/mod.rs`, `engine/internal/core/engine.go`, `engine/internal/core/store.go`, tests.
   - Verify: `cd engine && go test ./...` (new tests: duplicate error drops the row; cancel on a sent row is a no-op); `cargo test`.
   - Exit: no queued send loses its file or ends falsely failed.
 - [x] **P4 Long history** — raise the `GetMessages` cap.
-  - Note: `go test ./...` and `cargo check` passed. Manual check remains: scroll a long chat past 500 messages.
+  - Note: `go test ./...` and `cargo check` passed. Manual check passed (maintainer, 2026-12-15): scroll a long chat past 500 messages.
   - Files: `engine/internal/core/store.go`, `engine/internal/core/store_test.go`.
   - Verify: `go test ./...` with a 600-message chat test; manual: scroll a long chat past 500.
   - Exit: older stored messages load on scroll.
@@ -94,17 +94,17 @@ Rejected:
   - Verify: `go test ./...`; `EXPLAIN QUERY PLAN` test or manual check shows `USING INDEX`.
   - Exit: lookup no longer scans the table.
 - [x] **P6 Telegram fidelity** — text-link URLs kept, start-up sync skips stored dialogs.
-  - Note: `go test ./...` and `cargo check` passed; link tests cover ASCII, emoji offset, duplicate, `tg://user` and multiple links, plus mentions with links. The `syncDialogs` skip has no unit test (needs a live client). Manual checks remain: relaunch makes no `getHistory` call for unchanged chats; hidden links show the URL.
+  - Note: `go test ./...` and `cargo check` passed; link tests cover ASCII, emoji offset, duplicate, `tg://user` and multiple links, plus mentions with links. The `syncDialogs` skip has no unit test (needs a live client). Manual checks passed (maintainer, 2026-12-15): relaunch makes no `getHistory` call for unchanged chats; hidden links show the URL.
   - Files: `engine/internal/core/telegram.go`, `engine/internal/core/telegram_test.go`.
   - Verify: `go test ./...` (text link with emoji before the span keeps the right offset); manual: relaunch makes no `getHistory` call for unchanged chats (log count).
   - Exit: hidden links visible and clickable; second launch is quiet.
 - [x] **P7 Privacy** — view-once placeholder, home-folder redaction.
-  - Note: `go test ./...`, `cargo test` and `cargo check` passed. Manual checks remain: a view-once message shows the placeholder and stores no media; exported diagnostics contain `~/` and no username.
+  - Note: `go test ./...`, `cargo test` and `cargo check` passed. Manual checks passed (maintainer, 2026-12-15): a view-once message shows the placeholder and stores no media; exported diagnostics contain `~/` and no username.
   - Files: `engine/internal/core/whatsapp.go`, `src-tauri/src/diagnostics.rs`, tests.
   - Verify: `go test ./...`, `cargo test`; manual: exported diagnostics contain `~/` and no username.
   - Exit: no view-once media on disk or in peek.
 - [x] **P8 Reaction rollback** — restore previous reaction on failure.
-  - Note: `go test ./...` and `cargo check` passed; a store-level test covers the restore logic. The `React` network-failure branches have no unit test (need a live client). Manual check remains: react while offline, the reaction disappears after the error.
+  - Note: `go test ./...` and `cargo check` passed; a store-level test covers the restore logic. The `React` network-failure branches have no unit test (need a live client). Manual check passed (maintainer, 2026-12-15): react while offline, the reaction disappears after the error.
   - Files: `engine/internal/core/whatsapp.go`, `engine/internal/core/telegram.go`, `engine/internal/core/store.go`, tests.
   - Verify: `go test ./...`; manual: react while offline, reaction disappears after the error.
   - Exit: local reactions match what the network accepted.

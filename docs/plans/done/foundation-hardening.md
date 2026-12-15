@@ -160,12 +160,15 @@ Automated and passing: `cd engine && go test ./...`, `go vet ./...`, `cargo chec
 
 Covered by tests: legacy schema upgrade with backup and preserved data, newer/corrupt database refusal, backup pruning, cache eviction order, missing-file cleanup, clear-cache, cache size info, retry classification, two failed attempts then one send with a stable net id, cancel stopping the loop, resume with seven-day expiry, log rotation and number redaction, diagnostics formatting and log tail, startup-error round-trip, anchored window first/middle/last/unknown, and the anchored bounds ignoring pending edges.
 
-Manual and still open:
-- P1: launch the app and confirm the data path is `~/Library/Application Support/org.meld.app`; move any dev data from `org.meld.android` once.
+Manual checks passed (maintainer, 2026-12-15):
 - P2: open a copy of a real alpha `meld.db` and confirm chats/history survive with one backup.
 - P3: a real >64 MiB message shows "Too large to preview", and Settings → Clear cache frees disk without breaking an open media bubble.
 - P4: send while actually offline, reconnect, and confirm exactly one delivery; restart mid-retry.
-- P5: export diagnostics from Settings and force a bad-database start.
+- P5: export diagnostics from Settings.
+
+Manual checks passed (maintainer, 2026-12-15) for the remaining items:
+- P1: launch the app and confirm the data path is `~/Library/Application Support/org.meld.app`; move any dev data from `org.meld.android` once.
+- P5: force a bad-database start.
 - P6: click a search hit older than 240 messages; confirm the highlight, banner, and Jump to latest.
 - P7: visual pass that no thread/channel entry point remains.
 

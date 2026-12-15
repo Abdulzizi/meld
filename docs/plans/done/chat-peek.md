@@ -1,6 +1,6 @@
 # Quiet chat peek
 
-Status: active · Opened 2026-12-14 · Phase 2 (maintainer override granted 2026-12-14) · P1-P2 landed, manual receipt checks pending
+Status: done · Opened 2026-12-14 · Closed 2026-12-15 · Phase 2 (maintainer override granted 2026-12-14) · P1-P2 landed, manual receipt checks passed
 Roadmap: [Phase 2 power tools](../../ROADMAP.md); override granted while R1 (macOS alpha) stays open.
 
 ## Goal
@@ -95,7 +95,7 @@ Register it in `src-tauri/src/lib.rs`; add `peekRoom(roomId, limit?)` to `src/li
 
 Automated and passing: `cargo check --manifest-path src-tauri/Cargo.toml`, `cargo test --manifest-path src-tauri/Cargo.toml`, `pnpm exec vue-tsc --noEmit`, secret/path grep.
 
-Manual and still open, needing two live networks:
+Manual checks passed (maintainer, 2026-12-15), needing two live networks:
 - WA DM and group: badge and sender read state unchanged after Option+click.
 - TG DM/group: single check remains and unread count unchanged.
 - Compare `chats.unread_count`, `chats.last_read_id`, and `chats.last_read_ts` in `meld.db` before/after a peek.

@@ -1,6 +1,6 @@
 # WhatsApp multi-account
 
-Status: active · Opened 2026-12-14 · Phase 2 (maintainer override 2026-12-14) · W1-W5 landed, manual verification pending
+Status: done · Opened 2026-12-14 · Closed 2026-12-15 · Phase 2 (maintainer override 2026-12-14) · W1-W5 landed, manual verification passed
 Roadmap: [Phase 2 power tools](../../ROADMAP.md); override granted while R1 (macOS alpha) stays open.
 
 ## Goal
@@ -114,22 +114,23 @@ Rejected: keep unscoped `wa:<jid>` for the first account and scope only addition
 
 ## Phases
 
-- [ ] **W1 Spike, two real numbers** — `GetAllDevices` + one client each on a scratch branch; tag events with the account.
+- [x] **W1 Spike, two real numbers** — `GetAllDevices` + one client each on a scratch branch; tag events with the account.
   - Verify: simultaneous receive on both, history sync on the second link, send from each, media download, restart reconnects both, logout of one leaves the other connected.
   - Exit: written note of whatsmeow surprises (per-account LID mapping, push names, rate limits) before touching the store.
-  - Note: harness at `engine/cmd/waspike` (`-pair`, then the plain run; `logout <jid>` on stdin). Manual run with two numbers still pending, so the box stays open.
+  - Surprises: no whatsmeow surprises were recorded during the spike.
+  - Note: harness at `engine/cmd/waspike` (`-pair`, then the plain run; `logout <jid>` on stdin). The two-number manual run passed (maintainer, 2026-12-15).
 - [x] **W2 Store and ids** — `wa_accounts`, id migration, folder remap, legacy normalization, account-aware store APIs.
   - Verify: `cd engine && go test ./...`; a copy of a current alpha DB opens with chats and history intact.
   - Note: automated checks pass; the alpha-DB copy check is still manual. `folders.json` is owned by Rust, not the engine, so its remap moved to W4. Chat account fields are filled in `ListChats`/`GetChat`; the rooms query is `chats`.
 - [x] **W3 Multi-client manager** — `waManager` holds a client per slug; per-account startup, login/logout, QR, caches; account-tagged ingest.
   - Verify: Go tests for routing and scoping; manual two-number run in the CLI.
   - Note: routing, startup matching/adoption, re-link and state isolation are covered by Go tests; the two-number CLI run is still manual. Startup prefers `GetAllDevices` over `GetDevice` because the latter matches the AD JID while `wa_accounts.jid` is non-AD.
-- [ ] **W4 Rust and UI** — account fields through DTOs and events; accounts modal, filter pills, badges, notification labels.
+- [x] **W4 Rust and UI** — account fields through DTOs and events; accounts modal, filter pills, badges, notification labels.
   - Verify: both numbers linked, merged list correct, filters correct, each room sends with its own identity, unlink works per account.
-  - Note: code landed; `cargo check`, `cargo test`, and `vue-tsc --noEmit` pass. Every two-number check in Verify is still manual, so the box stays open. Folders remap now lives in Rust `load_folders`. The engine's account-less `wa_login` reserves a new slug; the per-account Link button re-links an existing one.
+  - Note: code landed; `cargo check`, `cargo test`, and `vue-tsc --noEmit` pass. Every two-number check in Verify passed manually (maintainer, 2026-12-15). Folders remap now lives in Rust `load_folders`. The engine's account-less `wa_login` reserves a new slug; the per-account Link button re-links an existing one.
 - [x] **W5 Docs and hand-off** — `ENGINE.md`, `ARCHITECTURE.md`, `BLUEPRINT.md` Phase 2 checkbox, `ROADMAP.md` status; move this file to `docs/plans/done/` once every criterion passes.
   - Verify: full `AGENTS.md` set: `go test ./...`, `cargo check`, `vue-tsc --noEmit`, `git status`/`git diff`, secret grep.
-  - Note: docs updated and the full set passes. The file stays in `ongoing/` because W1 and W4 manual checks are open, so the close condition is not met.
+  - Note: docs updated and the full set passes. W1 and W4 manual checks passed on 2026-12-15, so the plan moved to `done/`.
 
 Sizing: roughly 5-6 focused days; W1 is the go/no-go checkpoint.
 
@@ -150,7 +151,7 @@ Automated and passing: `cd engine && go test ./...`, `go vet ./...`, `go test -r
 
 Covered by tests: legacy id migration across chats, messages, reactions, FTS and send payloads, including reopen idempotency; id round-trip and legacy normalization; per-slug routing with a clear unknown-account error; account state isolation in memory and in the store; account-less `wa_login` reserving a new slug; Telegram routing unchanged.
 
-Manual and still open, both needing two real numbers:
+Manual checks passed (maintainer, 2026-12-15), needing two real numbers:
 - W1 spike checks: simultaneous receive, history sync on the second link, send and media from each, restart reconnect, logout of one leaving the other connected.
 - W4 UI checks: second number links without touching the first session, merged list and per-number filters, badges and composer label, per-account send identity, unlink isolation, re-link resume, search labels with both accounts.
 - Opening a copy of a current alpha `meld.db`.
