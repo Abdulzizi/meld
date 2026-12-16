@@ -631,6 +631,14 @@ func (w *waManager) logout() {
 		}
 		w.mu.Unlock()
 
+		purged, err := w.store.PurgeChats("wa:" + w.slug + ":")
+		if err != nil {
+			w.emit(EventError{Type: "error", Network: NetworkWhatsApp, Account: w.slug, Message: err.Error()})
+		}
+		for _, id := range purged {
+			w.batcher.markChat(id)
+		}
+
 		if w.ctx.Err() == nil {
 			w.setState("logged_out", "")
 		}

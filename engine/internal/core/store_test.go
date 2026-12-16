@@ -1123,3 +1123,65 @@ func TestReactionRestore(t *testing.T) {
 		t.Fatalf("TG restore wrong: %+v", got)
 	}
 }
+
+func TestStorePurgeChatsKeepsOtherAccounts(t *testing.T) {
+	st, err := OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+	mediaDir := filepath.Join(st.dataDir, "media")
+	gonePath := writeCacheFile(t, mediaDir, "gone.jpg", 10)
+	keptPath := writeCacheFile(t, mediaDir, "kept.jpg", 10)
+	for _, row := range []struct{ chatID, network, media string }{
+		{"wa:wa1:1@s.whatsapp.net", NetworkWhatsApp, gonePath},
+		{"wa:wa10:1@s.whatsapp.net", NetworkWhatsApp, keptPath},
+		{"tg:user:1", NetworkTelegram, ""},
+	} {
+		if _, err := st.db.Exec(`INSERT INTO chats (id, network) VALUES (?, ?)`, row.chatID, row.network); err != nil {
+			t.Fatalf("insert chat: %v", err)
+		}
+		if _, err := st.db.Exec(`INSERT INTO messages (chat_id, id, media_path) VALUES (?, 'm1', ?)`, row.chatID, row.media); err != nil {
+			t.Fatalf("insert message: %v", err)
+		}
+		if _, err := st.db.Exec(`INSERT INTO reactions (chat_id, message_id, sender_id, key) VALUES (?, 'm1', 's', 'x')`, row.chatID); err != nil {
+			t.Fatalf("insert reaction: %v", err)
+		}
+		if _, err := st.db.Exec(`INSERT INTO messages_fts (chat_id, message_id, text) VALUES (?, 'm1', 'hello')`, row.chatID); err != nil {
+			t.Fatalf("insert fts: %v", err)
+		}
+	}
+
+	purged, err := st.PurgeChats("wa:wa1:")
+	if err != nil {
+		t.Fatalf("PurgeChats: %v", err)
+	}
+	if len(purged) != 1 || purged[0] != "wa:wa1:1@s.whatsapp.net" {
+		t.Fatalf("unexpected purged ids %v", purged)
+	}
+	for _, table := range []string{"chats", "messages", "reactions", "messages_fts"} {
+		col := "chat_id"
+		if table == "chats" {
+			col = "id"
+		}
+		var n int
+		if err := st.db.QueryRow(`SELECT COUNT(*) FROM `+table+` WHERE `+col+` = 'wa:wa1:1@s.whatsapp.net'`).Scan(&n); err != nil {
+			t.Fatalf("count %s: %v", table, err)
+		}
+		if n != 0 {
+			t.Fatalf("%s still has %d purged rows", table, n)
+		}
+		if err := st.db.QueryRow(`SELECT COUNT(*) FROM ` + table).Scan(&n); err != nil {
+			t.Fatalf("count %s: %v", table, err)
+		}
+		if n != 2 {
+			t.Fatalf("%s expected 2 remaining rows, got %d", table, n)
+		}
+	}
+	if _, err := os.Stat(gonePath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("purged media file still on disk: %v", err)
+	}
+	if _, err := os.Stat(keptPath); err != nil {
+		t.Fatalf("other account media removed: %v", err)
+	}
+}

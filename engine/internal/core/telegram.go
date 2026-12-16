@@ -533,6 +533,13 @@ func (t *tgManager) logout() {
 		t.cancelRunAndWait()
 		_ = os.Remove(t.sessionPath)
 		_ = t.store.ClearTGUpdateState()
+		purged, err := t.store.PurgeChats("tg:")
+		if err != nil {
+			t.emit(EventError{Type: "error", Network: NetworkTelegram, Message: err.Error()})
+		}
+		for _, id := range purged {
+			t.batcher.markChat(id)
+		}
 		t.mu.Lock()
 		t.selfID = 0
 		t.selfName = ""

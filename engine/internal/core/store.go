@@ -1927,6 +1927,71 @@ func (s *Store) DeleteMessage(chatID, msgID string) (bool, error) {
 	return true, nil
 }
 
+func (s *Store) PurgeChats(prefix string) ([]string, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	pattern := prefix + "%"
+	scan := func(query string, args ...any) ([]string, error) {
+		rows, err := tx.Query(query, args...)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		var out []string
+		for rows.Next() {
+			var v string
+			if err := rows.Scan(&v); err != nil {
+				return nil, err
+			}
+			out = append(out, v)
+		}
+		return out, rows.Err()
+	}
+	chatIDs, err := scan(`SELECT id FROM chats WHERE id LIKE ?`, pattern)
+	if err != nil {
+		return nil, err
+	}
+	files, err := scan(
+		`SELECT avatar_path FROM chats WHERE id LIKE ? AND avatar_path != ''
+		 UNION ALL SELECT media_path FROM messages WHERE chat_id LIKE ? AND media_path != ''
+		 UNION ALL SELECT thumb_path FROM messages WHERE chat_id LIKE ? AND thumb_path != ''`,
+		pattern, pattern, pattern,
+	)
+	if err != nil {
+		return nil, err
+	}
+	stmts := []string{
+		`DELETE FROM reactions WHERE chat_id LIKE ?`,
+		`DELETE FROM messages_fts WHERE chat_id LIKE ?`,
+		`DELETE FROM messages WHERE chat_id LIKE ?`,
+		`DELETE FROM chats WHERE id LIKE ?`,
+	}
+	for _, stmt := range stmts {
+		if _, err := tx.Exec(stmt, pattern); err != nil {
+			return nil, err
+		}
+	}
+	if prefix == "tg:" {
+		if _, err := tx.Exec(`DELETE FROM tg_peers`); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	for _, path := range files {
+		_ = os.Remove(path)
+	}
+	return chatIDs, nil
+}
+
 func (s *Store) DeleteTGNonChannelMessages(msgIDs []int) (map[string][]string, error) {
 	if len(msgIDs) == 0 {
 		return nil, nil

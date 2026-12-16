@@ -223,6 +223,16 @@ function bootstrap(): () => void {
         onRoomsUpdated((next) => {
           if (active) {
             setRooms(next);
+            const ids = new Set(next.map((r) => r.room_id));
+            for (const roomId of [...timelineCache.keys()]) {
+              if (!ids.has(roomId)) {
+                timelineCache.delete(roomId);
+                capabilitiesCache.delete(roomId);
+              }
+            }
+            if (selectedRoomId.value && !ids.has(selectedRoomId.value)) {
+              clearSelectedRoom();
+            }
           }
         }),
         onSyncState((next) => {
