@@ -1165,7 +1165,7 @@ func TestStorePurgeChatsKeepsOtherAccounts(t *testing.T) {
 			col = "id"
 		}
 		var n int
-		if err := st.db.QueryRow(`SELECT COUNT(*) FROM `+table+` WHERE `+col+` = 'wa:wa1:1@s.whatsapp.net'`).Scan(&n); err != nil {
+		if err := st.db.QueryRow(`SELECT COUNT(*) FROM ` + table + ` WHERE ` + col + ` = 'wa:wa1:1@s.whatsapp.net'`).Scan(&n); err != nil {
 			t.Fatalf("count %s: %v", table, err)
 		}
 		if n != 0 {
