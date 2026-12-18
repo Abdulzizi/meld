@@ -41,7 +41,7 @@ meld/
 │   ├── App.vue                2-pane shell
 │   ├── assets/main.css        Tailwind v4 theme tokens
 │   ├── components/            RoomList, ChatPane, LoginView, LinkWhatsApp, LinkTelegram,
-│   │                          QrCode, SettingsModal, AccountsModal, SearchModal, ThreadDrawer,
+│   │                          QrCode, SettingsModal, AccountsModal, SearchModal,
 │   │                          MediaMessage, MediaLightbox, ToastHost, ui/*
 │   ├── lib/                   ipc.ts (typed invoke/listen), media.ts (blob cache + photo
 │   │                          preview downscaling), mentions.ts (@ query + mention ranges),
@@ -64,7 +64,7 @@ meld/
         ├── dto.rs             serde DTOs mirroring src/lib/ipc.ts
         ├── voice.rs           WAV → OGG/Opus transcode for voice notes
         ├── commands/
-        │   ├── engine.rs      engine_command, engine_accounts
+        │   ├── engine.rs      engine_accounts
         │   └── mod.rs         IPC command handlers backed by the Go engine
         └── local/
             ├── mod.rs         LocalState, event worker, folders.json persistence, upload temp dir
@@ -124,7 +124,7 @@ All persistent state lives inside Tauri's `app_data_dir()` (on macOS: `~/Library
 - **WhatsApp accounts:** one `sqlstore.Container` holds every paired device and the engine runs one client per device. `wa_accounts` maps slug → JID/label/push name; `accounts` is keyed by `(network, account)` with Telegram on `''`. A chat command is routed by the slug in its id, so send, react, edit, delete, media, members, and typing use that room's number. Logout keeps the account row and history, so a re-link resumes the same rooms. The UI shows the account label on every room and in the composer.
 - **Channel noise control:**
   - WhatsApp status broadcasts and newsletters are skipped.
-  - Telegram broadcast channels are always skipped in Phase 1. `telegram_channel_opt_in` and `telegram_sync_chats` are compatibility stubs for the Settings → Channels tab and only return a notice; real opt-in is tracked as `F2` in the roadmap.
+  - Telegram broadcast channels are always skipped in Phase 1. Real per-channel opt-in is tracked as `F2` in the roadmap.
 - **Voice notes:** Recorded natively via `tauri-plugin-audio-recorder` (WAV on macOS), transcoded in Rust (`voice.rs`, `ogg`, `rusty-opus`, `symphonia`) to OGG/Opus before handing to the engine's `send_media` with `voice: true`.
 - **On-demand media:** Media and avatars are fetched lazily when `fetch_media` is called, deduplicated per key in Go, and cached under `engine/media/` and `engine/avatars/`. Photo bubbles build a 1280 px preview from the full media in the webview (`src/lib/media.ts`) and fall back to the network thumbnail when the original cannot be fetched. The cache is capped at 2 GiB by message age (`MELD_MEDIA_CACHE_MB` overrides it), pruned at engine start and every 24 hours; `fetch_media` refuses a full file above 64 MiB with `media_too_large: <bytes>` while thumbnails still load.
 
@@ -144,12 +144,7 @@ rooms_snapshot() -> RoomSummary[]
 open_room(room_id, limit?) -> TimelineItem[]
 open_room_around(room_id, event_id, limit?) -> TimelineItem[]   // anchored window; paginate_back returns true
 peek_room(room_id, limit?) -> TimelineItem[]   // read-only snapshot; never calls open_room or mark_read
-get_room_capabilities(room_id) -> RoomCapabilities
 paginate_back(room_id) -> boolean
-open_thread(room_id, root_event_id, limit?) -> TimelineItem[]
-close_thread()
-paginate_thread_back(room_id, root_event_id) -> boolean
-send_thread_text(room_id, root_event_id, body)
 send_text(room_id, body, reply_to?, mentions?)
 fetch_media(source, mode?, width?, height?, crop?) -> bytes
 startup_error() -> StartupFailure | null     // { message, data_dir }
@@ -172,12 +167,10 @@ set_room_pinned(room_id, pinned)
 set_room_archived(room_id, archived)
 set_room_muted(room_id, muted)
 search_messages(query, network?, next_batch?) -> SearchResponse
-telegram_channel_opt_in(target) -> string
-telegram_sync_chats() -> string
 get_folders() -> Folder[]
 save_folders(folders)
 engine_accounts() -> EngineAccount[]          // { network, account, state, id, name, label }
-engine_command(command)
+command_async(command)                      // fire-and-forget engine command
 ```
 
 Events (Rust → Vue, `listen`):
@@ -185,7 +178,6 @@ Events (Rust → Vue, `listen`):
 ```text
 rooms_updated     RoomSummary[]              // each room carries account + account_label
 timeline_items    { room_id, items: TimelineItem[] }
-thread_items      { room_id, root_event_id, items: TimelineItem[] }   (listened for, not emitted yet)
 sync_state        { state: "running" | "offline" | "error", detail? }
 typing_update     { room_id, users: TypingUser[] }
 engine_event      { type: "wa_qr" | "tg_qr" | "wa_state" | "tg_state" | "message" | "error", ... }
@@ -195,8 +187,8 @@ engine_event      { type: "wa_qr" | "tg_qr" | "wa_state" | "tg_state" | "message
 ## Known gaps (verified 2026-12-14)
 
 - **Multi-account WhatsApp:** implemented end to end, but only exercised with one number so far; the two-number run and the alpha-DB copy check are still manual steps in the plan.
-- **Threads:** `open_thread` returns an empty list, `paginate_thread_back` returns `true`, `send_thread_text` is a no-op, and no `thread_items` event is emitted. The slide-over drawer shell ships; thread conversations do not (`F1`).
-- **Telegram channels:** `telegram_channel_opt_in` and `telegram_sync_chats` are stubs; broadcast channels are always skipped (`F2`).
+- **Threads:** not implemented; no thread commands, events, or UI exist (`F1`).
+- **Telegram channels:** broadcast channels are always skipped; there is no opt-in command or UI (`F2`).
 - **Search pagination:** `search_messages` ignores `next_batch` and returns up to 50 hits (`F3`).
 - **Media resizing:** `fetch_media` accepts `width`/`height`/`crop` but the engine ignores them; the UI downscales photo previews client-side.
 

@@ -16,7 +16,7 @@ The Vue UI keeps its IPC contract (`src/lib/ipc.ts`, `src-tauri/src/dto.rs`). Ru
 ```c
 typedef void (*meld_event_cb)(const char* json);
 int   meld_engine_start(const char* config_json, meld_event_cb cb);
-int   meld_engine_command(const char* command_json);
+char* meld_engine_command(const char* command_json);
 char* meld_engine_query(const char* query_json);
 char* meld_engine_last_error(void);
 void  meld_engine_free(char* p);
@@ -24,7 +24,7 @@ void  meld_engine_stop(void);
 ```
 
 - `meld_engine_start`: `{"data_dir": "...", "tg_api_id": 0, "tg_api_hash": ""}`. Returns 0 on success. On failure the reason is available from `meld_engine_last_error` (heap string, free with `meld_engine_free`) so the app can show the real message instead of a numeric code.
-- `meld_engine_command`: fire-and-forget, returns 0 if accepted. Results arrive as events.
+- `meld_engine_command`: fire-and-forget, returns NULL if accepted, otherwise a heap error string the caller must release with `meld_engine_free`. Results arrive as events.
 - `meld_engine_query`: synchronous, reads the local store (some queries may hit the network, noted below). Always returns a heap string `{"ok":true,"data":...}` or `{"ok":false,"error":"..."}`. The caller must release it with `meld_engine_free`. Safe to call from any thread, concurrently.
 - Events: JSON objects passed to the callback from any thread. The string is only valid during the call.
 
@@ -80,8 +80,9 @@ Optional fields are omitted when empty. `text` is the caption for media.
 | `{"q":"members","chat_id","limit"?}` | `[{"id","name","username"}]` for a chat: participants are fetched from the network on first call and cached for 5 minutes. Telegram groups, channels, and DMs plus WhatsApp groups and DMs are supported |
 | `{"q":"messages","chat_id","before_id"?,"limit"}` | `[Message]` oldest to newest, the `limit` messages before `before_id` (or the latest when absent), local store only |
 | `{"q":"message","chat_id","id"}` | `Message` |
+| `{"q":"messages_by_ids","chat_id","ids":[...]}` | `[Message]` oldest to newest for the ids that still exist; unknown ids are skipped |
 | `{"q":"around","chat_id","id","limit"}` | `[Message]` oldest to newest: the target plus about half of `limit` before and after it. Unknown ids fail; used for search jumps instead of growing the newest-message window |
-| `{"q":"search","text","limit"}` | `[{"chat_id","chat_name","network","message":Message}]`, SQLite FTS5 over message text, newest first |
+| `{"q":"search","text","network"?,"limit"}` | `[{"chat_id","chat_name","network","message":Message}]`, SQLite FTS5 over message text, newest first. `network` limits hits to one network before `limit` applies |
 | `{"q":"media","chat_id","id","thumbnail"?}` | `{"path","mime"}`: downloads on first call (network, may block), then cached under `data_dir/media/` |
 | `{"q":"avatar","chat_id"}` | `{"path","mime"}` or `{"path":""}` when there is none: downloads on first call, cached under `data_dir/avatars/` |
 | `{"q":"cache_info"}` | `{"media_bytes","avatar_bytes","files"}` for the media and avatar directories |
@@ -93,7 +94,7 @@ Optional fields are omitted when empty. `text` is the caption for media.
 | :--- | :--- |
 | `wa_login{account?}`, `wa_logout{account?}`, `tg_qr_login`, `tg_login{phone}`, `tg_code{code}`, `tg_password{password}`, `tg_logout`, `status` | WhatsApp QR pairing (code arrives as `wa_qr`). An absent `wa_login` account reuses an unlinked number or reserves the next slug; a slug re-links that number. `wa_logout` with an account unlinks only it, without an account unlinks every number. Telegram linking by QR (URL arrives as `tg_qr`) or by phone/code/2FA; `status` re-emits every state |
 | `send{chat_id,text,reply_to?,client_id,mentions?}` | stores a pending message (with `client_id`) at once, then sends it. The status moves to sent or failed. Transient failures (not connected, timeouts, `net.Error`, Telegram `FLOOD_WAIT`) keep the row pending and retry with a 2s → 30s backoff under a stable network id; older pending rows resume at startup and expire after seven days. `mentions` is `[{id,offset,length}]`: Telegram user ids or WhatsApp JIDs with UTF-16 offsets into `text` |
-| `send_media{chat_id,path,mime,caption?,voice?,duration_ms?,client_id}` | same, for a file on disk. `voice:true` sends a voice note (ogg/opus) |
+| `send_media{chat_id,path,filename?,mime,caption?,voice?,duration_ms?,client_id}` | same, for a file on disk. `voice:true` sends a voice note (ogg/opus). A file staged in the app's `upload_tmp/` is deleted once it is sent, canceled, or its account is unlinked; other paths are never touched |
 | `react{chat_id,id,key}` | an empty `key` removes own reaction |
 | `edit{chat_id,id,text}` | own messages only |
 | `delete{chat_id,id}` | delete for everyone where allowed |
@@ -112,7 +113,7 @@ Optional fields are omitted when empty. `text` is the caption for media.
 | `tg_qr` | `{"type":"tg_qr","url":"tg://login?token=..."}`: Telegram login URL to render as a QR code; a new token arrives roughly every 30 seconds until it is scanned or the 3-minute window expires |
 | `wa_state`, `tg_state`, `error` | `{"account","state","jid"}` / `{"state","user"}` connection state and `{"network","account"?,"message"}` errors. The WhatsApp account is the slug, so one number's state never overwrites another's |
 | `chats_changed` | `{"chat_ids":[...]}`: chat rows changed (new message, unread, name, flags). Rust re-queries them and emits `rooms_updated` |
-| `messages_changed` | `{"chat_id","ids":[...]}`: messages inserted or updated (new, edit, delete, reaction, status, history). Rust re-queries them for the open chat and emits `timeline_items` |
+| `messages_changed` | `{"chat_id","ids":[...]}`: messages inserted or updated (new, edit, delete, reaction, status, history). Rust fetches only those ids (`messages_by_ids`) for the open chat and emits `timeline_items` with the changed items plus the ids that no longer exist; the UI merges them into its list |
 | `message` | a new incoming live message (full `Message` plus `chat_name`), used for notifications only |
 | `typing` | `{"chat_id","users":[{"id","name"}]}` |
 

@@ -8,8 +8,8 @@ Rules for every package: minimal surgical diff · no code comments · Convention
 
 - **On-device engine shipped** (Batch 7, E0-E4): WhatsApp QR + Telegram QR/phone/code/2FA linking, merged chat list, history, text/replies/reactions/edits/deletes, mentions, media, voice notes, FTS5 search, categories, and session restore. **Gate E passed 2026-12-11.**
 - **Remaining Phase 1 gaps:**
-  - Slide-over threads: the drawer shell ships, but `open_thread`, `paginate_thread_back`, and `send_thread_text` are stubs that return empty data.
-  - Telegram broadcast-channel opt-in: `telegram_channel_opt_in` and `telegram_sync_chats` are compatibility stubs; broadcast channels are always skipped.
+  - Slide-over threads: not implemented; the dead stubs and drawer were removed.
+  - Telegram broadcast-channel opt-in: not implemented; broadcast channels are always skipped and the dead stubs and Channels tab were removed.
   - Search pagination: `search_messages` ignores `next_batch` and returns a single page of up to 50 hits.
 - **macOS alpha release:** shipped. `v0.1.0-alpha.1` was tagged and the prerelease with the Apple Silicon `.dmg` was published on 2026-12-14; that build predates foundation hardening and the quiet peek. **`v0.1.0-alpha.2` was tagged and pushed on 2026-12-15**; `v0.1.0-alpha.3` is the next release.
 - **Android:** deferred past the macOS alpha (needs a foreground service for background receive). The generated scaffold was removed from the repo and is regenerable with `tauri android init`.
@@ -92,8 +92,8 @@ Decided 2026-12-11: no server, the app embeds the Go engine (`engine/`, contract
 
 ## Remaining Phase 1 gaps
 
-- [ ] **F1 Thread data:** wire `open_thread`/`paginate_thread_back`/`send_thread_text` to engine thread storage (Telegram forum topics / reply chains where available).
-- [ ] **F2 Telegram broadcast-channel opt-in:** replace the channel compatibility stubs with real per-channel opt-in, or remove the Channels tab if Phase 1 keeps channels hidden.
+- [ ] **F1 Thread data:** build thread commands and UI on top of engine thread storage (Telegram forum topics / reply chains where available).
+- [ ] **F2 Telegram broadcast-channel opt-in:** add real per-channel opt-in (commands and Settings tab).
 - [ ] **F3 Search pagination:** honor `next_batch` in `search_messages`.
 
 ## Superseded history (kept for reference, details in git history)

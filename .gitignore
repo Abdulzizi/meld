@@ -33,4 +33,3 @@ src-tauri/gen/android/app/src/main/jniLibs/
 /graft/
 .pnpm-store/
 /HANDOFF.md
-/engine/waspike
