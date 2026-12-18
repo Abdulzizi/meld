@@ -75,7 +75,10 @@ pub fn format_diagnostics(input: &DiagnosticsInput) -> String {
     out.push_str("Meld diagnostics\n");
     out.push_str(&format!("Version: {}\n", input.version));
     out.push_str(&format!("Platform: {} {}\n", input.os, input.arch));
-    out.push_str(&format!("Data directory: {}\n", input.data_dir));
+    out.push_str(&format!(
+        "Data directory: {}\n",
+        redact_sensitive(&input.data_dir)
+    ));
     out.push_str(&format!("Database: {}\n", human_bytes(input.database_bytes)));
     out.push_str(&format!("Logs: {}\n", human_bytes(input.log_bytes)));
     out.push_str(&format!("Schema version: {}\n", input.schema_version));

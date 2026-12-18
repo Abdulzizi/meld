@@ -2212,7 +2212,6 @@ dependencies = [
 name = "meld"
 version = "0.1.0-alpha.3"
 dependencies = [
- "mime",
  "ogg",
  "percent-encoding",
  "rusty-opus",

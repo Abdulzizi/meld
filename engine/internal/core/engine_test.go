@@ -26,6 +26,9 @@ type fakeSender struct {
 	nextID     int
 	sent       []string
 	netIDs     []string
+	filenames  []string
+	meta       []byte
+	onSend     func()
 }
 
 func (f *fakeSender) failAttempt() error {
@@ -46,6 +49,9 @@ func (f *fakeSender) SendText(chatID, text, replyTo, netID string, mentions []Me
 	defer f.mu.Unlock()
 	f.attempts++
 	f.netIDs = append(f.netIDs, netID)
+	if f.onSend != nil {
+		f.onSend()
+	}
 	if err := f.failAttempt(); err != nil {
 		return "", 0, 0, err
 	}
@@ -54,16 +60,17 @@ func (f *fakeSender) SendText(chatID, text, replyTo, netID string, mentions []Me
 	return fmt.Sprintf("srv-%d", f.nextID), time.Now().UnixMilli(), int64(f.nextID), nil
 }
 
-func (f *fakeSender) SendMedia(chatID, path, mime, caption string, voice bool, durationMS int64, replyTo, netID string) (string, int64, int64, string, error) {
+func (f *fakeSender) SendMedia(chatID, path, filename, mime, caption string, voice bool, durationMS int64, replyTo, netID string) (string, int64, int64, string, []byte, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.attempts++
 	f.netIDs = append(f.netIDs, netID)
+	f.filenames = append(f.filenames, filename)
 	if err := f.failAttempt(); err != nil {
-		return "", 0, 0, "", err
+		return "", 0, 0, "", nil, err
 	}
 	f.nextID++
-	return fmt.Sprintf("srv-med-%d", f.nextID), time.Now().UnixMilli(), int64(f.nextID), path, nil
+	return fmt.Sprintf("srv-med-%d", f.nextID), time.Now().UnixMilli(), int64(f.nextID), path, f.meta, nil
 }
 
 func (f *fakeSender) React(chatID, msgID, key string) error   { return nil }
@@ -804,4 +811,111 @@ func TestLaunchSendDropsPendingRowOnRandomIDDuplicate(t *testing.T) {
 		_, ok, err := eng.store.GetPendingByClientID(chatID, "dup")
 		return err == nil && !ok
 	})
+}
+
+func waitSent(t *testing.T, eng *Engine, chatID, clientID string) StoredMessage {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		msg, ok, err := eng.store.GetPendingByClientID(chatID, clientID)
+		if err == nil && ok && msg.Status == "sent" && msg.ChatID == chatID {
+			return msg
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s to be sent in %s: msg=%+v ok=%v err=%v", clientID, chatID, msg, ok, err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestSendMediaUsesOriginalFilenameAndSavesMeta(t *testing.T) {
+	fake := &fakeSender{meta: []byte("wa-media-meta")}
+	eng, err := newTestEngine(t.TempDir(), fake, fake, func([]byte) {})
+	if err != nil {
+		t.Fatalf("newTestEngine: %v", err)
+	}
+	defer eng.Stop()
+
+	chatID := "wa:wa1:15551234567@s.whatsapp.net"
+	cmd := `{"cmd":"send_media","chat_id":"` + chatID + `","path":"/tmp/local_1_2_Report_final.pdf","filename":"Report final.pdf","mime":"application/pdf","client_id":"local_1_2"}`
+	if err := eng.Command(cmd); err != nil {
+		t.Fatalf("send_media: %v", err)
+	}
+	msg := waitSent(t, eng, chatID, "local_1_2")
+
+	fake.mu.Lock()
+	names := append([]string(nil), fake.filenames...)
+	fake.mu.Unlock()
+	if len(names) != 1 || names[0] != "Report final.pdf" {
+		t.Fatalf("network filename = %v, want [Report final.pdf]", names)
+	}
+	if msg.Media == nil || msg.Media.Filename != "Report final.pdf" {
+		t.Fatalf("stored filename = %+v", msg.Media)
+	}
+	meta, ok, err := eng.store.GetMessageMediaMeta(chatID, msg.ID)
+	if err != nil || !ok || string(meta.MediaMeta) != "wa-media-meta" {
+		t.Fatalf("media meta after send = %q ok=%v err=%v", meta.MediaMeta, ok, err)
+	}
+}
+
+func TestPendingSendSurvivesLIDChatMerge(t *testing.T) {
+	lidChat := "wa:wa1:999@lid"
+	pnChat := "wa:wa1:15550001111@s.whatsapp.net"
+	fake := &fakeSender{}
+	eng, err := newTestEngine(t.TempDir(), fake, fake, func([]byte) {})
+	if err != nil {
+		t.Fatalf("newTestEngine: %v", err)
+	}
+	defer eng.Stop()
+	fake.onSend = func() {
+		if merged, merr := eng.store.MergeWAChat(lidChat, pnChat); merr != nil || !merged {
+			t.Errorf("MergeWAChat merged=%v err=%v", merged, merr)
+		}
+	}
+
+	if err := eng.Command(`{"cmd":"send","chat_id":"` + lidChat + `","text":"hi","client_id":"local_9_1"}`); err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	msg := waitSent(t, eng, pnChat, "local_9_1")
+	if msg.ID == "pending:local_9_1" {
+		t.Fatalf("message was not promoted: %+v", msg)
+	}
+}
+
+func TestSendMediaRemovesStagedUploadOnly(t *testing.T) {
+	root := t.TempDir()
+	fake := &fakeSender{}
+	eng, err := newTestEngine(filepath.Join(root, "engine"), fake, fake, func([]byte) {})
+	if err != nil {
+		t.Fatalf("newTestEngine: %v", err)
+	}
+	defer eng.Stop()
+
+	staged := filepath.Join(root, "upload_tmp", "up_1_a.png")
+	original := filepath.Join(root, "a.png")
+	for _, path := range []string{staged, original} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatalf("mkdir: %v", err)
+		}
+		if err := os.WriteFile(path, []byte("png"), 0o600); err != nil {
+			t.Fatalf("write %s: %v", path, err)
+		}
+	}
+
+	chatID := "tg:user:5"
+	for i, path := range []string{staged, original} {
+		clientID := fmt.Sprintf("up_%d", i)
+		cmd := `{"cmd":"send_media","chat_id":"` + chatID + `","path":` + strconv.Quote(path) + `,"mime":"image/png","client_id":"` + clientID + `"}`
+		if err := eng.Command(cmd); err != nil {
+			t.Fatalf("send_media: %v", err)
+		}
+		waitSent(t, eng, chatID, clientID)
+	}
+	waitFor(t, 2*time.Second, "staged upload removal", func() bool {
+		_, err := os.Stat(staged)
+		return errors.Is(err, os.ErrNotExist)
+	})
+	if _, err := os.Stat(original); err != nil {
+		t.Fatalf("original file outside upload_tmp removed: %v", err)
+	}
 }

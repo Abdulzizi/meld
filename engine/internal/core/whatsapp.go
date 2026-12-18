@@ -837,18 +837,18 @@ func (w *waManager) SendText(chatID, text, replyTo, netID string, mentions []Men
 	return resp.ID, ts, 0, nil
 }
 
-func (w *waManager) SendMedia(chatID, path, mime, caption string, voice bool, durationMS int64, replyTo, netID string) (string, int64, int64, string, error) {
+func (w *waManager) SendMedia(chatID, path, filename, mime, caption string, voice bool, durationMS int64, replyTo, netID string) (string, int64, int64, string, []byte, error) {
 	cli, err := w.connectedClient()
 	if err != nil {
-		return "", 0, 0, "", err
+		return "", 0, 0, "", nil, err
 	}
 	jid, canonicalID, err := w.resolveSendTargetJID(w.ctx, cli, chatID)
 	if err != nil {
-		return "", 0, 0, "", err
+		return "", 0, 0, "", nil, err
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return "", 0, 0, "", err
+		return "", 0, 0, "", nil, err
 	}
 	ci := w.buildReplyContextInfo(canonicalID, replyTo)
 	var waMsg *waE2E.Message
@@ -860,7 +860,7 @@ func (w *waManager) SendMedia(chatID, path, mime, caption string, voice bool, du
 		}
 		up, uerr := cli.Upload(w.ctx, data, whatsmeow.MediaAudio)
 		if uerr != nil {
-			return "", 0, 0, "", uerr
+			return "", 0, 0, "", nil, uerr
 		}
 		secs := uint32(durationMS / 1000)
 		waMsg = &waE2E.Message{
@@ -880,7 +880,7 @@ func (w *waManager) SendMedia(chatID, path, mime, caption string, voice bool, du
 	case strings.HasPrefix(mime, "image/"):
 		up, uerr := cli.Upload(w.ctx, data, whatsmeow.MediaImage)
 		if uerr != nil {
-			return "", 0, 0, "", uerr
+			return "", 0, 0, "", nil, uerr
 		}
 		var capPtr *string
 		if caption != "" {
@@ -902,7 +902,7 @@ func (w *waManager) SendMedia(chatID, path, mime, caption string, voice bool, du
 	case strings.HasPrefix(mime, "video/"):
 		up, uerr := cli.Upload(w.ctx, data, whatsmeow.MediaVideo)
 		if uerr != nil {
-			return "", 0, 0, "", uerr
+			return "", 0, 0, "", nil, uerr
 		}
 		var capPtr *string
 		if caption != "" {
@@ -927,7 +927,7 @@ func (w *waManager) SendMedia(chatID, path, mime, caption string, voice bool, du
 	case strings.HasPrefix(mime, "audio/"):
 		up, uerr := cli.Upload(w.ctx, data, whatsmeow.MediaAudio)
 		if uerr != nil {
-			return "", 0, 0, "", uerr
+			return "", 0, 0, "", nil, uerr
 		}
 		secs := uint32(durationMS / 1000)
 		waMsg = &waE2E.Message{
@@ -947,9 +947,8 @@ func (w *waManager) SendMedia(chatID, path, mime, caption string, voice bool, du
 	default:
 		up, uerr := cli.Upload(w.ctx, data, whatsmeow.MediaDocument)
 		if uerr != nil {
-			return "", 0, 0, "", uerr
+			return "", 0, 0, "", nil, uerr
 		}
-		filename := filepath.Base(path)
 		var capPtr *string
 		if caption != "" {
 			capPtr = proto.String(caption)
@@ -973,17 +972,15 @@ func (w *waManager) SendMedia(chatID, path, mime, caption string, voice bool, du
 
 	resp, err := cli.SendMessage(w.ctx, jid, waMsg, waSendExtra(netID))
 	if err != nil {
-		return "", 0, 0, "", err
+		return "", 0, 0, "", nil, err
 	}
 	ts := resp.Timestamp.UnixMilli()
 	if ts <= 0 {
 		ts = time.Now().UnixMilli()
 	}
 	cachedPath, _ := writeMediaCache(w.dataDir, canonicalID, resp.ID, false, effectiveMime, data)
-	if metaBytes, merr := proto.Marshal(waMsg); merr == nil {
-		_ = w.store.UpdateMessageMediaMeta(canonicalID, resp.ID, metaBytes)
-	}
-	return resp.ID, ts, 0, cachedPath, nil
+	metaBytes, _ := proto.Marshal(waMsg)
+	return resp.ID, ts, 0, cachedPath, metaBytes, nil
 }
 
 func (w *waManager) React(chatID, msgID, key string) error {
@@ -1182,24 +1179,7 @@ func (w *waManager) LoadHistory(chatID, beforeID string) error {
 	return err
 }
 
-func (w *waManager) downloadMedia(chatID, msgID string, thumbnail bool) (string, string, error) {
-	meta, ok, err := w.store.GetMessageMediaMeta(chatID, msgID)
-	if err != nil {
-		return "", "", err
-	}
-	if !ok {
-		return "", "", errors.New("message not found")
-	}
-	if thumbnail && meta.ThumbPath != "" {
-		if _, serr := os.Stat(meta.ThumbPath); serr == nil {
-			return meta.ThumbPath, meta.ThumbMime, nil
-		}
-	}
-	if !thumbnail && meta.MediaPath != "" {
-		if _, serr := os.Stat(meta.MediaPath); serr == nil {
-			return meta.MediaPath, meta.MediaMime, nil
-		}
-	}
+func (w *waManager) downloadMedia(chatID, msgID string, meta StoredMediaMeta, thumbnail bool) (string, string, error) {
 	if len(meta.MediaMeta) == 0 {
 		return "", "", errors.New("message has no downloadable media")
 	}

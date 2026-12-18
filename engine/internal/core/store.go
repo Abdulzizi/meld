@@ -1611,6 +1611,11 @@ func (s *Store) GetPendingByClientID(chatID, clientID string) (StoredMessage, bo
 	m, err := scanStoredMessage(s.db.QueryRow(
 		`SELECT `+pendingMessageColumns+` FROM messages WHERE chat_id = ? AND client_id = ? LIMIT 1`, chatID, clientID,
 	))
+	if errors.Is(err, sql.ErrNoRows) && clientID != "" {
+		m, err = scanStoredMessage(s.db.QueryRow(
+			`SELECT `+pendingMessageColumns+` FROM messages WHERE client_id = ? LIMIT 1`, clientID,
+		))
+	}
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return StoredMessage{}, false, nil
@@ -1967,6 +1972,10 @@ func (s *Store) PurgeChats(prefix string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	payloads, err := scan(`SELECT send_payload FROM messages WHERE chat_id LIKE ? AND send_payload != ''`, pattern)
+	if err != nil {
+		return nil, err
+	}
 	stmts := []string{
 		`DELETE FROM reactions WHERE chat_id LIKE ?`,
 		`DELETE FROM messages_fts WHERE chat_id LIKE ?`,
@@ -1988,6 +1997,9 @@ func (s *Store) PurgeChats(prefix string) ([]string, error) {
 	}
 	for _, path := range files {
 		_ = os.Remove(path)
+	}
+	for _, payload := range payloads {
+		removeUploadPayload(s.dataDir, payload)
 	}
 	return chatIDs, nil
 }
@@ -2536,6 +2548,53 @@ func (s *Store) GetMessages(chatID, beforeID string, limit int) ([]Message, erro
 	return out, nil
 }
 
+func (s *Store) GetMessagesByIDs(chatID string, ids []string) ([]Message, error) {
+	if len(ids) == 0 {
+		return []Message{}, nil
+	}
+	args := make([]any, 0, len(ids)+1)
+	args = append(args, chatID)
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	rows, err := s.db.Query(
+		`SELECT id, chat_id, sender_id, sender_name, from_me, ts, kind, text,
+		 media_json, reply_to_json, edited, status, error, client_id
+		 FROM messages
+		 WHERE chat_id = ? AND id IN (?`+strings.Repeat(",?", len(ids)-1)+`)
+		 ORDER BY ts ASC, sort_order ASC, id ASC`,
+		args...,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make([]Message, 0, len(ids))
+	found := make([]string, 0, len(ids))
+	for rows.Next() {
+		m, err := scanMessageRow(rows.Scan)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+		found = append(found, m.ID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rxMap, err := s.loadReactionsMap(chatID, found)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		if rx := rxMap[out[i].ID]; len(rx) > 0 {
+			out[i].Reactions = rx
+		}
+	}
+	return out, nil
+}
+
 func buildFTSQuery(text string) string {
 	fields := strings.Fields(text)
 	if len(fields) == 0 {
@@ -2559,7 +2618,7 @@ func buildFTSQuery(text string) string {
 	return strings.Join(parts, " ")
 }
 
-func (s *Store) SearchMessages(text string, limit int) ([]SearchHit, error) {
+func (s *Store) SearchMessages(text, network string, limit int) ([]SearchHit, error) {
 	if limit <= 0 {
 		limit = 50
 	}
@@ -2578,10 +2637,10 @@ func (s *Store) SearchMessages(text string, limit int) ([]SearchHit, error) {
 		 FROM messages_fts f
 		 JOIN messages m ON m.chat_id = f.chat_id AND m.id = f.message_id
 		 LEFT JOIN chats c ON c.id = m.chat_id
-		 WHERE messages_fts MATCH ?
+		 WHERE messages_fts MATCH ? AND (? = '' OR c.network = ?)
 		 ORDER BY m.ts DESC, m.sort_order DESC, m.id DESC
 		 LIMIT ?`,
-		ftsQ, limit,
+		ftsQ, network, network, limit,
 	)
 	if err != nil {
 		return nil, err
@@ -3066,9 +3125,6 @@ type mediaCacheEntry struct {
 }
 
 func (s *Store) PruneMediaCache(capBytes int64) (int64, error) {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-
 	rows, err := s.db.Query(
 		`SELECT chat_id, id, ts, media_path, media_mime, thumb_path, thumb_mime FROM messages
 		 WHERE media_path != '' OR thumb_path != '' ORDER BY ts ASC, sort_order ASC, id ASC`,
@@ -3112,14 +3168,23 @@ func (s *Store) PruneMediaCache(capBytes int64) (int64, error) {
 		return 0, err
 	}
 
-	var freed int64
+	var evict []mediaCacheEntry
 	for _, e := range entries {
 		if total <= capBytes && !e.missing {
 			continue
 		}
-		if err := s.clearMediaColumns(e); err != nil {
-			return freed, err
-		}
+		evict = append(evict, e)
+		total -= e.size
+	}
+	if len(evict) == 0 {
+		return 0, nil
+	}
+	if err := s.clearMediaColumns(evict); err != nil {
+		return 0, err
+	}
+
+	var freed int64
+	for _, e := range evict {
 		for _, path := range e.paths {
 			info, serr := os.Stat(path)
 			if serr != nil {
@@ -3130,23 +3195,31 @@ func (s *Store) PruneMediaCache(capBytes int64) (int64, error) {
 			}
 			freed += info.Size()
 		}
-		total -= e.size
 	}
 	return freed, nil
 }
 
-func (s *Store) clearMediaColumns(e mediaCacheEntry) error {
-	sets := make([]string, 0, len(e.columns))
-	for _, col := range e.columns {
-		sets = append(sets, col+"=''")
+func (s *Store) clearMediaColumns(entries []mediaCacheEntry) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
 	}
-	if len(sets) == 0 {
-		return nil
+	defer func() { _ = tx.Rollback() }()
+	for _, e := range entries {
+		for i, path := range e.paths {
+			pathCol, mimeCol := e.columns[2*i], e.columns[2*i+1]
+			if _, err := tx.Exec(
+				`UPDATE messages SET `+pathCol+`='', `+mimeCol+`='' WHERE chat_id=? AND id=? AND `+pathCol+`=?`,
+				e.chatID, e.msgID, path,
+			); err != nil {
+				return err
+			}
+		}
 	}
-	_, err := s.db.Exec(
-		`UPDATE messages SET `+strings.Join(sets, ", ")+` WHERE chat_id=? AND id=?`, e.chatID, e.msgID,
-	)
-	return err
+	return tx.Commit()
 }
 
 func (s *Store) ClearMediaCache() (int64, error) {

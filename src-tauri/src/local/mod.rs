@@ -27,9 +27,8 @@ use self::mapper::{
 #[derive(Debug, Clone)]
 pub struct OpenRoomState {
     pub room_id: String,
-    pub limit: usize,
     pub oldest_raw_id: Option<String>,
-    pub latest_raw_id: Option<String>,
+    pub latest: Option<(String, i64)>,
     pub anchored: bool,
     pub generation: u64,
 }
@@ -206,12 +205,28 @@ pub async fn query_room_messages(
     serde_json::from_value(data).map_err(|e| format!("invalid messages payload: {e}"))
 }
 
-pub fn extract_id_bounds(msgs: &[EngineMessage]) -> (Option<String>, Option<String>) {
+pub async fn query_messages_by_ids(
+    chat_id: &str,
+    ids: &[String],
+) -> Result<Vec<EngineMessage>, String> {
+    let data = engine::query_async(json!({
+        "q": "messages_by_ids",
+        "chat_id": chat_id,
+        "ids": ids,
+    }))
+    .await?;
+    if data.is_null() {
+        return Ok(Vec::new());
+    }
+    serde_json::from_value(data).map_err(|e| format!("invalid messages payload: {e}"))
+}
+
+pub fn extract_id_bounds(msgs: &[EngineMessage]) -> (Option<String>, Option<(String, i64)>) {
     let is_confirmed = |m: &&EngineMessage| {
         !m.id.trim().is_empty() && !matches!(m.status.as_str(), "pending" | "failed")
     };
     let oldest = msgs.iter().find(is_confirmed).map(|m| m.id.clone());
-    let latest = msgs.iter().rev().find(is_confirmed).map(|m| m.id.clone());
+    let latest = msgs.iter().rev().find(is_confirmed).map(|m| (m.id.clone(), m.ts));
     (oldest, latest)
 }
 
@@ -303,7 +318,10 @@ pub fn load_folders(data_dir: &Path) -> Result<Vec<Folder>, String> {
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(err) => return Err(err.to_string()),
     };
-    let mut folders: Vec<Folder> = serde_json::from_slice(&raw).unwrap_or_default();
+    let mut folders: Vec<Folder> = serde_json::from_slice(&raw).unwrap_or_else(|_| {
+        let _ = std::fs::rename(&path, path.with_extension("json.bad"));
+        Vec::new()
+    });
     let mut remapped = false;
     for folder in &mut folders {
         for room in &mut folder.rooms {
@@ -355,7 +373,7 @@ pub fn spawn_event_worker(app: &AppHandle) {
             let state = app.state::<LocalState>();
             let mut state_changed = false;
             let mut refresh_chats = false;
-            let mut changed_message_chats = HashSet::<String>::new();
+            let mut changed_messages = HashMap::<String, HashSet<String>>::new();
             let mut latest_typing = HashMap::<String, serde_json::Value>::new();
 
             for ev in batch {
@@ -411,7 +429,10 @@ pub fn spawn_event_worker(app: &AppHandle) {
                     }
                     "messages_changed" => {
                         if let Some(chat_id) = ev.get("chat_id").and_then(|v| v.as_str()) {
-                            changed_message_chats.insert(chat_id.to_owned());
+                            let ids = changed_messages.entry(chat_id.to_owned()).or_default();
+                            if let Some(list) = ev.get("ids").and_then(|v| v.as_array()) {
+                                ids.extend(list.iter().filter_map(|v| v.as_str()).map(str::to_owned));
+                            }
                         }
                     }
                     "typing" => {
@@ -432,7 +453,7 @@ pub fn spawn_event_worker(app: &AppHandle) {
                 let _ = app.emit("rooms_updated", summaries);
             }
 
-            if !changed_message_chats.is_empty() {
+            if !changed_messages.is_empty() {
                 let next_seq = state.messages_seq.borrow().wrapping_add(1);
                 let _ = state.messages_seq.send(next_seq);
 
@@ -440,30 +461,53 @@ pub fn spawn_event_worker(app: &AppHandle) {
                     let guard = state.open_room.lock().await;
                     guard
                         .as_ref()
-                        .filter(|o| changed_message_chats.contains(&o.room_id) && !o.anchored)
-                        .map(|o| (o.room_id.clone(), o.limit, o.generation))
+                        .filter(|o| !o.anchored)
+                        .map(|o| (o.room_id.clone(), o.generation))
                 };
 
-                if let Some((room_id, limit, generation)) = open_snapshot
-                    && let Ok(msgs) = query_room_messages(&room_id, None, limit).await
+                if let Some((room_id, generation)) = open_snapshot
+                    && let Some(ids) = changed_messages.remove(&room_id)
+                    && !ids.is_empty()
                 {
-                    let (oldest, latest) = extract_id_bounds(&msgs);
-                    let should_emit = {
-                        let mut guard = state.open_room.lock().await;
-                        if let Some(open) = guard.as_mut()
-                            && open.room_id == room_id
-                            && open.generation == generation
-                        {
-                            open.oldest_raw_id = oldest;
-                            open.latest_raw_id = latest;
-                            true
-                        } else {
-                            false
+                    let ids: Vec<String> = ids.into_iter().collect();
+                    if let Ok(msgs) = query_messages_by_ids(&room_id, &ids).await {
+                        let (_, newest) = extract_id_bounds(&msgs);
+                        let should_emit = {
+                            let mut guard = state.open_room.lock().await;
+                            if let Some(open) = guard.as_mut()
+                                && open.room_id == room_id
+                                && open.generation == generation
+                            {
+                                if let Some(newest) = newest
+                                    && open.latest.as_ref().is_none_or(|(_, ts)| newest.1 >= *ts)
+                                {
+                                    open.latest = Some(newest);
+                                }
+                                true
+                            } else {
+                                false
+                            }
+                        };
+                        if should_emit {
+                            let removed = ids
+                                .iter()
+                                .filter(|id| !msgs.iter().any(|m| &m.id == *id))
+                                .map(|id| match id.strip_prefix("pending:") {
+                                    Some(client_id) => format!("local:{client_id}"),
+                                    None => id.clone(),
+                                })
+                                .collect();
+                            let items = msgs.into_iter().map(map_message).collect();
+                            let _ = app.emit(
+                                "timeline_items",
+                                TimelineUpdateEvent {
+                                    room_id,
+                                    items,
+                                    removed,
+                                    prepend: false,
+                                },
+                            );
                         }
-                    };
-                    if should_emit {
-                        let items = msgs.into_iter().map(map_message).collect();
-                        let _ = app.emit("timeline_items", TimelineUpdateEvent { room_id, items });
                     }
                 }
             }
@@ -521,7 +565,7 @@ mod tests {
         ];
         let (oldest, latest) = extract_id_bounds(&msgs);
         assert_eq!(oldest.as_deref(), Some("41"));
-        assert_eq!(latest.as_deref(), Some("42"));
+        assert_eq!(latest, Some(("42".to_owned(), 0)));
     }
 
     #[test]

@@ -32,7 +32,7 @@ const (
 
 type NetworkSender interface {
 	SendText(chatID, text, replyTo, netID string, mentions []Mention) (realID string, tsMS int64, sortOrder int64, err error)
-	SendMedia(chatID, path, mime, caption string, voice bool, durationMS int64, replyTo, netID string) (realID string, tsMS int64, sortOrder int64, cachedPath string, err error)
+	SendMedia(chatID, path, filename, mime, caption string, voice bool, durationMS int64, replyTo, netID string) (realID string, tsMS int64, sortOrder int64, cachedPath string, meta []byte, err error)
 	React(chatID, msgID, key string) error
 	Edit(chatID, msgID, text string) error
 	Delete(chatID, msgID string) error
@@ -47,11 +47,32 @@ type sendPayload struct {
 	Text       string    `json:"text,omitempty"`
 	ReplyTo    string    `json:"reply_to,omitempty"`
 	Path       string    `json:"path,omitempty"`
+	Filename   string    `json:"filename,omitempty"`
 	Mime       string    `json:"mime,omitempty"`
 	Caption    string    `json:"caption,omitempty"`
 	Voice      bool      `json:"voice,omitempty"`
 	DurationMS int64     `json:"duration_ms,omitempty"`
 	Mentions   []Mention `json:"mentions,omitempty"`
+}
+
+func (pl sendPayload) fileName() string {
+	if pl.Filename != "" {
+		return pl.Filename
+	}
+	return filepath.Base(pl.Path)
+}
+
+func removeUpload(dataDir, path string) {
+	if path != "" && filepath.Dir(filepath.Clean(path)) == filepath.Join(filepath.Dir(dataDir), "upload_tmp") {
+		_ = os.Remove(path)
+	}
+}
+
+func removeUploadPayload(dataDir, payload string) {
+	var pl sendPayload
+	if json.Unmarshal([]byte(payload), &pl) == nil {
+		removeUpload(dataDir, pl.Path)
+	}
 }
 
 type Engine struct {
@@ -297,9 +318,13 @@ func (e *Engine) Command(commandJSON string) error {
 		_, err := e.store.ClearMediaCache()
 		return err
 	case "cancel":
+		stored, found, _ := e.store.GetPendingByClientID(cmd.ChatID, cmd.ClientID)
 		id, err := e.store.CancelPending(cmd.ChatID, cmd.ClientID)
 		if err != nil {
 			return err
+		}
+		if found {
+			removeUploadPayload(e.dataDir, stored.SendPayload)
 		}
 		e.batcher.markMessage(cmd.ChatID, id)
 		e.batcher.markChat(cmd.ChatID)
@@ -416,6 +441,7 @@ func (e *Engine) handleSendMediaCommand(cmd Command) error {
 	pl := sendPayload{
 		Kind:       "media",
 		Path:       cmd.Path,
+		Filename:   cmd.Filename,
 		Mime:       cmd.Mime,
 		Caption:    cmd.Caption,
 		Voice:      cmd.Voice,
@@ -437,7 +463,7 @@ func (e *Engine) handleSendMediaCommand(cmd Command) error {
 			Text:       cmd.Caption,
 			Media: &MediaInfo{
 				Mime:       cmd.Mime,
-				Filename:   filepath.Base(cmd.Path),
+				Filename:   pl.fileName(),
 				Size:       size,
 				DurationMS: cmd.DurationMS,
 			},
@@ -583,12 +609,19 @@ func (e *Engine) launchSend(sender NetworkSender, parsed ParsedChatID, clientID 
 			var realID string
 			var tsMS, sortOrder int64
 			var cachedPath string
+			var meta []byte
 			var sendErr error
 
 			if pl.Kind == "media" {
-				realID, tsMS, sortOrder, cachedPath, sendErr = sender.SendMedia(parsed.Raw, pl.Path, pl.Mime, pl.Caption, pl.Voice, pl.DurationMS, pl.ReplyTo, pl.NetID)
+				realID, tsMS, sortOrder, cachedPath, meta, sendErr = sender.SendMedia(parsed.Raw, pl.Path, pl.fileName(), pl.Mime, pl.Caption, pl.Voice, pl.DurationMS, pl.ReplyTo, pl.NetID)
 			} else {
 				realID, tsMS, sortOrder, sendErr = sender.SendText(parsed.Raw, pl.Text, pl.ReplyTo, pl.NetID, pl.Mentions)
+			}
+
+			if cur, ok, _ := e.store.GetPendingByClientID(parsed.Raw, clientID); ok && cur.ChatID != parsed.Raw {
+				if moved, perr := ParseChatID(cur.ChatID); perr == nil {
+					parsed = moved
+				}
 			}
 
 			if sendErr != nil {
@@ -597,6 +630,7 @@ func (e *Engine) launchSend(sender NetworkSender, parsed ParsedChatID, clientID 
 				}
 				if tgerr.Is(sendErr, "RANDOM_ID_DUPLICATE") {
 					if id, cerr := e.store.CancelPending(parsed.Raw, clientID); cerr == nil {
+						removeUpload(e.dataDir, pl.Path)
 						e.batcher.markMessage(parsed.Raw, id)
 						e.batcher.markChat(parsed.Raw)
 					}
@@ -630,8 +664,12 @@ func (e *Engine) launchSend(sender NetworkSender, parsed ParsedChatID, clientID 
 
 			finalID, perr := e.store.PromotePendingMessage(parsed.Raw, clientID, realID, tsMS, sortOrder)
 			if perr == nil {
+				removeUpload(e.dataDir, pl.Path)
 				if cachedPath != "" {
 					_ = e.store.SaveMessageMediaCache(parsed.Raw, finalID, false, cachedPath, pl.Mime)
+				}
+				if len(meta) > 0 {
+					_ = e.store.UpdateMessageMediaMeta(parsed.Raw, finalID, meta)
 				}
 				e.batcher.markMessage(parsed.Raw, finalID)
 				e.batcher.markChat(parsed.Raw)

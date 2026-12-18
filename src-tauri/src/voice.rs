@@ -26,7 +26,7 @@ const OPUS_VOICE_BITRATE: i32 = 32_000;
 
 pub struct EncodedVoiceNote {
     pub bytes: Vec<u8>,
-    pub mime_type: mime::Mime,
+    pub mime_type: &'static str,
     #[cfg_attr(not(test), allow(dead_code))]
     pub filename: String,
     pub duration_ms: u64,
@@ -289,9 +289,6 @@ pub fn encode_voice_file(path: &Path, fallback_duration_ms: u64) -> Result<Encod
     let waveform = extract_waveform(&mono, 48);
     let pcm_48k = resample_mono(&mono, src_rate, TARGET_SAMPLE_RATE);
     let bytes = encode_ogg_opus(&pcm_48k, src_rate)?;
-    let mime_type: mime::Mime = VOICE_MIME_STR
-        .parse()
-        .map_err(|e| format!("invalid voice mime type: {e}"))?;
     let ts = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -299,7 +296,7 @@ pub fn encode_voice_file(path: &Path, fallback_duration_ms: u64) -> Result<Encod
 
     Ok(EncodedVoiceNote {
         bytes,
-        mime_type,
+        mime_type: VOICE_MIME_STR,
         filename: format!("voice-{ts}.ogg"),
         duration_ms,
         waveform,
@@ -361,7 +358,7 @@ mod tests {
         let encoded = encode_voice_file(&tmp_wav, 0).expect("encode wav to ogg opus");
         let _ = std::fs::remove_file(&tmp_wav);
 
-        assert_eq!(encoded.mime_type.as_ref(), VOICE_MIME_STR);
+        assert_eq!(encoded.mime_type, VOICE_MIME_STR);
         assert!(encoded.filename.ends_with(".ogg"));
         assert!((950..=1050).contains(&encoded.duration_ms));
         assert!(encoded.bytes.starts_with(b"OggS"));

@@ -17,7 +17,7 @@ use tauri_plugin_autostart::ManagerExt;
 
 use crate::{
     dto::{
-        ChatMember, Folder, MentionInput, Network, RoomCapabilities, RoomSummary, SearchResponse,
+        ChatMember, Folder, MentionInput, Network, RoomSummary, SearchResponse,
         Session, TimelineItem, TimelineUpdateEvent,
     },
     engine as core_engine,
@@ -171,9 +171,8 @@ pub async fn open_room(
         let mut guard = state.open_room.lock().await;
         *guard = Some(OpenRoomState {
             room_id: room_id.clone(),
-            limit: initial_limit,
             oldest_raw_id: None,
-            latest_raw_id: None,
+            latest: None,
             anchored: false,
             generation,
         });
@@ -189,7 +188,7 @@ pub async fn open_room(
             && open.generation == generation
         {
             open.oldest_raw_id = oldest;
-            open.latest_raw_id = latest;
+            open.latest = latest;
         }
     }
 
@@ -214,9 +213,8 @@ pub async fn open_room_around(
         let mut guard = state.open_room.lock().await;
         *guard = Some(OpenRoomState {
             room_id: room_id.clone(),
-            limit: initial_limit,
             oldest_raw_id: None,
-            latest_raw_id: None,
+            latest: None,
             anchored: true,
             generation,
         });
@@ -248,69 +246,23 @@ pub async fn peek_room(room_id: String, limit: Option<u16>) -> Result<Vec<Timeli
     Ok(msgs.into_iter().map(map_message).collect())
 }
 
-#[tauri::command]
-pub async fn open_thread(
-    room_id: String,
-    root_event_id: String,
-    limit: Option<u16>,
-) -> Result<Vec<TimelineItem>, String> {
-    let _ = (room_id, root_event_id, limit);
-    Ok(Vec::new())
-}
-
-#[tauri::command]
-pub async fn close_thread() -> Result<(), String> {
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn paginate_thread_back(
-    room_id: String,
-    root_event_id: String,
-) -> Result<bool, String> {
-    let _ = (room_id, root_event_id);
-    Ok(true)
-}
-
-#[tauri::command]
-pub async fn send_thread_text(
-    room_id: String,
-    root_event_id: String,
-    body: String,
-) -> Result<(), String> {
-    let _ = (room_id, root_event_id, body);
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn get_room_capabilities(room_id: String) -> Result<RoomCapabilities, String> {
-    let _ = room_id;
-    Ok(RoomCapabilities {
-        can_send_messages: true,
-        can_send_voice: true,
-        voice_unsupported_reason: None,
-        max_voice_duration_secs: None,
-    })
-}
-
-async fn emit_room_window(
+async fn emit_older_page(
     app: &AppHandle,
     state: &LocalState,
     room_id: &str,
     generation: u64,
-    limit: usize,
-) -> Result<(), String> {
-    let msgs = query_room_messages(room_id, None, limit).await?;
-    let (oldest, latest) = extract_id_bounds(&msgs);
+    msgs: Vec<EngineMessage>,
+) {
+    let (oldest, _) = extract_id_bounds(&msgs);
     let should_emit = {
         let mut guard = state.open_room.lock().await;
         if let Some(open) = guard.as_mut()
             && open.room_id == room_id
             && open.generation == generation
         {
-            open.limit = limit;
-            open.oldest_raw_id = oldest;
-            open.latest_raw_id = latest;
+            if oldest.is_some() {
+                open.oldest_raw_id = oldest;
+            }
             true
         } else {
             false
@@ -323,10 +275,11 @@ async fn emit_room_window(
             TimelineUpdateEvent {
                 room_id: room_id.to_owned(),
                 items,
+                removed: Vec::new(),
+                prepend: true,
             },
         );
     }
-    Ok(())
 }
 
 #[tauri::command]
@@ -335,15 +288,12 @@ pub async fn paginate_back(
     state: State<'_, LocalState>,
     room_id: String,
 ) -> Result<bool, String> {
-    let (oldest_raw_id, current_limit, generation, anchored) = {
+    let (oldest_raw_id, generation, anchored) = {
         let guard = state.open_room.lock().await;
         match guard.as_ref() {
-            Some(open) if open.room_id == room_id => (
-                open.oldest_raw_id.clone(),
-                open.limit,
-                open.generation,
-                open.anchored,
-            ),
+            Some(open) if open.room_id == room_id => {
+                (open.oldest_raw_id.clone(), open.generation, open.anchored)
+            }
             _ => return Err("room timeline is not open".to_owned()),
         }
     };
@@ -353,8 +303,7 @@ pub async fn paginate_back(
 
     let older = query_room_messages(&room_id, oldest_raw_id.as_deref(), 40).await?;
     if !older.is_empty() {
-        let new_limit = current_limit + older.len().max(40);
-        emit_room_window(&app, &state, &room_id, generation, new_limit).await?;
+        emit_older_page(&app, &state, &room_id, generation, older).await;
         return Ok(false);
     }
 
@@ -365,16 +314,6 @@ pub async fn paginate_back(
     });
     if let Some(ref bid) = oldest_raw_id {
         cmd["before_id"] = json!(bid);
-    }
-
-    {
-        let mut guard = state.open_room.lock().await;
-        if let Some(open) = guard.as_mut()
-            && open.room_id == room_id
-            && open.generation == generation
-        {
-            open.limit = current_limit + 40;
-        }
     }
 
     core_engine::command_async(cmd).await?;
@@ -394,16 +333,14 @@ pub async fn paginate_back(
         }
         let check = query_room_messages(&room_id, oldest_raw_id.as_deref(), 40).await?;
         if !check.is_empty() {
-            let new_limit = current_limit + check.len().max(40);
-            emit_room_window(&app, &state, &room_id, generation, new_limit).await?;
+            emit_older_page(&app, &state, &room_id, generation, check).await;
             return Ok(false);
         }
     }
 
     let after_wait = query_room_messages(&room_id, oldest_raw_id.as_deref(), 40).await?;
     if !after_wait.is_empty() {
-        let new_limit = current_limit + after_wait.len().max(40);
-        emit_room_window(&app, &state, &room_id, generation, new_limit).await?;
+        emit_older_page(&app, &state, &room_id, generation, after_wait).await;
         Ok(false)
     } else {
         Ok(true)
@@ -544,11 +481,7 @@ async fn query_media_file(
 pub async fn fetch_media(
     source: String,
     mode: Option<String>,
-    width: Option<u32>,
-    height: Option<u32>,
-    crop: Option<bool>,
 ) -> Result<Response, String> {
-    let _ = (width, height, crop);
     let bytes = match decode_media_source(&source)? {
         MediaSourceTarget::Avatar { chat_id } => {
             query_media_file(json!({
@@ -691,6 +624,7 @@ pub async fn send_media(
         "cmd": "send_media",
         "chat_id": room_id,
         "path": file_path.to_string_lossy(),
+        "filename": filename,
         "mime": mime_raw,
         "client_id": client_id,
     });
@@ -806,7 +740,7 @@ pub async fn send_voice_note(
         "cmd": "send_media",
         "chat_id": room_id,
         "path": ogg_path.to_string_lossy(),
-        "mime": encoded.mime_type.as_ref(),
+        "mime": encoded.mime_type,
         "voice": true,
         "duration_ms": encoded.duration_ms,
         "client_id": client_id,
@@ -825,7 +759,7 @@ pub async fn mark_read(state: State<'_, LocalState>, room_id: String) -> Result<
         guard
             .as_ref()
             .filter(|o| o.room_id == room_id)
-            .and_then(|o| o.latest_raw_id.clone())
+            .and_then(|o| o.latest.as_ref().map(|(id, _)| id.clone()))
     };
 
     let msg_id = match cached_id {
@@ -929,9 +863,7 @@ pub async fn search_messages(
     state: State<'_, LocalState>,
     query: String,
     network: Option<Network>,
-    next_batch: Option<String>,
 ) -> Result<SearchResponse, String> {
-    let _ = next_batch;
     let trimmed = query.trim();
     if trimmed.is_empty() {
         return Ok(SearchResponse {
@@ -940,12 +872,15 @@ pub async fn search_messages(
         });
     }
 
-    let data = core_engine::query_async(json!({
+    let mut payload = json!({
         "q": "search",
         "text": trimmed,
         "limit": 50,
-    }))
-    .await?;
+    });
+    if let Some(target) = network {
+        payload["network"] = json!(target);
+    }
+    let data = core_engine::query_async(payload).await?;
 
     let raw_hits: Vec<EngineSearchHit> = if data.is_null() {
         Vec::new()
@@ -967,17 +902,6 @@ pub async fn search_messages(
         hits,
         next_batch: None,
     })
-}
-
-#[tauri::command]
-pub async fn telegram_channel_opt_in(target: String) -> Result<String, String> {
-    let _ = target;
-    Ok("Telegram channels sync automatically.".to_owned())
-}
-
-#[tauri::command]
-pub async fn telegram_sync_chats() -> Result<String, String> {
-    Ok("Telegram chats sync automatically.".to_owned())
 }
 
 #[tauri::command]

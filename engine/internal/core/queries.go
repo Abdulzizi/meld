@@ -249,6 +249,17 @@ func (e *Engine) Query(queryJSON string) (res string) {
 		}
 		return encodeQueryOK(msgs)
 
+	case "messages_by_ids":
+		parsed, err := ParseChatID(q.ChatID)
+		if err != nil {
+			return encodeQueryError(err.Error())
+		}
+		msgs, err := e.store.GetMessagesByIDs(parsed.Raw, q.IDs)
+		if err != nil {
+			return encodeQueryError(err.Error())
+		}
+		return encodeQueryOK(msgs)
+
 	case "message":
 		parsed, err := ParseChatID(q.ChatID)
 		if err != nil {
@@ -295,7 +306,7 @@ func (e *Engine) Query(queryJSON string) (res string) {
 		return encodeQueryOK(msgs)
 
 	case "search":
-		hits, err := e.store.SearchMessages(q.Text, q.Limit)
+		hits, err := e.store.SearchMessages(q.Text, q.Network, q.Limit)
 		if err != nil {
 			return encodeQueryError(err.Error())
 		}
@@ -372,12 +383,12 @@ func (e *Engine) queryMedia(parsed ParsedChatID, msgID string, thumbnail bool) (
 			if werr != nil {
 				return "", "", werr
 			}
-			return w.downloadMedia(parsed.Raw, msgID, thumbnail)
+			return w.downloadMedia(parsed.Raw, msgID, stored, thumbnail)
 		case NetworkTelegram:
 			if e.tg == nil {
 				return "", "", errors.New("telegram not initialized")
 			}
-			return e.tg.downloadMedia(parsed.Raw, msgID, thumbnail)
+			return e.tg.downloadMedia(parsed.Raw, msgID, stored, thumbnail)
 		default:
 			return "", "", fmt.Errorf("unsupported network %s", parsed.Network)
 		}

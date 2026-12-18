@@ -800,23 +800,23 @@ func (t *tgManager) SendText(chatID, text, replyTo, netID string, mentions []Men
 	return strconv.Itoa(msgID), tsMS, int64(msgID), nil
 }
 
-func (t *tgManager) SendMedia(chatID, path, mime, caption string, voice bool, durationMS int64, replyTo, netID string) (string, int64, int64, string, error) {
+func (t *tgManager) SendMedia(chatID, path, filename, mime, caption string, voice bool, durationMS int64, replyTo, netID string) (string, int64, int64, string, []byte, error) {
 	cli, _, err := t.connectedClient()
 	if err != nil {
-		return "", 0, 0, "", err
+		return "", 0, 0, "", nil, err
 	}
 	peer, _, err := t.resolveInputPeer(chatID)
 	if err != nil {
-		return "", 0, 0, "", err
+		return "", 0, 0, "", nil, err
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return "", 0, 0, "", err
+		return "", 0, 0, "", nil, err
 	}
 	up := uploader.NewUploader(cli.API())
-	inputFile, err := up.FromBytes(t.ctx, filepath.Base(path), data)
+	inputFile, err := up.FromBytes(t.ctx, filename, data)
 	if err != nil {
-		return "", 0, 0, "", err
+		return "", 0, 0, "", nil, err
 	}
 
 	var inputMedia tg.InputMediaClass
@@ -850,7 +850,7 @@ func (t *tgManager) SendMedia(chatID, path, mime, caption string, voice bool, du
 					Duration:          float64(durationMS) / 1000.0,
 					SupportsStreaming: true,
 				},
-				&tg.DocumentAttributeFilename{FileName: filepath.Base(path)},
+				&tg.DocumentAttributeFilename{FileName: filename},
 			},
 		}
 	case strings.HasPrefix(mime, "audio/"):
@@ -861,7 +861,7 @@ func (t *tgManager) SendMedia(chatID, path, mime, caption string, voice bool, du
 				&tg.DocumentAttributeAudio{
 					Duration: durSec,
 				},
-				&tg.DocumentAttributeFilename{FileName: filepath.Base(path)},
+				&tg.DocumentAttributeFilename{FileName: filename},
 			},
 		}
 	default:
@@ -869,7 +869,7 @@ func (t *tgManager) SendMedia(chatID, path, mime, caption string, voice bool, du
 			File:     inputFile,
 			MimeType: effectiveMime,
 			Attributes: []tg.DocumentAttributeClass{
-				&tg.DocumentAttributeFilename{FileName: filepath.Base(path)},
+				&tg.DocumentAttributeFilename{FileName: filename},
 			},
 		}
 	}
@@ -888,7 +888,7 @@ func (t *tgManager) SendMedia(chatID, path, mime, caption string, voice bool, du
 	}
 	res, err := cli.API().MessagesSendMedia(t.ctx, req)
 	if err != nil {
-		return "", 0, 0, "", err
+		return "", 0, 0, "", nil, err
 	}
 	msgID, tsMS := extractSentUpdateInfo(res, rnd)
 	if msgID == 0 {
@@ -899,7 +899,7 @@ func (t *tgManager) SendMedia(chatID, path, mime, caption string, voice bool, du
 	}
 	realID := strconv.Itoa(msgID)
 	cachedPath, _ := writeMediaCache(t.dataDir, chatID, realID, false, effectiveMime, data)
-	return realID, tsMS, int64(msgID), cachedPath, nil
+	return realID, tsMS, int64(msgID), cachedPath, nil, nil
 }
 
 func telegramSendID(netID string, cli *telegram.Client) int64 {
@@ -1766,24 +1766,7 @@ func extractTGMessageContent(m *tg.Message) (kind, text string, media *MediaInfo
 	}
 }
 
-func (t *tgManager) downloadMedia(chatID, msgID string, thumbnail bool) (string, string, error) {
-	stored, ok, err := t.store.GetMessageMediaMeta(chatID, msgID)
-	if err != nil {
-		return "", "", err
-	}
-	if !ok {
-		return "", "", errors.New("message not found")
-	}
-	if thumbnail && stored.ThumbPath != "" {
-		if _, serr := os.Stat(stored.ThumbPath); serr == nil {
-			return stored.ThumbPath, stored.ThumbMime, nil
-		}
-	}
-	if !thumbnail && stored.MediaPath != "" {
-		if _, serr := os.Stat(stored.MediaPath); serr == nil {
-			return stored.MediaPath, stored.MediaMime, nil
-		}
-	}
+func (t *tgManager) downloadMedia(chatID, msgID string, stored StoredMediaMeta, thumbnail bool) (string, string, error) {
 	if len(stored.MediaMeta) == 0 {
 		return "", "", errors.New("message has no downloadable media")
 	}

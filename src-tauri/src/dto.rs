@@ -5,7 +5,6 @@ use serde::{Deserialize, Serialize};
 pub enum Network {
     Whatsapp,
     Telegram,
-    Discord,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -35,16 +34,6 @@ pub struct RoomSummary {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RoomCapabilities {
-    pub can_send_messages: bool,
-    pub can_send_voice: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub voice_unsupported_reason: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub max_voice_duration_secs: Option<u32>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SearchHit {
     pub room_id: String,
     pub room_name: String,
@@ -57,8 +46,6 @@ pub struct SearchHit {
     pub sender_name: Option<String>,
     pub ts: i64,
     pub preview: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub rank: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -156,15 +143,6 @@ pub struct MediaAttachment {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ThreadSummaryDto {
-    pub reply_count: u32,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub latest_preview: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub latest_sender_name: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TimelineItem {
     pub event_id: String,
     pub sender: String,
@@ -179,8 +157,6 @@ pub struct TimelineItem {
     pub media: Option<MediaAttachment>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reply_to: Option<ReplyTo>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub thread_summary: Option<ThreadSummaryDto>,
     pub reactions: Vec<ReactionGroup>,
     pub read_by: Vec<ReadReceipt>,
     pub edited: bool,
@@ -196,6 +172,8 @@ pub struct TimelineItem {
 pub struct TimelineUpdateEvent {
     pub room_id: String,
     pub items: Vec<TimelineItem>,
+    pub removed: Vec<String>,
+    pub prepend: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

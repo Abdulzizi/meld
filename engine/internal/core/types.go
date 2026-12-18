@@ -120,13 +120,15 @@ type TypingUser struct {
 }
 
 type Query struct {
-	Q         string `json:"q"`
-	ChatID    string `json:"chat_id,omitempty"`
-	ID        string `json:"id,omitempty"`
-	BeforeID  string `json:"before_id,omitempty"`
-	Limit     int    `json:"limit,omitempty"`
-	Text      string `json:"text,omitempty"`
-	Thumbnail bool   `json:"thumbnail,omitempty"`
+	Q         string   `json:"q"`
+	ChatID    string   `json:"chat_id,omitempty"`
+	ID        string   `json:"id,omitempty"`
+	BeforeID  string   `json:"before_id,omitempty"`
+	Limit     int      `json:"limit,omitempty"`
+	Text      string   `json:"text,omitempty"`
+	Network   string   `json:"network,omitempty"`
+	IDs       []string `json:"ids,omitempty"`
+	Thumbnail bool     `json:"thumbnail,omitempty"`
 }
 
 type QueryResponse struct {
@@ -149,6 +151,7 @@ type Command struct {
 	ReplyTo    string `json:"reply_to,omitempty"`
 	ClientID   string `json:"client_id,omitempty"`
 	Path       string `json:"path,omitempty"`
+	Filename   string `json:"filename,omitempty"`
 	Mime       string `json:"mime,omitempty"`
 	Caption    string `json:"caption,omitempty"`
 	Voice      bool   `json:"voice,omitempty"`

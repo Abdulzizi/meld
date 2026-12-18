@@ -7,7 +7,7 @@ type EventCallback = extern "C" fn(*const c_char);
 
 unsafe extern "C" {
     fn meld_engine_start(config_json: *const c_char, cb: EventCallback) -> c_int;
-    fn meld_engine_command(command_json: *const c_char) -> c_int;
+    fn meld_engine_command(command_json: *const c_char) -> *mut c_char;
     fn meld_engine_query(query_json: *const c_char) -> *mut c_char;
     fn meld_engine_free(p: *mut c_char);
     fn meld_engine_last_error() -> *mut c_char;
@@ -84,16 +84,19 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
 pub fn command(cmd: serde_json::Value) -> Result<(), String> {
     let json = serde_json::to_string(&cmd).map_err(|e| e.to_string())?;
     let c_cmd = CString::new(json).map_err(|e| e.to_string())?;
-    let rc = unsafe { meld_engine_command(c_cmd.as_ptr()) };
-    if rc == 0 {
-        Ok(())
-    } else {
-        Err(format!("meld_engine_command failed with code {rc}"))
+    let ptr = unsafe { meld_engine_command(c_cmd.as_ptr()) };
+    if ptr.is_null() {
+        return Ok(());
     }
+    let guard = EnginePtr(ptr);
+    Err(unsafe { CStr::from_ptr(guard.0) }
+        .to_string_lossy()
+        .into_owned())
 }
 
-pub async fn command_async(cmd: serde_json::Value) -> Result<(), String> {
-    tokio::task::spawn_blocking(move || command(cmd))
+#[tauri::command]
+pub async fn command_async(command: serde_json::Value) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || self::command(command))
         .await
         .map_err(|e| format!("engine command task failed: {e}"))?
 }

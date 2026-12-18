@@ -143,8 +143,6 @@ pub fn network_from_chat(network: &str, chat_id: &str) -> Network {
         Network::Whatsapp
     } else if network.eq_ignore_ascii_case("telegram") || chat_id.starts_with("tg:") {
         Network::Telegram
-    } else if network.eq_ignore_ascii_case("discord") || chat_id.starts_with("dc:") {
-        Network::Discord
     } else {
         Network::Whatsapp
     }
@@ -404,7 +402,6 @@ pub fn map_message(msg: EngineMessage) -> TimelineItem {
         body,
         media,
         reply_to,
-        thread_summary: None,
         reactions,
         read_by,
         edited: !is_deleted && msg.edited,
@@ -458,7 +455,6 @@ pub fn map_search_hit(hit: EngineSearchHit, has_avatar: Option<bool>) -> SearchH
         sender_name: non_empty(hit.message.sender_name),
         ts: hit.message.ts,
         preview,
-        rank: None,
     }
 }
 

@@ -200,7 +200,7 @@ func TestStoreChatsMessagesPaginationAndSearch(t *testing.T) {
 		t.Fatalf("expected [m1], got %+v", page3)
 	}
 
-	hits, err := st.SearchMessages("alpha", 10)
+	hits, err := st.SearchMessages("alpha", "", 10)
 	if err != nil {
 		t.Fatalf("SearchMessages alpha: %v", err)
 	}
@@ -208,7 +208,7 @@ func TestStoreChatsMessagesPaginationAndSearch(t *testing.T) {
 		t.Fatalf("expected 5 hits newest first, got %+v", hits)
 	}
 
-	specialHits, err := st.SearchMessages("hello-world", 10)
+	specialHits, err := st.SearchMessages("hello-world", "", 10)
 	if err != nil {
 		t.Fatalf("SearchMessages special: %v", err)
 	}
@@ -216,14 +216,30 @@ func TestStoreChatsMessagesPaginationAndSearch(t *testing.T) {
 		t.Fatalf("expected 1 special hit, got %+v", specialHits)
 	}
 
-	if _, err := st.SearchMessages("--- !!!", 10); err != nil {
+	waHits, err := st.SearchMessages("alpha", NetworkWhatsApp, 2)
+	if err != nil || len(waHits) != 2 || waHits[0].Message.ID != "m5" {
+		t.Fatalf("expected 2 whatsapp hits, got %+v (err=%v)", waHits, err)
+	}
+	if tgHits, err := st.SearchMessages("alpha", NetworkTelegram, 10); err != nil || len(tgHits) != 0 {
+		t.Fatalf("expected no telegram alpha hits, got %+v (err=%v)", tgHits, err)
+	}
+	if tgHits, err := st.SearchMessages("hello-world", NetworkTelegram, 10); err != nil || len(tgHits) != 1 {
+		t.Fatalf("expected 1 telegram special hit, got %+v (err=%v)", tgHits, err)
+	}
+
+	byIDs, err := st.GetMessagesByIDs("wa:111@s.whatsapp.net", []string{"m4", "missing", "m2"})
+	if err != nil || len(byIDs) != 2 || byIDs[0].ID != "m2" || byIDs[1].ID != "m4" {
+		t.Fatalf("expected [m2 m4] by ids, got %+v (err=%v)", byIDs, err)
+	}
+
+	if _, err := st.SearchMessages("--- !!!", "", 10); err != nil {
 		t.Fatalf("punctuation search should not fail: %v", err)
 	}
 
 	if changed, err := st.EditMessage("wa:111@s.whatsapp.net", "m5", "updated omega text"); err != nil || !changed {
 		t.Fatalf("EditMessage: changed=%v err=%v", changed, err)
 	}
-	omegaHits, err := st.SearchMessages("omega", 10)
+	omegaHits, err := st.SearchMessages("omega", "", 10)
 	if err != nil || len(omegaHits) != 1 || !omegaHits[0].Message.Edited {
 		t.Fatalf("expected edited message in search, got %+v (err=%v)", omegaHits, err)
 	}
@@ -242,7 +258,7 @@ func TestStoreChatsMessagesPaginationAndSearch(t *testing.T) {
 	if changed, err := st.DeleteMessage("wa:111@s.whatsapp.net", "m5"); err != nil || !changed {
 		t.Fatalf("DeleteMessage: changed=%v err=%v", changed, err)
 	}
-	omegaAfterDel, err := st.SearchMessages("omega", 10)
+	omegaAfterDel, err := st.SearchMessages("omega", "", 10)
 	if err != nil || len(omegaAfterDel) != 0 {
 		t.Fatalf("deleted message should leave FTS index, got %+v (err=%v)", omegaAfterDel, err)
 	}
@@ -543,7 +559,7 @@ func TestStoreMigratesLegacyWhatsAppIDs(t *testing.T) {
 	).Scan(&legacyFTS); err != nil || legacyFTS != 0 {
 		t.Fatalf("legacy fts rows = %d (err=%v)", legacyFTS, err)
 	}
-	hits, err := st.SearchMessages("alpha", 10)
+	hits, err := st.SearchMessages("alpha", "", 10)
 	if err != nil || len(hits) != 1 || hits[0].ChatID != personID {
 		t.Fatalf("fts search after migration = %+v (err=%v)", hits, err)
 	}

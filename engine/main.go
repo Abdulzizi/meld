@@ -85,9 +85,14 @@ func meld_engine_start(configJSON *C.char, cb C.meld_event_cb) C.int {
 }
 
 //export meld_engine_command
-func meld_engine_command(commandJSON *C.char) C.int {
+func meld_engine_command(commandJSON *C.char) (res *C.char) {
+	defer func() {
+		if r := recover(); r != nil {
+			res = C.CString(fmt.Sprintf("panic: %v", r))
+		}
+	}()
 	if commandJSON == nil {
-		return 1
+		return C.CString("command_json is null")
 	}
 	cmdStr := C.GoString(commandJSON)
 
@@ -95,12 +100,12 @@ func meld_engine_command(commandJSON *C.char) C.int {
 	eng := activeEngine
 	engineMu.Unlock()
 	if eng == nil {
-		return 1
+		return C.CString("engine is not started")
 	}
 	if err := eng.Command(cmdStr); err != nil {
-		return 1
+		return C.CString(err.Error())
 	}
-	return 0
+	return nil
 }
 
 func cQueryError(msg string) *C.char {
