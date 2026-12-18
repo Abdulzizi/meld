@@ -2,23 +2,18 @@ import { computed, ref } from "vue";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import {
   cancelSend as ipcCancelSend,
-  closeThread as ipcCloseThread,
   deleteMessage as ipcDeleteMessage,
   editMessage as ipcEditMessage,
   getFolders,
-  getRoomCapabilities,
   logout,
   markRead,
   onRoomsUpdated,
   onSyncState,
-  onThreadItems,
   onTimelineItems,
   onTypingUpdate,
   openRoom,
   openRoomAround,
-  openThread as ipcOpenThread,
   paginateBack,
-  paginateThreadBack as ipcPaginateThreadBack,
   restoreSession,
   retrySend as ipcRetrySend,
   roomsSnapshot,
@@ -26,7 +21,6 @@ import {
   sendMedia as ipcSendMedia,
   sendReaction,
   sendText,
-  sendThreadText as ipcSendThreadText,
   sendVoiceNote as ipcSendVoiceNote,
   setRoomArchived,
   setRoomMuted,
@@ -36,12 +30,12 @@ import {
   setTyping as ipcSetTyping,
   type Folder,
   type MentionRange,
-  type RoomCapabilities,
   type RoomSummary,
   type Session,
   type StartupFailure,
   type SyncStateEvent,
   type TimelineItem,
+  type TimelineUpdateEvent,
   type TypingUser,
 } from "../lib/ipc";
 import {
@@ -49,15 +43,12 @@ import {
   inferMimeFromFile,
   MAX_UPLOAD_BYTES,
   readAudioDuration,
-  readImageDimensions,
   readVideoMetadata,
 } from "../lib/media";
-import { isRemoteTimelineItem } from "../lib/format";
 import { showToast, warnQuiet } from "../lib/toast";
 
 const TIMELINE_CACHE_LIMIT = 15;
 const timelineCache = new Map<string, TimelineItem[]>();
-const capabilitiesCache = new Map<string, RoomCapabilities>();
 
 function touchTimelineCache(roomId: string, items: TimelineItem[]): void {
   if (timelineCache.has(roomId)) {
@@ -71,16 +62,31 @@ function touchTimelineCache(roomId: string, items: TimelineItem[]): void {
   }
 }
 
-function setCapabilitiesCache(roomId: string, caps: RoomCapabilities): void {
-  if (capabilitiesCache.has(roomId)) {
-    capabilitiesCache.delete(roomId);
+function mergeTimeline(base: TimelineItem[], update: TimelineUpdateEvent): TimelineItem[] {
+  if (update.prepend) {
+    const seen = new Set(base.map((item) => item.event_id));
+    return [...update.items.filter((item) => !seen.has(item.event_id)), ...base];
   }
-  capabilitiesCache.set(roomId, caps);
-  while (capabilitiesCache.size > 60) {
-    const oldest = capabilitiesCache.keys().next().value;
-    if (!oldest) break;
-    capabilitiesCache.delete(oldest);
+  const removed = new Set(update.removed);
+  let next = base.filter((item) => !removed.has(item.event_id));
+  for (const item of update.items) {
+    const same = (cur: TimelineItem) =>
+      cur.event_id === item.event_id ||
+      (!!item.local_echo_id && cur.local_echo_id === item.local_echo_id);
+    const at = next.findIndex(same);
+    const rest = next.filter((cur) => !same(cur));
+    if (at >= 0 && next[at].ts === item.ts) {
+      rest.splice(at, 0, item);
+    } else if (at >= 0 || rest.length === 0 || item.ts >= rest[0].ts) {
+      let pos = rest.length;
+      while (pos > 0 && rest[pos - 1].ts > item.ts) {
+        pos--;
+      }
+      rest.splice(pos, 0, item);
+    }
+    next = rest;
   }
+  return next;
 }
 
 const session = ref<Session | null>(null);
@@ -94,8 +100,6 @@ const submitting = ref(false);
 const error = ref<string | null>(null);
 
 const selectedRoomId = ref<string | null>(null);
-const roomCapabilities = ref<RoomCapabilities | null>(null);
-const capabilitiesLoading = ref(false);
 const timelineItems = ref<TimelineItem[]>([]);
 const typingUsers = ref<TypingUser[]>([]);
 const timelineLoading = ref(false);
@@ -103,12 +107,6 @@ const paginating = ref(false);
 const reachedStart = ref(false);
 const sending = ref(false);
 
-const activeThreadRoot = ref<TimelineItem | null>(null);
-const threadItems = ref<TimelineItem[]>([]);
-const threadLoading = ref(false);
-const threadPaginating = ref(false);
-const threadReachedStart = ref(false);
-const threadSending = ref(false);
 const highlightEventId = ref<string | null>(null);
 
 const selectedRoom = computed(() => {
@@ -217,7 +215,6 @@ function bootstrap(): () => void {
         unlistenRooms,
         unlistenSync,
         unlistenTimeline,
-        unlistenThread,
         unlistenTyping,
       ] = await Promise.all([
         onRoomsUpdated((next) => {
@@ -227,7 +224,6 @@ function bootstrap(): () => void {
             for (const roomId of [...timelineCache.keys()]) {
               if (!ids.has(roomId)) {
                 timelineCache.delete(roomId);
-                capabilitiesCache.delete(roomId);
               }
             }
             if (selectedRoomId.value && !ids.has(selectedRoomId.value)) {
@@ -241,18 +237,15 @@ function bootstrap(): () => void {
           }
         }),
         onTimelineItems((update) => {
-          touchTimelineCache(update.room_id, update.items);
-          if (active && update.room_id === selectedRoomId.value) {
-            timelineItems.value = update.items;
+          const selected = update.room_id === selectedRoomId.value;
+          const base = selected ? timelineItems.value : timelineCache.get(update.room_id);
+          if (!base) {
+            return;
           }
-        }),
-        onThreadItems((update) => {
-          if (
-            active &&
-            update.room_id === selectedRoomId.value &&
-            update.root_event_id === activeThreadRoot.value?.event_id
-          ) {
-            threadItems.value = update.items;
+          const next = mergeTimeline(base, update);
+          touchTimelineCache(update.room_id, next);
+          if (active && selected) {
+            timelineItems.value = next;
           }
         }),
         onTypingUpdate((update) => {
@@ -266,7 +259,6 @@ function bootstrap(): () => void {
         unlistenRooms();
         unlistenSync();
         unlistenTimeline();
-        unlistenThread();
         unlistenTyping();
         return;
       }
@@ -274,7 +266,6 @@ function bootstrap(): () => void {
         unlistenRooms,
         unlistenSync,
         unlistenTimeline,
-        unlistenThread,
         unlistenTyping,
       );
 
@@ -345,18 +336,10 @@ async function completeOnboarding(): Promise<boolean> {
 function resetSessionState(): void {
   clearMediaCache();
   timelineCache.clear();
-  capabilitiesCache.clear();
   session.value = null;
   rooms.value = [];
   folders.value = [];
   selectedRoomId.value = null;
-  roomCapabilities.value = null;
-  capabilitiesLoading.value = false;
-  activeThreadRoot.value = null;
-  threadItems.value = [];
-  threadLoading.value = false;
-  threadPaginating.value = false;
-  threadReachedStart.value = false;
   highlightEventId.value = null;
   timelineItems.value = [];
   typingUsers.value = [];
@@ -389,14 +372,6 @@ async function selectRoom(
   }
   selectedRoomId.value = roomId;
   searchAnchor.value = targetEventId ? { roomId, eventId: targetEventId } : null;
-  const cachedCaps = capabilitiesCache.get(roomId) ?? null;
-  roomCapabilities.value = cachedCaps;
-  capabilitiesLoading.value = cachedCaps === null;
-  activeThreadRoot.value = null;
-  threadItems.value = [];
-  threadLoading.value = false;
-  threadPaginating.value = false;
-  threadReachedStart.value = false;
   highlightEventId.value = null;
   const cachedItems = timelineCache.get(roomId);
   timelineItems.value = cachedItems ? [...cachedItems] : [];
@@ -404,20 +379,6 @@ async function selectRoom(
   timelineLoading.value = !cachedItems || cachedItems.length === 0;
   reachedStart.value = false;
   error.value = null;
-
-  void getRoomCapabilities(roomId)
-    .then((caps) => {
-      setCapabilitiesCache(roomId, caps);
-      if (selectedRoomId.value === roomId) {
-        roomCapabilities.value = caps;
-      }
-    })
-    .catch(warnQuiet("room capabilities"))
-    .finally(() => {
-      if (selectedRoomId.value === roomId) {
-        capabilitiesLoading.value = false;
-      }
-    });
 
   try {
     const items = targetEventId
@@ -459,103 +420,13 @@ function clearHighlightEvent(): void {
 
 function clearSelectedRoom(): void {
   selectedRoomId.value = null;
-  roomCapabilities.value = null;
-  capabilitiesLoading.value = false;
-  activeThreadRoot.value = null;
-  threadItems.value = [];
-  threadLoading.value = false;
-  threadPaginating.value = false;
-  threadReachedStart.value = false;
   highlightEventId.value = null;
   searchAnchor.value = null;
-  void ipcCloseThread().catch(warnQuiet("close thread"));
   timelineItems.value = [];
   typingUsers.value = [];
   timelineLoading.value = false;
   paginating.value = false;
   reachedStart.value = false;
-}
-
-async function openThreadDrawer(rootItem: TimelineItem): Promise<void> {
-  const roomId = selectedRoomId.value;
-  if (!roomId || !isRemoteTimelineItem(rootItem)) {
-    return;
-  }
-  activeThreadRoot.value = rootItem;
-  threadItems.value = [];
-  threadLoading.value = true;
-  threadPaginating.value = false;
-  threadReachedStart.value = false;
-  error.value = null;
-  try {
-    const items = await ipcOpenThread(roomId, rootItem.event_id, 40);
-    if (
-      selectedRoomId.value === roomId &&
-      activeThreadRoot.value?.event_id === rootItem.event_id
-    ) {
-      threadItems.value = items;
-    }
-  } catch (err) {
-    if (activeThreadRoot.value?.event_id === rootItem.event_id) {
-      error.value = formatError(err);
-    }
-  } finally {
-    if (activeThreadRoot.value?.event_id === rootItem.event_id) {
-      threadLoading.value = false;
-    }
-  }
-}
-
-function closeThreadDrawer(): void {
-  activeThreadRoot.value = null;
-  threadItems.value = [];
-  threadLoading.value = false;
-  threadPaginating.value = false;
-  threadReachedStart.value = false;
-  void ipcCloseThread().catch(warnQuiet("close thread"));
-}
-
-async function loadOlderThreadMessages(): Promise<void> {
-  const roomId = selectedRoomId.value;
-  const rootId = activeThreadRoot.value?.event_id;
-  if (!roomId || !rootId || threadPaginating.value || threadReachedStart.value) {
-    return;
-  }
-  threadPaginating.value = true;
-  try {
-    const hitStart = await ipcPaginateThreadBack(roomId, rootId);
-    if (
-      selectedRoomId.value === roomId &&
-      activeThreadRoot.value?.event_id === rootId &&
-      hitStart
-    ) {
-      threadReachedStart.value = true;
-    }
-  } catch (err) {
-    error.value = formatError(err);
-  } finally {
-    threadPaginating.value = false;
-  }
-}
-
-async function sendThreadMessage(body: string): Promise<boolean> {
-  const roomId = selectedRoomId.value;
-  const rootId = activeThreadRoot.value?.event_id;
-  const trimmed = body.trim();
-  if (!roomId || !rootId || !trimmed || threadSending.value) {
-    return false;
-  }
-  threadSending.value = true;
-  error.value = null;
-  try {
-    await ipcSendThreadText(roomId, rootId, body);
-    return true;
-  } catch (err) {
-    error.value = formatError(err);
-    return false;
-  } finally {
-    threadSending.value = false;
-  }
 }
 
 async function loadOlderMessages(): Promise<void> {
@@ -651,18 +522,10 @@ async function sendAttachment(
   error.value = null;
   try {
     const mime = inferMimeFromFile(file);
-    let width: number | undefined;
-    let height: number | undefined;
     let durationMs: number | undefined;
 
-    if (mime.startsWith("image/")) {
-      const dims = await readImageDimensions(file);
-      width = dims.width;
-      height = dims.height;
-    } else if (mime.startsWith("video/")) {
+    if (mime.startsWith("video/")) {
       const meta = await readVideoMetadata(file);
-      width = meta.width;
-      height = meta.height;
       durationMs = meta.durationMs;
     } else if (mime.startsWith("audio/")) {
       durationMs = await readAudioDuration(file);
@@ -678,8 +541,6 @@ async function sendAttachment(
       mime,
       caption: trimmedCaption,
       replyTo,
-      width,
-      height,
       durationMs,
     });
     return true;
@@ -895,20 +756,12 @@ export function useSessionStore() {
     error,
     selectedRoomId,
     selectedRoom,
-    roomCapabilities,
-    capabilitiesLoading,
     timelineItems,
     typingUsers,
     timelineLoading,
     paginating,
     reachedStart,
     sending,
-    activeThreadRoot,
-    threadItems,
-    threadLoading,
-    threadPaginating,
-    threadReachedStart,
-    threadSending,
     highlightEventId,
     searchAnchor,
     jumpToLatest,
@@ -919,10 +772,6 @@ export function useSessionStore() {
     clearSelectedRoom,
     clearHighlightEvent,
     loadOlderMessages,
-    openThreadDrawer,
-    closeThreadDrawer,
-    loadOlderThreadMessages,
-    sendThreadMessage,
     sendMessage,
     sendAttachment,
     sendVoiceNote,

@@ -10,7 +10,6 @@ import ArrowLeft01Icon from "@hugeicons/core-free-icons/ArrowLeft01Icon";
 import ArrowTurnBackwardIcon from "@hugeicons/core-free-icons/ArrowTurnBackwardIcon";
 import ArrowUp02Icon from "@hugeicons/core-free-icons/ArrowUp02Icon";
 import Attachment01Icon from "@hugeicons/core-free-icons/Attachment01Icon";
-import BubbleChatIcon from "@hugeicons/core-free-icons/BubbleChatIcon";
 import Cancel01Icon from "@hugeicons/core-free-icons/Cancel01Icon";
 import Clock01Icon from "@hugeicons/core-free-icons/Clock01Icon";
 import CloudOffIcon from "@hugeicons/core-free-icons/CloudOffIcon";
@@ -21,7 +20,6 @@ import Folder01Icon from "@hugeicons/core-free-icons/Folder01Icon";
 import FolderAddIcon from "@hugeicons/core-free-icons/FolderAddIcon";
 import Image01Icon from "@hugeicons/core-free-icons/Image01Icon";
 import Mic01Icon from "@hugeicons/core-free-icons/Mic01Icon";
-import MicOff01Icon from "@hugeicons/core-free-icons/MicOff01Icon";
 import MoreHorizontalIcon from "@hugeicons/core-free-icons/MoreHorizontalIcon";
 import Notification01Icon from "@hugeicons/core-free-icons/Notification01Icon";
 import NotificationOff01Icon from "@hugeicons/core-free-icons/NotificationOff01Icon";
@@ -51,7 +49,6 @@ import {
   type Folder,
   type MentionRange,
   type ReplyTo,
-  type RoomCapabilities,
   type RoomSummary,
   type SyncStateEvent,
   type TimelineItem,
@@ -74,7 +71,6 @@ import {
   inferMimeFromFile,
   MAX_UPLOAD_BYTES,
 } from "@/lib/media";
-import { threadsEnabled } from "@/lib/features";
 import { renderRichMessage, stripReplyFallback } from "@/lib/richtext";
 import {
   buildMentionRanges,
@@ -139,8 +135,6 @@ const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🙏"] as co
 
 const props = defineProps<{
   room: RoomSummary | null;
-  capabilities?: RoomCapabilities | null;
-  capabilitiesLoading?: boolean;
   items: TimelineItem[];
   highlightEventId?: string | null;
   typingUsers: TypingUser[];
@@ -162,7 +156,6 @@ const emit = defineEmits<{
   (e: "react", eventId: string, key: string): void;
   (e: "edit", eventId: string, body: string): void;
   (e: "delete", eventId: string): void;
-  (e: "open-thread", item: TimelineItem): void;
   (e: "clear-highlight"): void;
   (e: "retry-send", localEchoId: string): void;
   (e: "cancel-send", localEchoId: string): void;
@@ -398,26 +391,8 @@ const roomSubtitle = computed(() => {
   return parts.join(" · ");
 });
 
-const canSendMessages = computed(
-  () => props.capabilities?.can_send_messages ?? true,
-);
-
-const voiceUnsupportedReason = computed<string | null>(() => {
-  if (!props.capabilities) {
-    return null;
-  }
-  if (!props.capabilities.can_send_voice) {
-    return (
-      props.capabilities.voice_unsupported_reason ||
-      "Voice notes are not supported in this chat."
-    );
-  }
-  return null;
-});
-
 const canSend = computed(
   () =>
-    canSendMessages.value &&
     !(props.sending && pendingFile.value !== null) &&
     (draft.value.trim().length > 0 || pendingFile.value !== null),
 );
@@ -461,13 +436,6 @@ async function beginVoiceRecording(): Promise<void> {
   if (recordingBusy.value || recordingState.value !== "idle" || props.sending || !props.room) {
     return;
   }
-  if (voiceUnsupportedReason.value) {
-    attachmentError.value = voiceUnsupportedReason.value;
-    return;
-  }
-  if (props.capabilitiesLoading) {
-    return;
-  }
   recordingBusy.value = true;
   attachmentError.value = null;
   try {
@@ -489,7 +457,7 @@ async function beginVoiceRecording(): Promise<void> {
     await startRecording({
       outputPath,
       quality: "medium",
-      maxDuration: props.capabilities?.max_voice_duration_secs ?? 300,
+      maxDuration: 300,
     });
     recordingAccumulatedMs = 0;
     recordingStartedAt = Date.now();
@@ -880,9 +848,6 @@ function estimateEntryHeight(entry?: GroupedTimelineEntry): number {
     base += 48;
   }
   if (item.reactions.length > 0) {
-    base += 30;
-  }
-  if (threadsEnabled && item.thread_summary && item.thread_summary.reply_count > 0) {
     base += 30;
   }
   if (showDate) {
@@ -2323,18 +2288,6 @@ watch(
                                 <span>Reply</span>
                               </DropdownMenuItem>
                               <DropdownMenuItem
-                                v-if="threadsEnabled && canActOn(entry.item)"
-                                @select="emit('open-thread', entry.item)"
-                              >
-                                <HugeiconsIcon
-                                  :icon="BubbleChatIcon"
-                                  :size="16"
-                                  :stroke-width="1.75"
-                                  aria-hidden="true"
-                                />
-                                <span>Reply in thread</span>
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
                                 v-if="canCopy(entry.item)"
                                 @select="copyItemText(entry.item)"
                               >
@@ -2699,18 +2652,6 @@ watch(
                             <span>Reply</span>
                           </ContextMenuItem>
                           <ContextMenuItem
-                            v-if="threadsEnabled && canActOn(entry.item)"
-                            @select="emit('open-thread', entry.item)"
-                          >
-                            <HugeiconsIcon
-                              :icon="BubbleChatIcon"
-                              :size="16"
-                              :stroke-width="1.75"
-                              aria-hidden="true"
-                            />
-                            <span>Reply in thread</span>
-                          </ContextMenuItem>
-                          <ContextMenuItem
                             v-if="canCopy(entry.item)"
                             @select="copyItemText(entry.item)"
                           >
@@ -2795,18 +2736,6 @@ watch(
                                   aria-hidden="true"
                                 />
                                 <span>Reply</span>
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                v-if="threadsEnabled && canActOn(entry.item)"
-                                @select="emit('open-thread', entry.item)"
-                              >
-                                <HugeiconsIcon
-                                  :icon="BubbleChatIcon"
-                                  :size="16"
-                                  :stroke-width="1.75"
-                                  aria-hidden="true"
-                                />
-                                <span>Reply in thread</span>
                               </DropdownMenuItem>
                               <DropdownMenuItem
                                 v-if="canCopy(entry.item)"
@@ -2951,31 +2880,6 @@ watch(
                         >{{ reaction.count }}</span>
                       </button>
                     </div>
-
-                    <button
-                      v-if="threadsEnabled && entry.item.thread_summary && entry.item.thread_summary.reply_count > 0"
-                      type="button"
-                      class="mt-1 inline-flex max-w-[78%] items-center gap-1.5 rounded-[10px] border border-border bg-sidebar px-2.5 py-1 text-[0.75rem] font-medium text-accent-text transition-[color,background-color,transform] duration-150 motion-safe:active:scale-95 hover:bg-row-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                      @click="emit('open-thread', entry.item)"
-                    >
-                      <HugeiconsIcon
-                        :icon="BubbleChatIcon"
-                        :size="13"
-                        :stroke-width="1.8"
-                        class="shrink-0"
-                        aria-hidden="true"
-                      />
-                      <span class="shrink-0 tabular-nums">
-                        {{ entry.item.thread_summary.reply_count }}
-                        {{ entry.item.thread_summary.reply_count === 1 ? "reply" : "replies" }}
-                      </span>
-                      <span
-                        v-if="entry.item.thread_summary.latest_preview"
-                        class="truncate font-normal text-muted-foreground"
-                      >
-                        {{ entry.item.thread_summary.latest_preview }}
-                      </span>
-                    </button>
 
                     <div
                       v-if="entry.item.is_own && entry.item.send_state === 'failed'"
@@ -3279,22 +3183,7 @@ watch(
             </span>
           </div>
           <div
-            v-if="!canSendMessages"
-            role="status"
-            class="flex items-center justify-center gap-2 rounded-[18px] border border-border bg-sidebar px-3.5 py-2.5 text-[0.8125rem] text-muted-foreground"
-          >
-            <HugeiconsIcon
-              :icon="AlertCircleIcon"
-              :size="15"
-              :stroke-width="1.75"
-              class="shrink-0"
-              aria-hidden="true"
-            />
-            <span>{{ voiceUnsupportedReason || "You cannot send messages in this chat." }}</span>
-          </div>
-
-          <div
-            v-else-if="recordingState !== 'idle'"
+            v-if="recordingState !== 'idle'"
             class="flex items-center gap-2 rounded-[22px] border border-destructive/40 bg-background px-1.5 py-1.5"
           >
             <button
@@ -3404,19 +3293,13 @@ watch(
               <TooltipTrigger as-child>
                 <button
                   type="button"
-                  :aria-label="voiceUnsupportedReason || 'Record voice note'"
-                  :aria-disabled="voiceUnsupportedReason ? 'true' : undefined"
-                  :disabled="sending || recordingBusy || Boolean(capabilitiesLoading)"
-                  class="relative inline-flex h-9 w-9 md:h-8 md:w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-[color,background-color,opacity,transform] duration-150 before:content-[''] before:absolute before:-inset-1 md:before:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
-                  :class="
-                    voiceUnsupportedReason
-                      ? 'opacity-45 hover:bg-row-hover/60'
-                      : 'motion-safe:active:scale-95 hover:bg-row-hover hover:text-foreground'
-                  "
+                  aria-label="Record voice note"
+                  :disabled="sending || recordingBusy"
+                  class="relative inline-flex h-9 w-9 md:h-8 md:w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-[color,background-color,opacity,transform] duration-150 before:content-[''] before:absolute before:-inset-1 md:before:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50 motion-safe:active:scale-95 hover:bg-row-hover hover:text-foreground"
                   @click="beginVoiceRecording"
                 >
                   <HugeiconsIcon
-                    :icon="voiceUnsupportedReason ? MicOff01Icon : Mic01Icon"
+                    :icon="Mic01Icon"
                     :size="18"
                     :stroke-width="1.75"
                     aria-hidden="true"
@@ -3424,7 +3307,7 @@ watch(
                 </button>
               </TooltipTrigger>
               <TooltipContent side="top">
-                {{ voiceUnsupportedReason || "Record voice note" }}
+                Record voice note
               </TooltipContent>
             </Tooltip>
             <button

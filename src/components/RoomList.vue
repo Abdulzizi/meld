@@ -133,22 +133,14 @@ const networkTabs = computed<{ network: Network; label: string; count: number }[
     const counts: Record<Network, number> = {
       whatsapp: 0,
       telegram: 0,
-      discord: 0,
     };
     for (const room of activeRooms.value) {
       counts[room.network] += 1;
     }
-    const items: { network: Network; label: string; count: number }[] = [
+    return [
       { network: "whatsapp", label: "WhatsApp", count: counts.whatsapp },
       { network: "telegram", label: "Telegram", count: counts.telegram },
     ];
-    if (
-      counts.discord > 0 ||
-      isFilterActive({ kind: "network", network: "discord" })
-    ) {
-      items.push({ network: "discord", label: "Discord", count: counts.discord });
-    }
-    return items;
   },
 );
 

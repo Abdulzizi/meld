@@ -6,7 +6,7 @@ Visual and interaction specification for Meld (macOS now, Android post-alpha; Ta
 
 - **Product personality:** Calm, fast, native-feeling personal messaging client that merges WhatsApp and Telegram into one inbox without looking like a browser tab or enterprise dashboard.
 - **Visual reference:** Apple Messages (macOS Sequoia / iOS) adapted to a unified multi-network inbox.
-- **Signature identity motif:** Circular contact/group avatars paired with a small, crisp bottom-right network badge (`WA`, `TG`; a `DC` slot is reserved for a future Discord return), repeated consistently across the room list, chat header, search hits, and thread drawer.
+- **Signature identity motif:** Circular contact/group avatars paired with a small, crisp bottom-right network badge (`WA`, `TG`), repeated consistently across the room list, chat header and search hits.
 - **Dials:** `Dial: ENERGY 1 / RHYTHM 2 / MOTION 1`
   - **ENERGY 1 (Calm):** Messages and people carry the visual weight; chrome recedes.
   - **RHYTHM 2 (Balanced):** Distinct visual registers between the muted utility sidebar, clean open conversation canvas, and elevated floating composer/menus.
@@ -82,9 +82,8 @@ Used **only** on the avatar corner badge and active network filter pill:
 | :--- | :--- | :--- | :--- | :--- |
 | WhatsApp (`WA`) | `#116D32` on `#E2F7EA` | `5.75:1` | `#5CE08B` on `#152D1E` | `8.76:1` |
 | Telegram (`TG`) | `#0B618C` on `#E1F3FC` | `5.94:1` | `#68C6F7` on `#142936` | `7.86:1` |
-| Discord (`DC`) | `#3F47B8` on `#ECEEFF` | `6.50:1` | `#A3B2FF` on `#1D2140` | `7.72:1` |
 
-The Discord row is reserved and unused until Discord returns post-alpha; Phase 1 renders only `WA` and `TG` badges.
+Phase 1 renders only `WA` and `TG` badges.
 
 ## 4. Typography
 
@@ -184,7 +183,6 @@ Three deliberate responsive bands (no stretched 2-state gap):
 - **`CategoryModal` (`Dialog`):** Keyboard-trapped, Escape-closable, clean create row + inline rename/delete list with clear empty state explaining how to assign chats.
 - **Login / Onboarding (`LoginView`, `LinkWhatsApp`, `LinkTelegram`):** Centered card on `--sidebar` canvas, visible `<label for>` on every input, honest placeholders (`+1 555 0100`, `12345`), inline error banner with icon + recovery hint, and an inline unofficial-client ban-risk notice.
 - **`SearchModal` (`Command` dialog, `Cmd+K`):** Cross-network hits with avatar badges and jump-to-message.
-- **`ThreadDrawer` (`Sheet`):** Slide-over shell ships; thread data is pending (`docs/ROADMAP.md` F1).
 - **Message surfaces reuse the same tokens:** Reply preview bar above the composer, reaction pills tucked beneath bubble corners, and media cards with explicit `aspect-ratio` dimensions to prevent layout shift.
 
 ## 9. Interaction, Accessibility & States

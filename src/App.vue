@@ -6,8 +6,6 @@ import RoomList from "@/components/RoomList.vue";
 import RoomPeek from "@/components/RoomPeek.vue";
 import SearchModal from "@/components/SearchModal.vue";
 import SettingsModal, { type SettingsTab } from "@/components/SettingsModal.vue";
-import ThreadDrawer from "@/components/ThreadDrawer.vue";
-import { threadsEnabled } from "@/lib/features";
 import ToastHost from "@/components/ToastHost.vue";
 import { Button } from "@/components/ui/button";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -32,20 +30,12 @@ const {
   error,
   selectedRoomId,
   selectedRoom,
-  roomCapabilities,
-  capabilitiesLoading,
   timelineItems,
   typingUsers,
   timelineLoading,
   paginating,
   reachedStart,
   sending,
-  activeThreadRoot,
-  threadItems,
-  threadLoading,
-  threadPaginating,
-  threadReachedStart,
-  threadSending,
   highlightEventId,
   searchAnchor,
   jumpToLatest,
@@ -56,10 +46,6 @@ const {
   clearSelectedRoom,
   clearHighlightEvent,
   loadOlderMessages,
-  openThreadDrawer,
-  closeThreadDrawer,
-  loadOlderThreadMessages,
-  sendThreadMessage,
   sendMessage,
   sendAttachment,
   sendVoiceNote,
@@ -393,8 +379,6 @@ async function handleDeleteFolder(folderId: string): Promise<void> {
       >
         <ChatPane
           :room="selectedRoom"
-          :capabilities="roomCapabilities"
-          :capabilities-loading="capabilitiesLoading"
           :items="timelineItems"
           :highlight-event-id="highlightEventId"
           :search-active="searchAnchor?.roomId === selectedRoomId"
@@ -413,7 +397,6 @@ async function handleDeleteFolder(folderId: string): Promise<void> {
           @react="toggleReaction"
           @edit="editMessage"
           @delete="deleteMessage"
-          @open-thread="openThreadDrawer"
           @clear-highlight="clearHighlightEvent"
           @retry-send="retryMessageSend"
           @cancel-send="cancelMessageSend"
@@ -435,34 +418,17 @@ async function handleDeleteFolder(folderId: string): Promise<void> {
           @close="peekedRoom = null"
           @open="openPeekRoom"
         />
-
-        <ThreadDrawer
-          v-if="threadsEnabled"
-          :root-item="activeThreadRoot"
-          :items="threadItems"
-          :capabilities="roomCapabilities"
-          :loading="threadLoading"
-          :paginating="threadPaginating"
-          :reached-start="threadReachedStart"
-          :sending="threadSending"
-          @close="closeThreadDrawer"
-          @send="sendThreadMessage"
-          @load-older="loadOlderThreadMessages"
-        />
       </main>
 
       <SettingsModal
         v-model:open="showSettingsModal"
         :initial-tab="settingsTab"
         :sync-state="syncState"
-        :rooms="rooms"
         :folders="folders"
         :theme="theme"
         :submitting="submitting"
         @set-theme="setTheme"
         @sign-out="signOut"
-        @toggle-mute="toggleMute"
-        @toggle-archive="toggleArchive"
         @create-folder="createFolder"
         @rename-folder="renameFolder"
         @delete-folder="handleDeleteFolder"

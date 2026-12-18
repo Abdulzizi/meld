@@ -294,26 +294,6 @@ export function inferMimeFromFile(file: File): string {
   }
 }
 
-export function readImageDimensions(
-  file: File,
-): Promise<{ width?: number; height?: number }> {
-  return new Promise((resolve) => {
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
-      const width = img.naturalWidth > 0 ? img.naturalWidth : undefined;
-      const height = img.naturalHeight > 0 ? img.naturalHeight : undefined;
-      URL.revokeObjectURL(url);
-      resolve({ width, height });
-    };
-    img.onerror = () => {
-      URL.revokeObjectURL(url);
-      resolve({});
-    };
-    img.src = url;
-  });
-}
-
 export function readVideoMetadata(
   file: File,
 ): Promise<{ width?: number; height?: number; durationMs?: number }> {

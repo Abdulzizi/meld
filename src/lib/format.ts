@@ -3,7 +3,6 @@ import Alert02Icon from "@hugeicons/core-free-icons/Alert02Icon";
 import AlertCircleIcon from "@hugeicons/core-free-icons/AlertCircleIcon";
 import Call02Icon from "@hugeicons/core-free-icons/Call02Icon";
 import CheckmarkCircle02Icon from "@hugeicons/core-free-icons/CheckmarkCircle02Icon";
-import DiscordIcon from "@hugeicons/core-free-icons/DiscordIcon";
 import InformationCircleIcon from "@hugeicons/core-free-icons/InformationCircleIcon";
 import LockIcon from "@hugeicons/core-free-icons/LockIcon";
 import LockOpenIcon from "@hugeicons/core-free-icons/LockOpenIcon";
@@ -69,8 +68,6 @@ export function networkBadge(network: Network): string {
       return "WA";
     case "telegram":
       return "TG";
-    case "discord":
-      return "DC";
   }
 }
 
@@ -80,8 +77,6 @@ export function networkLabel(network: Network): string {
       return "WhatsApp";
     case "telegram":
       return "Telegram";
-    case "discord":
-      return "Discord";
   }
 }
 
@@ -91,8 +86,6 @@ export function networkIcon(network: Network): IconSvgObject {
       return WhatsappIcon;
     case "telegram":
       return TelegramIcon;
-    case "discord":
-      return DiscordIcon;
   }
 }
 

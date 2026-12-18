@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
-export type Network = "whatsapp" | "telegram" | "discord";
+export type Network = "whatsapp" | "telegram";
 
 export interface Session {
   active: boolean;
@@ -24,13 +24,6 @@ export interface RoomSummary {
   account_label: string;
 }
 
-export interface RoomCapabilities {
-  can_send_messages: boolean;
-  can_send_voice: boolean;
-  voice_unsupported_reason?: string;
-  max_voice_duration_secs?: number;
-}
-
 export interface SearchHit {
   room_id: string;
   room_name: string;
@@ -41,7 +34,6 @@ export interface SearchHit {
   sender_name?: string;
   ts: number;
   preview: string;
-  rank?: number;
 }
 
 export interface SearchResponse {
@@ -113,12 +105,6 @@ export interface MediaAttachment {
   waveform?: number[];
 }
 
-export interface ThreadSummary {
-  reply_count: number;
-  latest_preview?: string;
-  latest_sender_name?: string;
-}
-
 export interface TimelineItem {
   event_id: string;
   sender: string;
@@ -138,7 +124,6 @@ export interface TimelineItem {
   body?: string;
   media?: MediaAttachment;
   reply_to?: ReplyTo;
-  thread_summary?: ThreadSummary;
   reactions: ReactionGroup[];
   read_by: ReadReceipt[];
   edited: boolean;
@@ -150,12 +135,8 @@ export interface TimelineItem {
 export interface TimelineUpdateEvent {
   room_id: string;
   items: TimelineItem[];
-}
-
-export interface ThreadUpdateEvent {
-  room_id: string;
-  root_event_id: string;
-  items: TimelineItem[];
+  removed: string[];
+  prepend: boolean;
 }
 
 export interface SyncStateEvent {
@@ -200,41 +181,6 @@ export function openRoomAround(
   limit?: number,
 ): Promise<TimelineItem[]> {
   return invoke<TimelineItem[]>("open_room_around", { roomId, eventId, limit });
-}
-
-export function getRoomCapabilities(roomId: string): Promise<RoomCapabilities> {
-  return invoke<RoomCapabilities>("get_room_capabilities", { roomId });
-}
-
-export function openThread(
-  roomId: string,
-  rootEventId: string,
-  limit?: number,
-): Promise<TimelineItem[]> {
-  return invoke<TimelineItem[]>("open_thread", { roomId, rootEventId, limit });
-}
-
-export function closeThread(): Promise<void> {
-  return invoke<void>("close_thread");
-}
-
-export function paginateThreadBack(
-  roomId: string,
-  rootEventId: string,
-): Promise<boolean> {
-  return invoke<boolean>("paginate_thread_back", { roomId, rootEventId });
-}
-
-export function sendThreadText(
-  roomId: string,
-  rootEventId: string,
-  body: string,
-): Promise<void> {
-  return invoke<void>("send_thread_text", {
-    roomId,
-    rootEventId,
-    body,
-  });
 }
 
 export function paginateBack(roomId: string): Promise<boolean> {
@@ -285,19 +231,11 @@ export function deleteMessage(roomId: string, eventId: string): Promise<void> {
 
 export function fetchMedia(
   source: string,
-  options?: {
-    mode?: "file" | "thumbnail";
-    width?: number;
-    height?: number;
-    crop?: boolean;
-  },
+  options?: { mode?: "file" | "thumbnail" },
 ): Promise<ArrayBuffer> {
   return invoke<ArrayBuffer>("fetch_media", {
     source,
     mode: options?.mode ?? "file",
-    width: options?.width ?? null,
-    height: options?.height ?? null,
-    crop: options?.crop ?? false,
   });
 }
 
@@ -343,8 +281,6 @@ export function sendMedia(payload: {
   mime: string;
   caption?: string;
   replyTo?: string;
-  width?: number;
-  height?: number;
   durationMs?: number;
 }): Promise<void> {
   const headers: Record<string, string> = {
@@ -357,12 +293,6 @@ export function sendMedia(payload: {
   }
   if (payload.replyTo && payload.replyTo.trim().length > 0) {
     headers["x-reply-to"] = encodeURIComponent(payload.replyTo);
-  }
-  if (payload.width && payload.width > 0) {
-    headers["x-width"] = String(Math.round(payload.width));
-  }
-  if (payload.height && payload.height > 0) {
-    headers["x-height"] = String(Math.round(payload.height));
   }
   if (payload.durationMs && payload.durationMs > 0) {
     headers["x-duration-ms"] = String(Math.round(payload.durationMs));
@@ -423,21 +353,11 @@ export function setRoomMuted(roomId: string, muted: boolean): Promise<void> {
 export function searchMessages(
   query: string,
   network?: Network,
-  nextBatch?: string,
 ): Promise<SearchResponse> {
   return invoke<SearchResponse>("search_messages", {
     query,
     network: network ?? null,
-    nextBatch: nextBatch ?? null,
   });
-}
-
-export function telegramChannelOptIn(target: string): Promise<string> {
-  return invoke<string>("telegram_channel_opt_in", { target });
-}
-
-export function telegramSyncChats(): Promise<string> {
-  return invoke<string>("telegram_sync_chats");
 }
 
 export function getFolders(): Promise<Folder[]> {
@@ -460,14 +380,6 @@ export function onTimelineItems(
   handler: (update: TimelineUpdateEvent) => void,
 ): Promise<UnlistenFn> {
   return listen<TimelineUpdateEvent>("timeline_items", (event) =>
-    handler(event.payload),
-  );
-}
-
-export function onThreadItems(
-  handler: (update: ThreadUpdateEvent) => void,
-): Promise<UnlistenFn> {
-  return listen<ThreadUpdateEvent>("thread_items", (event) =>
     handler(event.payload),
   );
 }
@@ -506,26 +418,13 @@ export type EngineCommand =
   | { cmd: "tg_code"; code: string }
   | { cmd: "tg_password"; password: string }
   | { cmd: "tg_logout" }
-  | { cmd: "send"; network: EngineNetwork; chat_id: string; text: string }
   | { cmd: "status" };
-
-export interface EngineMessageEvent {
-  type: "message";
-  network: EngineNetwork;
-  chat_id: string;
-  chat_name: string;
-  sender: string;
-  text: string;
-  timestamp: number;
-  from_me: boolean;
-}
 
 export type EngineEvent =
   | { type: "wa_qr"; account: string; code: string }
   | { type: "wa_state"; account: string; state: EngineConnectionState; jid?: string }
   | { type: "tg_state"; state: EngineConnectionState; user?: string }
   | { type: "tg_qr"; url: string }
-  | EngineMessageEvent
   | { type: "error"; network: string; account?: string; message: string };
 
 export interface EngineAccount {
@@ -542,7 +441,7 @@ export function engineAccounts(): Promise<EngineAccount[]> {
 }
 
 export function engineCommand(command: EngineCommand): Promise<void> {
-  return invoke<void>("engine_command", { command });
+  return invoke<void>("command_async", { command });
 }
 
 export function onEngineEvent(

@@ -44,8 +44,6 @@
   --wa-text: #116d32;
   --tg-bg: #e1f3fc;
   --tg-text: #0b618c;
-  --dc-bg: #eceeff;
-  --dc-text: #3f47b8;
   --mx-bg: #ececef;
   --mx-text: #4a4a52;
   --avatar-0-bg: #e3ecf5;
@@ -113,8 +111,6 @@
     --wa-text: #5ce08b;
     --tg-bg: #142936;
     --tg-text: #68c6f7;
-    --dc-bg: #1d2140;
-    --dc-text: #a3b2ff;
     --mx-bg: #2a2a2e;
     --mx-text: #c4c4cc;
     --avatar-0-bg: #22303e;
@@ -172,8 +168,6 @@
   --wa-text: #5ce08b;
   --tg-bg: #142936;
   --tg-text: #68c6f7;
-  --dc-bg: #1d2140;
-  --dc-text: #a3b2ff;
   --mx-bg: #2a2a2e;
   --mx-text: #c4c4cc;
   --avatar-0-bg: #22303e;
@@ -339,11 +333,6 @@
 .network-chip[data-network="telegram"] {
   background-color: var(--tg-bg);
   color: var(--tg-text);
-}
-
-.network-chip[data-network="discord"] {
-  background-color: var(--dc-bg);
-  color: var(--dc-text);
 }
 
 .safe-top {

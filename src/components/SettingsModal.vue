@@ -3,29 +3,20 @@ import appIcon from "../../src-tauri/icons/icon.svg";
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { getVersion } from "@tauri-apps/api/app";
 import { HugeiconsIcon, type IconSvgObject } from "@hugeicons/vue";
-import AlertCircleIcon from "@hugeicons/core-free-icons/AlertCircleIcon";
-import Archive01Icon from "@hugeicons/core-free-icons/Archive01Icon";
 import Cancel01Icon from "@hugeicons/core-free-icons/Cancel01Icon";
-import CheckmarkCircle02Icon from "@hugeicons/core-free-icons/CheckmarkCircle02Icon";
 import ComputerIcon from "@hugeicons/core-free-icons/ComputerIcon";
 import Delete02Icon from "@hugeicons/core-free-icons/Delete02Icon";
-import DiscordIcon from "@hugeicons/core-free-icons/DiscordIcon";
 import Folder01Icon from "@hugeicons/core-free-icons/Folder01Icon";
-import HashtagIcon from "@hugeicons/core-free-icons/HashtagIcon";
 import Logout01Icon from "@hugeicons/core-free-icons/Logout01Icon";
 import Moon02Icon from "@hugeicons/core-free-icons/Moon02Icon";
-import Notification01Icon from "@hugeicons/core-free-icons/Notification01Icon";
-import NotificationOff01Icon from "@hugeicons/core-free-icons/NotificationOff01Icon";
 import PencilEdit01Icon from "@hugeicons/core-free-icons/PencilEdit01Icon";
 import PlusSignIcon from "@hugeicons/core-free-icons/PlusSignIcon";
 import RefreshIcon from "@hugeicons/core-free-icons/RefreshIcon";
 import Settings01Icon from "@hugeicons/core-free-icons/Settings01Icon";
 import Sun02Icon from "@hugeicons/core-free-icons/Sun02Icon";
-import TelegramIcon from "@hugeicons/core-free-icons/TelegramIcon";
 import Tick02Icon from "@hugeicons/core-free-icons/Tick02Icon";
 import UserAccountIcon from "@hugeicons/core-free-icons/UserAccountIcon";
 import AccountsModal from "@/components/AccountsModal.vue";
-import RoomAvatar from "@/components/RoomAvatar.vue";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -34,31 +25,25 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { networkLabel } from "@/lib/format";
 import { formatFileSize } from "@/lib/media";
 import { showToast } from "@/lib/toast";
-import { telegramChannelsEnabled } from "@/lib/features";
 import {
   autostartEnabled as readAutostart,
   cacheInfo,
   clearMediaCache as clearDiskMediaCache,
   exportDiagnostics,
   setAutostart as writeAutostart,
-  telegramChannelOptIn,
-  telegramSyncChats,
   type Folder,
-  type RoomSummary,
   type SyncStateEvent,
 } from "@/lib/ipc";
 import type { ThemePreference } from "@/lib/theme";
 
-export type SettingsTab = "general" | "accounts" | "channels" | "categories";
+export type SettingsTab = "general" | "accounts" | "categories";
 
 const props = defineProps<{
   open: boolean;
   initialTab?: SettingsTab;
   syncState: SyncStateEvent;
-  rooms: RoomSummary[];
   folders: Folder[];
   theme: ThemePreference;
   submitting: boolean;
@@ -68,8 +53,6 @@ const emit = defineEmits<{
   (e: "update:open", value: boolean): void;
   (e: "set-theme", theme: ThemePreference): void;
   (e: "sign-out"): void;
-  (e: "toggle-mute", roomId: string): void;
-  (e: "toggle-archive", roomId: string): void;
   (e: "create-folder", name: string): void;
   (e: "rename-folder", folderId: string, name: string): void;
   (e: "delete-folder", folderId: string): void;
@@ -87,33 +70,20 @@ const exportingDiagnostics = ref(false);
 const autostartOn = ref(false);
 const autostartBusy = ref(false);
 
-const channelTarget = ref("");
-const channelFilter = ref("");
-const joiningChannel = ref(false);
-const syncingChats = ref(false);
-const channelNotice = ref<string | null>(null);
-const channelError = ref<string | null>(null);
-
 const newCategoryName = ref("");
 const editingFolderId = ref<string | null>(null);
 const editFolderValue = ref("");
 
-const allNavItems: ReadonlyArray<{
+const navItems: ReadonlyArray<{
   id: SettingsTab;
   label: string;
   icon: IconSvgObject;
 }> = [
   { id: "general", label: "General", icon: Settings01Icon },
   { id: "accounts", label: "Accounts", icon: UserAccountIcon },
-  { id: "channels", label: "Channels", icon: HashtagIcon },
   { id: "categories", label: "Categories", icon: Folder01Icon },
 ];
 
-const navItems = computed(() =>
-  allNavItems.filter(
-    (item) => item.id !== "channels" || telegramChannelsEnabled,
-  ),
-);
 
 const themeOptions: ReadonlyArray<{
   id: ThemePreference;
@@ -222,17 +192,6 @@ const syncDotClass = computed(() => {
   return "bg-status-idle";
 });
 
-const groupRooms = computed(() => {
-  const base = props.rooms.filter((room) => !room.is_dm);
-  const q = channelFilter.value.trim().toLowerCase();
-  if (!q) return base;
-  return base.filter(
-    (room) =>
-      room.name.toLowerCase().includes(q) ||
-      networkLabel(room.network).toLowerCase().includes(q),
-  );
-});
-
 watch(
   () => props.open,
   (isOpen) => {
@@ -240,8 +199,6 @@ watch(
       activeTab.value = props.initialTab ?? "general";
       confirmingSignOut.value = false;
       confirmingClearCache.value = false;
-      channelNotice.value = null;
-      channelError.value = null;
       editingFolderId.value = null;
       editFolderValue.value = "";
       void refreshCacheInfo();
@@ -275,12 +232,6 @@ function toText(value: string | number | undefined): string {
   return value === undefined ? "" : String(value);
 }
 
-function formatError(err: unknown): string {
-  if (err instanceof Error) return err.message;
-  if (typeof err === "string") return err;
-  return "Request failed.";
-}
-
 function handleDialogEscape(event: KeyboardEvent): void {
   if (activeTab.value === "accounts" && accountsRef.value?.isPairing) {
     event.preventDefault();
@@ -291,36 +242,6 @@ function handleDialogEscape(event: KeyboardEvent): void {
     event.preventDefault();
     editingFolderId.value = null;
     editFolderValue.value = "";
-  }
-}
-
-async function handleJoinChannel(): Promise<void> {
-  const target = channelTarget.value.trim();
-  if (!target || joiningChannel.value) return;
-  joiningChannel.value = true;
-  channelNotice.value = null;
-  channelError.value = null;
-  try {
-    channelNotice.value = await telegramChannelOptIn(target);
-    channelTarget.value = "";
-  } catch (err) {
-    channelError.value = formatError(err);
-  } finally {
-    joiningChannel.value = false;
-  }
-}
-
-async function handleSyncChats(): Promise<void> {
-  if (syncingChats.value) return;
-  syncingChats.value = true;
-  channelNotice.value = null;
-  channelError.value = null;
-  try {
-    channelNotice.value = await telegramSyncChats();
-  } catch (err) {
-    channelError.value = formatError(err);
-  } finally {
-    syncingChats.value = false;
   }
 }
 
@@ -368,7 +289,7 @@ function confirmSignOut(): void {
     >
       <DialogTitle class="sr-only">Settings</DialogTitle>
       <DialogDescription class="sr-only">
-        Configure appearance, accounts, channels, categories, and session.
+        Configure appearance, accounts, categories, and session.
       </DialogDescription>
 
       <aside
@@ -704,224 +625,6 @@ function confirmSignOut(): void {
             :open="open && activeTab === 'accounts'"
             embedded
           />
-        </div>
-
-        <div
-          v-else-if="activeTab === 'channels' && telegramChannelsEnabled"
-          class="flex-1 space-y-5 overflow-y-auto p-5 pr-10 sm:p-6 sm:pr-12"
-        >
-          <div>
-            <h3 class="text-[1.0625rem] font-semibold tracking-[-0.02em] text-foreground">
-              Channels &amp; noise control
-            </h3>
-            <p class="mt-1 text-[0.8125rem] text-muted-foreground">
-              Opt in to Telegram broadcast channels and mute or hide noisy groups.
-            </p>
-          </div>
-
-          <div
-            v-if="channelError"
-            role="alert"
-            class="flex items-start gap-2 rounded-[10px] bg-destructive-subtle px-3 py-2 text-[0.8125rem] leading-[1.4] text-destructive"
-          >
-            <HugeiconsIcon
-              :icon="AlertCircleIcon"
-              :size="16"
-              :stroke-width="1.75"
-              class="mt-0.5 shrink-0"
-              aria-hidden="true"
-            />
-            <span class="min-w-0 [overflow-wrap:anywhere]">{{ channelError }}</span>
-          </div>
-
-          <div
-            v-if="channelNotice"
-            role="status"
-            class="flex items-start gap-2 rounded-[10px] border border-border bg-sidebar px-3 py-2 text-[0.8125rem] leading-[1.4] text-foreground"
-          >
-            <HugeiconsIcon
-              :icon="CheckmarkCircle02Icon"
-              :size="16"
-              :stroke-width="1.75"
-              class="mt-0.5 shrink-0 text-status-ok"
-              aria-hidden="true"
-            />
-            <span class="min-w-0 [overflow-wrap:anywhere]">{{ channelNotice }}</span>
-          </div>
-
-          <section class="rounded-[12px] border border-border bg-sidebar p-3.5 space-y-2.5">
-            <div class="flex items-center justify-between gap-2">
-              <div class="flex items-center gap-2">
-                <HugeiconsIcon
-                  :icon="TelegramIcon"
-                  :size="16"
-                  :stroke-width="1.75"
-                  class="shrink-0 text-foreground"
-                  aria-hidden="true"
-                />
-                <h4 class="text-[0.875rem] font-semibold text-foreground">
-                  Opt in to a Telegram channel
-                </h4>
-              </div>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                class="h-8 px-2.5 text-[0.75rem]"
-                :disabled="syncingChats"
-                @click="handleSyncChats"
-              >
-                <HugeiconsIcon
-                  :icon="RefreshIcon"
-                  :size="14"
-                  :stroke-width="1.75"
-                  aria-hidden="true"
-                />
-                <span>{{ syncingChats ? "Syncing…" : "Sync chats" }}</span>
-              </Button>
-            </div>
-
-            <form class="flex items-center gap-2" @submit.prevent="handleJoinChannel">
-              <label for="settings-tg-channel" class="sr-only">
-                Telegram channel handle or invite link
-              </label>
-              <Input
-                id="settings-tg-channel"
-                :model-value="channelTarget"
-                type="text"
-                placeholder="@channelname or https://t.me/..."
-                class="flex-1 min-w-0 bg-background"
-                :disabled="joiningChannel"
-                @update:model-value="channelTarget = toText($event)"
-              />
-              <Button
-                type="submit"
-                class="h-11 md:h-10 px-3.5 shrink-0"
-                :disabled="joiningChannel || !channelTarget.trim()"
-              >
-                <HugeiconsIcon
-                  :icon="PlusSignIcon"
-                  :size="15"
-                  :stroke-width="1.75"
-                  aria-hidden="true"
-                />
-                <span>{{ joiningChannel ? "Joining…" : "Opt in" }}</span>
-              </Button>
-            </form>
-          </section>
-
-          <section class="space-y-2.5">
-            <div class="flex items-center justify-between gap-2">
-              <h4 class="text-[0.8125rem] font-semibold text-foreground">
-                Groups &amp; channels ({{ groupRooms.length }})
-              </h4>
-              <div class="w-44">
-                <label for="settings-channel-filter" class="sr-only">Filter groups and channels</label>
-                <Input
-                  id="settings-channel-filter"
-                  :model-value="channelFilter"
-                  type="search"
-                  placeholder="Filter list"
-                  class="h-8 text-[0.8125rem]"
-                  @update:model-value="channelFilter = toText($event)"
-                />
-              </div>
-            </div>
-
-            <p
-              v-if="groupRooms.length === 0"
-              class="rounded-[10px] border border-border bg-sidebar p-3.5 text-[0.8125rem] text-muted-foreground"
-            >
-              No bridged groups or channels match this filter yet.
-            </p>
-
-            <ul v-else class="flex flex-col gap-1.5">
-              <li
-                v-for="room in groupRooms"
-                :key="room.room_id"
-                class="flex items-center justify-between gap-2.5 rounded-[10px] border border-border bg-background px-3 py-2"
-              >
-                <div class="flex min-w-0 flex-1 items-center gap-2.5">
-                  <RoomAvatar
-                    :name="room.name || room.room_id"
-                    :room-id="room.room_id"
-                    :network="room.network"
-                    :avatar-url="room.avatar_url"
-                    :is-dm="false"
-                    size="sm"
-                    cutout="canvas"
-                  />
-                  <div class="min-w-0 flex-1">
-                    <p class="truncate text-[0.8125rem] font-medium text-foreground">
-                      {{ room.name || room.room_id }}
-                    </p>
-                    <p class="flex gap-2 truncate text-[0.75rem] text-muted-foreground">
-                      <span>{{ networkLabel(room.network) }}</span>
-                      <span v-if="room.is_muted">Muted</span>
-                      <span v-if="room.is_archived">Hidden</span>
-                    </p>
-                  </div>
-                </div>
-                <div class="flex shrink-0 items-center gap-1">
-                  <Button
-                    type="button"
-                    :variant="room.is_muted ? 'secondary' : 'ghost'"
-                    size="sm"
-                    class="h-9 md:h-8 px-2.5 text-[0.75rem]"
-                    :aria-pressed="room.is_muted"
-                    @click="emit('toggle-mute', room.room_id)"
-                  >
-                    <HugeiconsIcon
-                      :icon="room.is_muted ? NotificationOff01Icon : Notification01Icon"
-                      :size="14"
-                      :stroke-width="1.75"
-                      aria-hidden="true"
-                    />
-                    <span>{{ room.is_muted ? "Muted" : "Mute" }}</span>
-                  </Button>
-                  <Button
-                    type="button"
-                    :variant="room.is_archived ? 'secondary' : 'ghost'"
-                    size="sm"
-                    class="h-9 md:h-8 px-2.5 text-[0.75rem]"
-                    :aria-pressed="room.is_archived"
-                    @click="emit('toggle-archive', room.room_id)"
-                  >
-                    <HugeiconsIcon
-                      :icon="Archive01Icon"
-                      :size="14"
-                      :stroke-width="1.75"
-                      aria-hidden="true"
-                    />
-                    <span>{{ room.is_archived ? "Hidden" : "Hide" }}</span>
-                  </Button>
-                </div>
-              </li>
-            </ul>
-          </section>
-
-          <div class="flex items-center justify-between gap-3 rounded-[10px] border border-border bg-sidebar px-3.5 py-2.5">
-            <div class="flex min-w-0 items-center gap-2.5">
-              <HugeiconsIcon
-                :icon="DiscordIcon"
-                :size="16"
-                :stroke-width="1.75"
-                class="shrink-0 text-muted-foreground"
-                aria-hidden="true"
-              />
-              <div class="min-w-0">
-                <p class="text-[0.8125rem] font-medium text-foreground">
-                  Discord servers
-                </p>
-                <p class="text-[0.75rem] text-muted-foreground">
-                  Enable the Discord bridge to opt in to guilds.
-                </p>
-              </div>
-            </div>
-            <span class="shrink-0 rounded-full border border-border bg-background px-2.5 py-1 text-[0.75rem] font-medium text-muted-foreground">
-              On hold
-            </span>
-          </div>
         </div>
 
         <div

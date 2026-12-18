@@ -128,7 +128,7 @@ async function runSearch(append = false): Promise<void> {
 
   try {
     const net = networkFilter.value === "all" ? undefined : networkFilter.value;
-    const res = await searchMessages(q, net, append ? nextBatch.value : undefined);
+    const res = await searchMessages(q, net);
     if (token !== searchToken) {
       return;
     }
