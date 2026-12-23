@@ -83,6 +83,18 @@ const schemaVersion = 1
 
 const backupKeep = 3
 
+func chmodPrivateFile(path string) {
+	if _, err := os.Stat(path); err == nil {
+		_ = os.Chmod(path, 0o600)
+	}
+}
+
+func chmodSQLiteFiles(dbPath string) {
+	for _, p := range []string{dbPath, dbPath + "-wal", dbPath + "-shm"} {
+		chmodPrivateFile(p)
+	}
+}
+
 func OpenStore(dataDir string) (*Store, error) {
 	dbPath := filepath.Join(dataDir, "meld.db")
 	existed := false
@@ -130,6 +142,7 @@ func OpenStore(dataDir string) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	chmodSQLiteFiles(dbPath)
 	return s, nil
 }
 
@@ -2629,6 +2642,66 @@ func (s *Store) GetMessages(chatID, beforeID string, limit int) ([]Message, erro
 			m.Reactions = rx
 		}
 		out[i] = m
+	}
+	return out, nil
+}
+
+func (s *Store) GetChatMedia(chatID, filter string, limit int) ([]Message, error) {
+	if limit <= 0 {
+		limit = 60
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	var clause string
+	switch filter {
+	case "media":
+		clause = `kind IN ('image', 'video')`
+	case "files":
+		clause = `kind IN ('file', 'audio', 'voice')`
+	case "links":
+		clause = `kind = 'text' AND (instr(lower(text), 'http://') > 0 OR instr(lower(text), 'https://') > 0)`
+	default:
+		return nil, fmt.Errorf("unknown chat_media filter: %q", filter)
+	}
+	rows, err := s.db.Query(
+		`SELECT id, chat_id, sender_id, sender_name, from_me, ts, kind, text,
+		 media_json, reply_to_json, edited, status, error, client_id
+		 FROM messages
+		 WHERE chat_id = ? AND status != 'failed' AND kind != 'deleted' AND (`+clause+`)
+		 ORDER BY ts DESC, sort_order DESC, id DESC
+		 LIMIT ?`,
+		chatID, limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make([]Message, 0)
+	ids := make([]string, 0)
+	for rows.Next() {
+		m, err := scanMessageRow(rows.Scan)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+		ids = append(ids, m.ID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(out) == 0 {
+		return []Message{}, nil
+	}
+	rxMap, err := s.loadReactionsMap(chatID, ids)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		if rx := rxMap[out[i].ID]; len(rx) > 0 {
+			out[i].Reactions = rx
+		}
 	}
 	return out, nil
 }

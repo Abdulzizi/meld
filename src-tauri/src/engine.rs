@@ -49,7 +49,7 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
         .app_data_dir()
         .map_err(|e| e.to_string())?
         .join("engine");
-    std::fs::create_dir_all(&data_dir).map_err(|e| e.to_string())?;
+    crate::local::ensure_private_dir(&data_dir)?;
     let tg_api_id = option_env!("MELD_TG_API_ID")
         .and_then(|v| v.parse::<i64>().ok())
         .unwrap_or(0);
@@ -94,7 +94,6 @@ pub fn command(cmd: serde_json::Value) -> Result<(), String> {
         .into_owned())
 }
 
-#[tauri::command]
 pub async fn command_async(command: serde_json::Value) -> Result<(), String> {
     tokio::task::spawn_blocking(move || self::command(command))
         .await

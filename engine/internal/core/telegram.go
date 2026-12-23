@@ -183,6 +183,7 @@ func newTGManager(parentCtx context.Context, dataDir string, apiID int, apiHash 
 	_ = store.SetAccount(NetworkTelegram, "", "logged_out", "", "")
 
 	if apiID > 0 && apiHash != "" {
+		chmodPrivateFile(t.sessionPath)
 		if info, err := os.Stat(t.sessionPath); err == nil && info.Size() > 0 {
 			t.startClient(tgRunAuto, "")
 		}
@@ -405,6 +406,7 @@ func (t *tgManager) startClient(mode tgRunMode, phone string) {
 			_ = t.store.UpsertTGPeer(TGPeerUser, self.ID, self.AccessHash, selfName, photoID, dcID, false)
 
 			t.setState("connected", selfName)
+			chmodPrivateFile(t.sessionPath)
 
 			return gaps.Run(ctx, client.API(), self.ID, updates.AuthOptions{
 				Forget: false,

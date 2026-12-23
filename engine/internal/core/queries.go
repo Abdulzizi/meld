@@ -249,6 +249,17 @@ func (e *Engine) Query(queryJSON string) (res string) {
 		}
 		return encodeQueryOK(msgs)
 
+	case "chat_media":
+		parsed, err := ParseChatID(q.ChatID)
+		if err != nil {
+			return encodeQueryError(err.Error())
+		}
+		msgs, err := e.store.GetChatMedia(parsed.Raw, q.Filter, q.Limit)
+		if err != nil {
+			return encodeQueryError(err.Error())
+		}
+		return encodeQueryOK(msgs)
+
 	case "messages_by_ids":
 		parsed, err := ParseChatID(q.ChatID)
 		if err != nil {

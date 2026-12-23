@@ -22,13 +22,13 @@ use crate::{
     },
     engine as core_engine,
     local::{
-        cleanup_stale_files, extract_id_bounds, load_folders,
+        cleanup_stale_files, ensure_private_dir, extract_id_bounds, load_folders,
         mapper::{
             decode_media_source, map_message, map_search_hit, EngineAccount, EngineChat,
             EngineMediaPath, EngineMessage, EngineSearchHit, MediaSourceTarget,
         },
-        persist_folders, query_chats, query_room_messages, upload_tmp_dir, LocalState,
-        OpenRoomState,
+        persist_folders, query_chats, query_room_messages, upload_tmp_dir, write_private_file,
+        LocalState, OpenRoomState,
     },
     voice::encode_voice_file,
 };
@@ -42,9 +42,14 @@ pub fn ping() -> &'static str {
 }
 
 fn is_openable_url(url: &str) -> bool {
+    if url.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        return false;
+    }
+    let lower = url.to_ascii_lowercase();
     ["https://", "http://", "mailto:"]
         .iter()
-        .any(|scheme| url.starts_with(scheme))
+        .find_map(|scheme| lower.strip_prefix(scheme))
+        .is_some_and(|rest| !rest.trim().is_empty())
 }
 
 #[tauri::command]
@@ -52,17 +57,21 @@ pub async fn open_external(url: String) -> Result<(), String> {
     if !is_openable_url(&url) {
         return Err("unsupported link".into());
     }
-    std::process::Command::new("/usr/bin/open")
-        .arg(&url)
-        .status()
-        .map_err(|e| e.to_string())
-        .and_then(|status| {
-            if status.success() {
-                Ok(())
-            } else {
-                Err(format!("open exited with {status}"))
-            }
-        })
+    tokio::task::spawn_blocking(move || {
+        std::process::Command::new("/usr/bin/open")
+            .arg(&url)
+            .status()
+            .map_err(|e| e.to_string())
+            .and_then(|status| {
+                if status.success() {
+                    Ok(())
+                } else {
+                    Err(format!("open exited with {status}"))
+                }
+            })
+    })
+    .await
+    .map_err(|e| format!("open task failed: {e}"))?
 }
 
 #[tauri::command]
@@ -456,6 +465,7 @@ pub async fn delete_message(room_id: String, event_id: String) -> Result<(), Str
 }
 
 async fn query_media_file(
+    data_dir: &Path,
     q: serde_json::Value,
     max_bytes: Option<u64>,
 ) -> Result<Vec<u8>, String> {
@@ -465,8 +475,20 @@ async fn query_media_file(
     if info.path.trim().is_empty() {
         return Err("media not available".to_owned());
     }
+    let canonical = std::fs::canonicalize(&info.path)
+        .map_err(|e| format!("invalid media path: {e}"))?;
+    let engine_dir = data_dir.join("engine");
+    let mut allowed = Vec::new();
+    for subdir in ["media", "avatars"] {
+        if let Ok(root) = std::fs::canonicalize(engine_dir.join(subdir)) {
+            allowed.push(root);
+        }
+    }
+    if !allowed.iter().any(|root| canonical.starts_with(root)) {
+        return Err("media path outside allowed directories".to_owned());
+    }
     if let Some(limit) = max_bytes {
-        let size = tokio::fs::metadata(&info.path)
+        let size = tokio::fs::metadata(&canonical)
             .await
             .map(|meta| meta.len())
             .unwrap_or(0);
@@ -474,7 +496,7 @@ async fn query_media_file(
             return Err(format!("media_too_large: {size}"));
         }
     }
-    let bytes = tokio::fs::read(&info.path)
+    let bytes = tokio::fs::read(&canonical)
         .await
         .map_err(|e| format!("failed to read media file: {e}"))?;
     if bytes.is_empty() {
@@ -483,37 +505,54 @@ async fn query_media_file(
     Ok(bytes)
 }
 
-async fn fetch_media_bytes(source: &str, mode: Option<&str>) -> Result<Vec<u8>, String> {
+async fn fetch_media_bytes(
+    data_dir: &Path,
+    source: &str,
+    mode: Option<&str>,
+) -> Result<Vec<u8>, String> {
     match decode_media_source(source)? {
         MediaSourceTarget::Avatar { chat_id } => {
-            query_media_file(json!({
-                "q": "avatar",
-                "chat_id": chat_id,
-            }), None)
+            query_media_file(
+                data_dir,
+                json!({
+                    "q": "avatar",
+                    "chat_id": chat_id,
+                }),
+                None,
+            )
             .await
         }
         MediaSourceTarget::Thumb { chat_id, msg_id } => {
-            query_media_file(json!({
-                "q": "media",
-                "chat_id": chat_id,
-                "id": msg_id,
-                "thumbnail": true,
-            }), None)
-            .await
-        }
-        MediaSourceTarget::Media { chat_id, msg_id } => {
-            if mode == Some("thumbnail") {
-                match query_media_file(json!({
+            query_media_file(
+                data_dir,
+                json!({
                     "q": "media",
                     "chat_id": chat_id,
                     "id": msg_id,
                     "thumbnail": true,
-                }), None)
+                }),
+                None,
+            )
+            .await
+        }
+        MediaSourceTarget::Media { chat_id, msg_id } => {
+            if mode == Some("thumbnail") {
+                match query_media_file(
+                    data_dir,
+                    json!({
+                        "q": "media",
+                        "chat_id": chat_id,
+                        "id": msg_id,
+                        "thumbnail": true,
+                    }),
+                    None,
+                )
                 .await
                 {
                     Ok(data) => Ok(data),
                     Err(_) => {
                         query_media_file(
+                            data_dir,
                             json!({
                                 "q": "media",
                                 "chat_id": chat_id,
@@ -527,6 +566,7 @@ async fn fetch_media_bytes(source: &str, mode: Option<&str>) -> Result<Vec<u8>, 
                 }
             } else {
                 query_media_file(
+                    data_dir,
                     json!({
                         "q": "media",
                         "chat_id": chat_id,
@@ -543,10 +583,11 @@ async fn fetch_media_bytes(source: &str, mode: Option<&str>) -> Result<Vec<u8>, 
 
 #[tauri::command]
 pub async fn fetch_media(
+    state: State<'_, LocalState>,
     source: String,
     mode: Option<String>,
 ) -> Result<Response, String> {
-    let bytes = fetch_media_bytes(&source, mode.as_deref()).await?;
+    let bytes = fetch_media_bytes(&state.data_dir, &source, mode.as_deref()).await?;
     Ok(Response::new(bytes))
 }
 
@@ -582,10 +623,11 @@ fn unique_download_path(dir: &Path, filename: &str) -> PathBuf {
 #[tauri::command]
 pub async fn save_media(
     app: AppHandle,
+    state: State<'_, LocalState>,
     source: String,
     filename: String,
 ) -> Result<String, String> {
-    let bytes = fetch_media_bytes(&source, None).await?;
+    let bytes = fetch_media_bytes(&state.data_dir, &source, None).await?;
     let downloads = app
         .path()
         .download_dir()
@@ -660,10 +702,11 @@ fn sanitize_filename(name: &str) -> String {
             }
         })
         .collect();
-    if cleaned.trim_matches('.').is_empty() {
+    let trimmed = cleaned.trim_start_matches('.');
+    if trimmed.trim_matches('.').is_empty() {
         "attachment".to_owned()
     } else {
-        cleaned
+        trimmed.to_owned()
     }
 }
 
@@ -681,7 +724,7 @@ pub async fn send_media(
         return Err("file is empty".to_owned());
     }
     if bytes.len() > MAX_UPLOAD_BYTES {
-        return Err("File exceeds the 24 MB limit.".to_owned());
+        return Err("File exceeds the 64 MB limit.".to_owned());
     }
 
     let room_id = header_str(&request, "x-room-id")
@@ -707,8 +750,10 @@ pub async fn send_media(
     cleanup_stale_files(&dir);
     let safe_name = sanitize_filename(&filename);
     let file_path = dir.join(format!("{client_id}_{safe_name}"));
-    tokio::fs::write(&file_path, &bytes)
+    let write_path = file_path.clone();
+    tokio::task::spawn_blocking(move || write_private_file(&write_path, &bytes))
         .await
+        .map_err(|e| format!("failed to stage upload: {e}"))?
         .map_err(|e| format!("failed to stage upload: {e}"))?;
 
     let mut cmd = json!({
@@ -738,7 +783,7 @@ fn voice_tmp_dir(app: &AppHandle) -> Result<PathBuf, String> {
         .app_data_dir()
         .map_err(|e| e.to_string())?
         .join("voice_tmp");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    ensure_private_dir(&dir)?;
     Ok(dir)
 }
 
@@ -816,15 +861,18 @@ pub async fn send_voice_note(
         return Err("voice recording is empty".to_owned());
     }
     if encoded.bytes.len() > MAX_UPLOAD_BYTES {
-        return Err("voice recording exceeds the 24 MB limit".to_owned());
+        return Err("voice recording exceeds the 64 MB limit".to_owned());
     }
 
     let client_id = state.next_client_id();
     let dir = upload_tmp_dir(&state.data_dir)?;
     cleanup_stale_files(&dir);
     let ogg_path = dir.join(format!("{client_id}.ogg"));
-    tokio::fs::write(&ogg_path, &encoded.bytes)
+    let write_path = ogg_path.clone();
+    let encoded_bytes = encoded.bytes;
+    tokio::task::spawn_blocking(move || write_private_file(&write_path, &encoded_bytes))
         .await
+        .map_err(|e| format!("failed to stage voice note: {e}"))?
         .map_err(|e| format!("failed to stage voice note: {e}"))?;
 
     let mut cmd = json!({
@@ -1011,6 +1059,111 @@ pub async fn search_messages(
 }
 
 #[tauri::command]
+pub async fn chat_media(
+    room_id: String,
+    filter: String,
+    limit: Option<u16>,
+) -> Result<Vec<TimelineItem>, String> {
+    let data = core_engine::query_async(json!({
+        "q": "chat_media",
+        "chat_id": room_id,
+        "filter": filter,
+        "limit": limit.unwrap_or(60).clamp(1, 200),
+    }))
+    .await?;
+    let msgs: Vec<EngineMessage> = if data.is_null() {
+        Vec::new()
+    } else {
+        serde_json::from_value(data).map_err(|e| format!("invalid chat_media payload: {e}"))?
+    };
+    Ok(msgs.into_iter().map(map_message).collect())
+}
+
+#[tauri::command]
+pub async fn forward_message(
+    state: State<'_, LocalState>,
+    source_room_id: String,
+    event_id: String,
+    target_room_id: String,
+) -> Result<(), String> {
+    let raw_id = event_id.trim();
+    if raw_id.is_empty() {
+        return Err("missing event id".to_owned());
+    }
+    let data = core_engine::query_async(json!({
+        "q": "message",
+        "chat_id": source_room_id,
+        "id": raw_id,
+    }))
+    .await?;
+    let msg: EngineMessage =
+        serde_json::from_value(data).map_err(|e| format!("invalid message payload: {e}"))?;
+    match msg.kind.as_str() {
+        "deleted" | "sticker" | "notice" | "unsupported" => {
+            return Err(format!("cannot forward {} message", msg.kind));
+        }
+        "text" => {
+            if msg.text.trim().is_empty() {
+                return Err("message body cannot be empty".to_owned());
+            }
+            let cmd = json!({
+                "cmd": "send",
+                "chat_id": target_room_id,
+                "text": msg.text,
+                "client_id": state.next_client_id(),
+            });
+            return core_engine::command_async(cmd).await;
+        }
+        "image" | "video" | "audio" | "voice" | "file" => {}
+        other => return Err(format!("cannot forward {other} message")),
+    }
+    let bytes = query_media_file(
+        &state.data_dir,
+        json!({
+            "q": "media",
+            "chat_id": source_room_id,
+            "id": raw_id,
+            "thumbnail": false,
+        }),
+        Some(MAX_UPLOAD_BYTES as u64),
+    )
+    .await?;
+    let client_id = state.next_client_id();
+    let dir = upload_tmp_dir(&state.data_dir)?;
+    cleanup_stale_files(&dir);
+    let media = msg.media.as_ref();
+    let filename = media
+        .and_then(|m| (!m.filename.trim().is_empty()).then_some(m.filename.clone()))
+        .unwrap_or_else(|| "attachment".to_owned());
+    let mime = media
+        .and_then(|m| (!m.mime.trim().is_empty()).then_some(m.mime.clone()))
+        .unwrap_or_else(|| "application/octet-stream".to_owned());
+    let safe_name = sanitize_filename(&filename);
+    let file_path = dir.join(format!("{client_id}_{safe_name}"));
+    let write_path = file_path.clone();
+    tokio::task::spawn_blocking(move || write_private_file(&write_path, &bytes))
+        .await
+        .map_err(|e| format!("failed to stage forwarded media: {e}"))?
+        .map_err(|e| format!("failed to stage forwarded media: {e}"))?;
+    let mut cmd = json!({
+        "cmd": "send_media",
+        "chat_id": target_room_id,
+        "path": file_path.to_string_lossy(),
+        "filename": filename,
+        "mime": mime,
+        "voice": msg.kind == "voice",
+        "client_id": client_id,
+    });
+    if !msg.text.trim().is_empty() {
+        cmd["caption"] = json!(msg.text);
+    }
+    if let Some(dur) = media.map(|m| m.duration_ms).filter(|d| *d > 0) {
+        cmd["duration_ms"] = json!(dur);
+    }
+    core_engine::command_async(cmd).await
+}
+
+#[tauri::command]
 pub async fn get_folders(state: State<'_, LocalState>) -> Result<Vec<Folder>, String> {
     let data_dir = state.data_dir.clone();
     tokio::task::spawn_blocking(move || load_folders(&data_dir))
@@ -1156,7 +1309,7 @@ pub fn set_autostart(app: AppHandle, enabled: bool) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_openable_url, peek_limit, unique_download_path};
+    use super::{is_openable_url, peek_limit, sanitize_filename, unique_download_path};
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
@@ -1181,12 +1334,26 @@ mod tests {
     #[test]
     fn open_external_scheme_allow_list() {
         assert!(is_openable_url("https://example.com"));
+        assert!(is_openable_url("HTTPS://example.com"));
         assert!(is_openable_url("http://example.com"));
         assert!(is_openable_url("mailto:a@b.co"));
+        assert!(!is_openable_url("https://"));
+        assert!(!is_openable_url("http://   "));
+        assert!(!is_openable_url("mailto:"));
+        assert!(!is_openable_url("https://example.com\nfoo"));
+        assert!(!is_openable_url("https://example.com\x00"));
         assert!(!is_openable_url("javascript:alert(1)"));
         assert!(!is_openable_url("file:///etc/passwd"));
         assert!(!is_openable_url("-a"));
         assert!(!is_openable_url(""));
+    }
+
+    #[test]
+    fn sanitize_filename_strips_leading_dots() {
+        assert_eq!(sanitize_filename(".zshrc"), "zshrc");
+        assert_eq!(sanitize_filename("..foo"), "foo");
+        assert_eq!(sanitize_filename("..."), "attachment");
+        assert_eq!(sanitize_filename("report.pdf"), "report.pdf");
     }
 
     #[test]

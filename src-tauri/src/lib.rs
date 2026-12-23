@@ -54,6 +54,7 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
+            let _ = local::ensure_private_dir(&data_dir);
             app.manage(local::LocalState::new(data_dir.clone()));
             if let Err(err) = local::migrate_legacy_data_dir(&data_dir, "org.meld.android") {
                 let state = app.state::<local::LocalState>();
@@ -132,7 +133,9 @@ pub fn run() {
             commands::search_messages,
             commands::get_folders,
             commands::save_folders,
-            engine::command_async,
+            commands::engine_command,
+            commands::chat_media,
+            commands::forward_message,
             commands::engine_accounts,
             commands::set_wa_account_label,
             commands::startup_error,

@@ -62,8 +62,39 @@ func (pl sendPayload) fileName() string {
 	return filepath.Base(pl.Path)
 }
 
+func validateUploadPath(dataDir, rawPath string) (string, error) {
+	uploadDir := filepath.Join(filepath.Dir(dataDir), "upload_tmp")
+	canonDir, err := filepath.EvalSymlinks(uploadDir)
+	if err != nil {
+		return "", fmt.Errorf("invalid upload directory: %w", err)
+	}
+	canonPath, err := filepath.EvalSymlinks(rawPath)
+	if err != nil {
+		return "", fmt.Errorf("invalid upload path: %w", err)
+	}
+	info, err := os.Stat(canonPath)
+	if err != nil {
+		return "", fmt.Errorf("invalid upload path: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return "", errors.New("upload path must be a regular file")
+	}
+	rel, err := filepath.Rel(canonDir, canonPath)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", errors.New("upload path outside upload_tmp")
+	}
+	return canonPath, nil
+}
+
 func removeUpload(dataDir, path string) {
-	if path != "" && filepath.Dir(filepath.Clean(path)) == filepath.Join(filepath.Dir(dataDir), "upload_tmp") {
+	if path == "" {
+		return
+	}
+	uploadDir := filepath.Join(filepath.Dir(dataDir), "upload_tmp")
+	if canonDir, err := filepath.EvalSymlinks(uploadDir); err == nil {
+		uploadDir = canonDir
+	}
+	if filepath.Dir(filepath.Clean(path)) == uploadDir {
 		_ = os.Remove(path)
 	}
 }
@@ -438,6 +469,11 @@ func (e *Engine) handleSendMediaCommand(cmd Command) error {
 	if err != nil {
 		return err
 	}
+	validPath, err := validateUploadPath(e.dataDir, cmd.Path)
+	if err != nil {
+		return err
+	}
+	cmd.Path = validPath
 	sender, err := e.senderFor(parsed)
 	if err != nil {
 		return err
