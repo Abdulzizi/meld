@@ -8,6 +8,7 @@ Rules for every package: minimal surgical diff · no code comments · Convention
 
 - **On-device engine shipped** (Batch 7, E0-E4): WhatsApp QR + Telegram QR/phone/code/2FA linking, merged chat list, history, text/replies/reactions/edits/deletes, mentions, media, voice notes, FTS5 search, categories, and session restore. **Gate E passed 2026-12-11.**
 - **Alpha usability & repo polish:** active; plan: [alpha-usability-and-repo-polish.md](./plans/ongoing/alpha-usability-and-repo-polish.md).
+- **UI/UX polish & ChatPane refactor:** active; plan: [ui-ux-polish-and-refactor.md](./plans/ongoing/ui-ux-polish-and-refactor.md).
 - **Remaining Phase 1 gaps:**
   - Slide-over threads: not implemented; the dead stubs and drawer were removed.
   - Telegram broadcast-channel opt-in: not implemented; broadcast channels are always skipped and the dead stubs and Channels tab were removed.

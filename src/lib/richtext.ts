@@ -82,7 +82,7 @@ export function stripReplyFallback(body: string): string {
 }
 
 export function renderRichMessage(body?: string, hasReply = false): string {
-  const raw = body ?? "";
+  const raw = (body ?? "").replaceAll("\u0000", "");
   const effective = hasReply ? stripReplyFallback(raw) : raw;
   const tokens: string[] = [];
   const stash = (html: string): string => {
@@ -154,4 +154,33 @@ export function renderRichMessage(body?: string, hasReply = false): string {
     formatted = formatted.replaceAll(`\u0000${i}\u0000`, tokens[i] ?? "");
   }
   return formatted;
+}
+
+export function highlightRichHtml(html: string, query: string): string {
+  const terms = query
+    .trim()
+    .split(/\s+/)
+    .filter((t) => t.length > 0);
+  if (terms.length === 0 || !html) {
+    return html;
+  }
+  const escaped = terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const re = new RegExp(`(${escaped.join("|")})`, "gi");
+  return html
+    .split(/(<[^>]+>)/g)
+    .map((chunk) => {
+      if (!chunk || chunk.startsWith("<")) {
+        return chunk;
+      }
+      return chunk
+        .split(/(&[a-zA-Z0-9#]+;)/g)
+        .map((part) => {
+          if (!part || (part.startsWith("&") && part.endsWith(";"))) {
+            return part;
+          }
+          return part.replace(re, "<mark>$1</mark>");
+        })
+        .join("");
+    })
+    .join("");
 }

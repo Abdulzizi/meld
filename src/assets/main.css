@@ -36,6 +36,7 @@
   --destructive-foreground: #ffffff;
   --destructive-subtle: #fdecec;
   --status-ok: #1e8e3e;
+  --status-warn: #b45309;
   --status-idle: #73737d;
   --shadow-float: 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 12px 32px rgba(0, 0, 0, 0.12), 0 2px 6px rgba(0, 0, 0, 0.05);
   --shadow-raised: 0 1px 3px rgba(0, 0, 0, 0.08);
@@ -162,6 +163,7 @@
   --destructive-foreground: #141416;
   --destructive-subtle: #341a1a;
   --status-ok: #30d158;
+  --status-warn: #f59e0b;
   --status-idle: #8e8e93;
   --shadow-float: 0 0 0 0.5px rgba(255, 255, 255, 0.09), 0 16px 40px rgba(0, 0, 0, 0.54), 0 3px 8px rgba(0, 0, 0, 0.3);
   --wa-bg: #152d1e;
@@ -215,6 +217,7 @@
   --color-destructive-foreground: var(--destructive-foreground);
   --color-destructive-subtle: var(--destructive-subtle);
   --color-status-ok: var(--status-ok);
+  --color-status-warn: var(--status-warn);
   --color-status-idle: var(--status-idle);
   --shadow-float: var(--shadow-float);
   --shadow-raised: var(--shadow-raised);
@@ -449,6 +452,13 @@
 
 .rich-body li + li {
   margin-top: 0.125rem;
+}
+
+.rich-body mark {
+  background-color: #fde68a;
+  color: #1c1c1e;
+  border-radius: 3px;
+  padding: 0 2px;
 }
 
 @keyframes meld-reply-flash {

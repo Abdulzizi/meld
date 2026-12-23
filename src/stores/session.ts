@@ -362,8 +362,10 @@ async function signOut(): Promise<void> {
 async function selectRoom(
   roomId: string,
   targetEventId?: string,
+  force = false,
 ): Promise<void> {
   if (
+    !force &&
     selectedRoomId.value === roomId &&
     timelineItems.value.length > 0 &&
     !targetEventId
@@ -411,12 +413,11 @@ async function jumpToLatest(): Promise<void> {
   }
   searchAnchor.value = null;
   highlightEventId.value = null;
-  await selectRoom(roomId);
+  await selectRoom(roomId, undefined, true);
 }
 
 function clearHighlightEvent(): void {
   highlightEventId.value = null;
-  searchAnchor.value = null;
 }
 
 function clearSelectedRoom(): void {
