@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, nextTick, onUnmounted, ref, watch } from "vue";
 import { useVirtualizer } from "@tanstack/vue-virtual";
 import appIcon from "../../src-tauri/icons/icon.svg";
 import { HugeiconsIcon } from "@hugeicons/vue";
@@ -52,6 +52,13 @@ import {
 } from "@/lib/format";
 import { engineStateMeta, useEngineAccounts } from "@/lib/engineAccounts";
 import {
+  SIDEBAR_DEFAULT,
+  SIDEBAR_MAX,
+  SIDEBAR_MIN,
+  setSidebarWidth,
+  sidebarWidth,
+} from "@/lib/prefs";
+import {
   engineCommand,
   type Folder,
   type Network,
@@ -91,7 +98,74 @@ const isMacDesktop =
   !/iPhone|iPad|Android/i.test(navigator.userAgent);
 
 const searchInput = ref<HTMLInputElement | null>(null);
+const filterNav = ref<HTMLElement | null>(null);
 const listScroller = ref<HTMLElement | null>(null);
+
+let resizeStartX = 0;
+let resizeStartW = 0;
+let isResizing = false;
+
+function onResizeMove(event: PointerEvent): void {
+  if (!isResizing) {
+    return;
+  }
+  setSidebarWidth(resizeStartW + (event.clientX - resizeStartX));
+}
+
+function stopResize(): void {
+  if (!isResizing) {
+    return;
+  }
+  isResizing = false;
+  document.body.style.userSelect = "";
+  window.removeEventListener("pointermove", onResizeMove);
+  window.removeEventListener("pointerup", stopResize);
+}
+
+function startResize(event: PointerEvent): void {
+  isResizing = true;
+  resizeStartX = event.clientX;
+  resizeStartW = sidebarWidth.value;
+  document.body.style.userSelect = "none";
+  window.addEventListener("pointermove", onResizeMove);
+  window.addEventListener("pointerup", stopResize);
+}
+
+function onResizeKeydown(event: KeyboardEvent): void {
+  if (event.key === "ArrowLeft") {
+    event.preventDefault();
+    setSidebarWidth(sidebarWidth.value - 16);
+  } else if (event.key === "ArrowRight") {
+    event.preventDefault();
+    setSidebarWidth(sidebarWidth.value + 16);
+  }
+}
+
+function onFilterWheel(event: WheelEvent): void {
+  const el = filterNav.value;
+  if (!el || el.scrollWidth <= el.clientWidth) {
+    return;
+  }
+  if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
+    event.preventDefault();
+    el.scrollLeft += event.deltaY;
+  }
+}
+
+watch(
+  () => props.activeFilter,
+  () => {
+    void nextTick(() =>
+      filterNav.value
+        ?.querySelector<HTMLElement>('[aria-pressed="true"]')
+        ?.scrollIntoView({ block: "nearest", inline: "nearest" }),
+    );
+  },
+);
+
+onUnmounted(() => {
+  stopResize();
+});
 
 const pillBaseClass =
   "relative inline-flex items-center gap-1.5 h-8 md:h-7 px-2.5 rounded-full text-[0.75rem] leading-none font-medium whitespace-nowrap shrink-0 transition-[color,background-color,transform] duration-150 motion-safe:active:scale-95 before:content-[''] before:absolute before:-inset-y-1.5 before:inset-x-0 md:before:hidden";
@@ -120,7 +194,7 @@ const syncDotClass = computed(() => {
     return "bg-status-ok";
   }
   if (props.syncState.state === "degraded") {
-    return "bg-amber-500";
+    return "bg-status-warn";
   }
   if (props.syncState.state === "error") {
     return "bg-destructive";
@@ -259,12 +333,13 @@ function resetFilters(): void {
 <template>
   <aside
     aria-label="Chats"
-    class="flex h-full min-h-0 w-full shrink-0 flex-col overflow-hidden bg-sidebar md:w-[280px] md:min-w-[280px] md:max-w-[380px] md:border-r md:border-border lg:w-[328px]"
+    :style="{ '--sidebar-w': `${sidebarWidth}px` }"
+    class="relative flex h-full min-h-0 w-full shrink-0 flex-col overflow-hidden bg-sidebar md:w-[var(--sidebar-w)] md:min-w-[240px] md:max-w-[420px] md:border-r md:border-border"
   >
     <div
       v-if="isMacDesktop"
       data-tauri-drag-region
-      class="hidden md:block h-7 shrink-0"
+      class="h-7 shrink-0"
     />
 
     <header
@@ -412,7 +487,7 @@ function resetFilters(): void {
           type="search"
           autocomplete="off"
           placeholder="Filter chats"
-          class="h-10 w-full bg-transparent pl-9 pr-9 text-[0.9375rem] text-foreground placeholder:text-muted-foreground focus-visible:outline-none md:h-[34px] md:text-[0.8125rem] [&::-webkit-search-cancel-button]:hidden"
+          class="h-10 w-full bg-transparent pl-9 pr-9 sm:pr-14 text-[0.9375rem] text-foreground placeholder:text-muted-foreground focus-visible:outline-none md:h-[34px] md:text-[0.8125rem] [&::-webkit-search-cancel-button]:hidden"
           @input="onSearchInput"
         />
         <button
@@ -429,12 +504,24 @@ function resetFilters(): void {
             aria-hidden="true"
           />
         </button>
+        <button
+          v-else
+          type="button"
+          aria-label="Open quick switcher and search"
+          title="Quick switcher & search (Cmd+K)"
+          class="absolute right-1.5 hidden sm:inline-flex items-center rounded-[5px] border border-border/80 bg-background/70 px-1.5 py-0.5 text-[0.6875rem] font-medium leading-none text-muted-foreground transition-colors duration-150 hover:bg-background hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+          @click="emit('open-search', '')"
+        >
+          {{ isMacDesktop ? "⌘K" : "Ctrl K" }}
+        </button>
       </div>
     </div>
 
     <nav
+      ref="filterNav"
       aria-label="Chat filters"
       class="no-scrollbar filter-fade-x flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-border pb-2.5 pt-1 pl-[calc(0.75rem+env(safe-area-inset-left))] pr-6 md:pl-3 md:pr-6"
+      @wheel="onFilterWheel"
     >
       <button
         type="button"
@@ -753,7 +840,7 @@ function resetFilters(): void {
                   class="flex min-h-[1.25rem] min-w-0 items-center justify-between gap-2"
                 >
                   <span
-                    class="flex min-w-0 flex-1 items-center gap-1 text-[0.8125rem] leading-[1.35] text-muted-foreground md:group-hover:pr-7 md:group-focus-within:pr-7 md:group-has-[[data-state=open]]:pr-7 [@media(hover:none)]:pr-0"
+                    class="flex min-w-0 flex-1 items-center gap-1 text-[0.8125rem] leading-[1.35] text-muted-foreground"
                   >
                     <HugeiconsIcon
                       v-if="parseNoticePresentation(room.last_preview).icon"
@@ -800,7 +887,12 @@ function resetFilters(): void {
                 <button
                   type="button"
                   :aria-label="`Chat actions for ${room.name || room.room_id}`"
-                  class="absolute right-1 top-1/2 -translate-y-1/2 inline-flex h-11 w-11 items-center justify-center rounded-[8px] text-muted-foreground opacity-100 transition-opacity duration-150 hover:bg-muted hover:text-foreground focus-visible:opacity-100 data-[state=open]:opacity-100 md:top-auto md:bottom-2 md:right-2 md:h-6 md:w-6 md:translate-y-0 md:rounded-[6px] md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 [@media(hover:none)]:bottom-auto [@media(hover:none)]:right-1 [@media(hover:none)]:top-1/2 [@media(hover:none)]:h-11 [@media(hover:none)]:w-11 [@media(hover:none)]:-translate-y-1/2 [@media(hover:none)]:opacity-100"
+                  class="absolute right-1 top-1/2 -translate-y-1/2 inline-flex h-11 w-11 items-center justify-center rounded-[8px] text-muted-foreground opacity-100 transition-opacity duration-150 hover:bg-muted hover:text-foreground focus-visible:opacity-100 data-[state=open]:opacity-100 md:top-auto md:bottom-2 md:right-2 md:h-6 md:w-6 md:translate-y-0 md:rounded-[6px] md:shadow-raised md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 [@media(hover:none)]:bottom-auto [@media(hover:none)]:right-1 [@media(hover:none)]:top-1/2 [@media(hover:none)]:h-11 [@media(hover:none)]:w-11 [@media(hover:none)]:-translate-y-1/2 [@media(hover:none)]:opacity-100"
+                  :class="
+                    room.room_id === selectedRoomId
+                      ? 'md:bg-accent'
+                      : 'md:bg-row-hover'
+                  "
                 >
                   <HugeiconsIcon
                     :icon="MoreHorizontalIcon"
@@ -973,5 +1065,19 @@ function resetFilters(): void {
         </template>
       </ul>
     </div>
+
+    <div
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Resize sidebar"
+      :aria-valuenow="sidebarWidth"
+      :aria-valuemin="SIDEBAR_MIN"
+      :aria-valuemax="SIDEBAR_MAX"
+      tabindex="0"
+      class="hidden md:block absolute right-0 top-0 bottom-0 z-20 w-1.5 cursor-col-resize select-none transition-colors hover:bg-ring/35 active:bg-ring/50"
+      @pointerdown.prevent="startResize"
+      @dblclick="setSidebarWidth(SIDEBAR_DEFAULT)"
+      @keydown="onResizeKeydown"
+    />
   </aside>
 </template>
