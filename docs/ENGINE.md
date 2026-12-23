@@ -85,6 +85,7 @@ Optional fields are omitted when empty. `text` is the caption for media.
 | `{"q":"search","text","network"?,"chat_id"?,"offset"?,"limit"}` | `[{"chat_id","chat_name","network","account","account_label","message":Message}]`, SQLite FTS5 over message text, newest first. `network` and `chat_id` narrow hits before `offset`/`limit` pagination applies |
 | `{"q":"media","chat_id","id","thumbnail"?}` | `{"path","mime"}`: downloads on first call (network, may block), then cached under `data_dir/media/` |
 | `{"q":"avatar","chat_id"}` | `{"path","mime"}` or `{"path":""}` when there is none: downloads on first call, cached under `data_dir/avatars/` |
+| `{"q":"chat_media","chat_id","filter","limit"?}` | `[Message]` newest first filtered to `media` (image/video), `files` (file/audio/voice), or `links` (text containing `http://`/`https://`), excluding deleted and failed rows |
 | `{"q":"cache_info"}` | `{"media_bytes","avatar_bytes","files"}` for the media and avatar directories |
 | `{"q":"diagnostics"}` | `{"schema_version","chats","messages","pending"}` for the diagnostics export |
 
@@ -92,9 +93,9 @@ Optional fields are omitted when empty. `text` is the caption for media.
 
 | Command | Effect |
 | :--- | :--- |
-| `wa_login{account?}`, `wa_logout{account?}`, `set_wa_account_label{account,label}`, `tg_qr_login`, `tg_login{phone}`, `tg_code{code}`, `tg_password{password}`, `tg_logout`, `status` | WhatsApp QR pairing (code arrives as `wa_qr`). An absent `wa_login` account reuses an unlinked number or reserves the next slug; a slug re-links that number. `set_wa_account_label` updates the custom display label for that slug. `wa_logout` with an account unlinks only it; without an account unlinks every number. Unlinking WhatsApp or Telegram purges that account's local chats, messages, and cached media. Telegram linking by QR (URL arrives as `tg_qr`) or by phone/code/2FA; `status` re-emits every state |
+| `wa_login{account?}`, `wa_logout{account?}`, `set_wa_label{account,label}`, `tg_qr_login`, `tg_login{phone}`, `tg_code{code}`, `tg_password{password}`, `tg_logout`, `status` | WhatsApp QR pairing (code arrives as `wa_qr`). An absent `wa_login` account reuses an unlinked number or reserves the next slug; a slug re-links that number. `set_wa_label` updates the custom display label for that slug. `wa_logout` with an account unlinks only it; without an account unlinks every number. Unlinking WhatsApp or Telegram purges that account's local chats, messages, and cached media. Telegram linking by QR (URL arrives as `tg_qr`) or by phone/code/2FA; `status` re-emits every state |
 | `send{chat_id,text,reply_to?,client_id,mentions?}` | stores a pending message (with `client_id`) at once, then sends it. The status moves to sent or failed. Transient failures (not connected, timeouts, `net.Error`, Telegram `FLOOD_WAIT`) keep the row pending and retry with a 2s → 30s backoff under a stable network id; older pending rows resume at startup and expire after seven days. `mentions` is `[{id,offset,length}]`: Telegram user ids or WhatsApp JIDs with UTF-16 offsets into `text` |
-| `send_media{chat_id,path,filename?,mime,caption?,voice?,duration_ms?,client_id}` | same, for a file on disk (64 MiB upload limit). `voice:true` sends a voice note (ogg/opus). A file staged in the app's `upload_tmp/` is deleted once it is sent, canceled, or its account is unlinked; other paths are never touched |
+| `send_media{chat_id,path,filename?,mime,caption?,voice?,duration_ms?,client_id}` | same, for a regular file validated inside `<parent(data_dir)>/upload_tmp/` (symlink-safe containment, 64 MiB upload limit). `voice:true` sends a voice note (ogg/opus). Staged files are deleted once sent, canceled, or when their account is unlinked |
 | `react{chat_id,id,key}` | an empty `key` removes own reaction |
 | `edit{chat_id,id,text}` | own messages only |
 | `delete{chat_id,id}` | delete for everyone where allowed |

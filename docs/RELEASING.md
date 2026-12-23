@@ -20,18 +20,18 @@
 
 ## Version and tag
 
-The release tag is `v` + the `version` in `src-tauri/tauri.conf.json` (`tauri-action` uses `tagName: v__VERSION__`). Keep `package.json` in sync for clarity.
+The release tag is `v` + the `version` in `src-tauri/tauri.conf.json` (`tauri-action` uses `tagName: v__VERSION__`). CI enforces matching versions across `package.json`, `src-tauri/tauri.conf.json`, and `src-tauri/Cargo.toml`; also increment `bundleVersion` in `src-tauri/tauri.conf.json`.
 
 ```sh
-# 1. bump the version in src-tauri/tauri.conf.json and package.json
+# 1. bump version in package.json, src-tauri/tauri.conf.json (+ bundleVersion), and src-tauri/Cargo.toml
 git switch main
 git pull
 
 # 2. commit
-git commit -am "chore(release): v0.1.0-alpha.1"
+git commit -am "chore(release): v0.1.0-alpha.X"
 
 # 3. tag the same version and push both
-git tag v0.1.0-alpha.1
+git tag v0.1.0-alpha.X
 git push origin main --tags
 ```
 
@@ -49,7 +49,7 @@ Every release from `v0.1.0-alpha.2` on carries the schema upgrade. `meld.db` mov
 ## Verify the release
 
 1. `gh run list --workflow "Release macOS Alpha"` shows a successful run.
-2. `gh release view v0.1.0-alpha.1` shows a prerelease with the `.dmg` asset.
+2. `gh release view v0.1.0-alpha.X` shows a prerelease with the `.dmg` and `SHA256SUMS.txt` assets.
 3. On a clean machine or a fresh macOS user:
    - download the `.dmg`, drag to Applications, and open it with right-click → **Open** (Gatekeeper bypass),
    - confirm WhatsApp QR linking works,
@@ -61,7 +61,7 @@ Every release from `v0.1.0-alpha.2` on carries the schema upgrade. `meld.db` mov
 | Symptom | Cause / fix |
 | :--- | :--- |
 | Workflow stops at “Verify Telegram build secrets” | `MELD_TG_API_ID` or `MELD_TG_API_HASH` is missing; set both secrets |
-| Release tag does not match the app version | Tag must be `v` + `tauri.conf.json` version, for example `v0.1.0-alpha.1` |
+| Release tag does not match the app version | Tag must be `v` + `tauri.conf.json` version, for example `v0.1.0-alpha.3` |
 | Build succeeds but Telegram says credentials are required | Secret values are empty or whitespace; re-set them and re-run |
 | DMG is published but “damaged” on first open | Expected for ad-hoc signing; use right-click → **Open** or `xattr -cr /Applications/Meld.app` |
 | `macos-latest` architecture changed | The workflow targets `aarch64-apple-darwin`; verify the runner is Apple Silicon before changing targets |

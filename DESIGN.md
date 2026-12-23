@@ -18,7 +18,7 @@ Visual and interaction specification for Meld (macOS now, Android post-alpha; Ta
 | Layer | Choice | Purpose |
 | :--- | :--- | :--- |
 | **Styling** | Tailwind CSS v4 (`tailwindcss` + `@tailwindcss/vite` >= 4.2.2) | CSS-first `@theme` tokens, zero runtime overhead, native Vite 8 support. |
-| **Component Primitives** | `shadcn-vue` (built on `reka-ui`) | Copy-owned, accessible Vue 3 primitives in `src/components/ui/` (`Button`, `Input`, `Textarea`, `Dialog`, `DropdownMenu`, `ContextMenu`, `Popover`, `Sheet`, `Tooltip`, `Avatar`, `Badge`, `ScrollArea`, `Separator`, `Command`). |
+| **Component Primitives** | `shadcn-vue` (built on `reka-ui`) | Copy-owned, accessible Vue 3 primitives in `src/components/ui/` (`Button`, `ContextMenu`, `Dialog`, `DropdownMenu`, `Input`, `Separator`, `Tooltip`). |
 | **Icons** | Hugeicons (`@hugeicons/vue` + `@hugeicons/core-free-icons`) | Free stroke-rounded icon family; softer geometric curves that pair cleanly with Apple-style typography and rounded bubbles without the generic thin-Lucide look. |
 
 Rules:
@@ -49,7 +49,8 @@ Active palette stays strictly disciplined: neutral surfaces + **1 primary accent
 | Focus ring | `--ring` | `#0066D6` | `5.42:1` on `#FFFFFF` |
 | Destructive text / icon | `--destructive` | `#C62828` | `5.62:1` on `#FFFFFF`, `4.92:1` on `#FDECEC` |
 | Destructive tint surface | `--destructive-subtle` | `#FDECEC` | Error banners |
-| Sync OK / Offline dots | `--status-ok` / `--status-idle` | `#1E8E3E` / `#73737D` | Paired with text label (never color-only) |
+| Sync OK / Partial / Offline dots | `--status-ok` / `--status-warn` / `--status-idle` | `#1E8E3E` / `#B45309` / `#73737D` | Paired with text label (never color-only) |
+| Search match highlight | `.rich-body mark` | `#1C1C1E` on `#FDE68A` | High contrast across incoming and outgoing bubbles |
 
 ### Dark Mode Tokens
 
@@ -72,7 +73,7 @@ Active palette stays strictly disciplined: neutral surfaces + **1 primary accent
 | Focus ring | `--ring` | `#4DA3FF` | `7.01:1` on `#141416` |
 | Destructive text / icon | `--destructive` | `#FF7B72` | `7.30:1` on `#141416`, `6.80:1` on `#341A1A` |
 | Destructive tint surface | `--destructive-subtle` | `#341A1A` | Error banners |
-| Sync OK / Offline dots | `--status-ok` / `--status-idle` | `#30D158` / `#8E8E93` | Paired with text label |
+| Sync OK / Partial / Offline dots | `--status-ok` / `--status-warn` / `--status-idle` | `#30D158` / `#F59E0B` / `#8E8E93` | Paired with text label |
 
 ### Network Identifier Badges (Restricted Scope)
 
@@ -150,40 +151,44 @@ Three deliberate responsive bands (no stretched 2-state gap):
    - All interactive controls enforce `>= 44x44px` hit area with `>= 6px` gap between adjacent touch targets.
    - Row `More` button stays visible on touch (`@media (hover: none)` or `< 768px`).
 2. **Medium / Tablet & Narrow Desktop (`768px` to `1023px`):**
-   - 2-pane split with compact sidebar (`280px`) and fluid conversation pane (`min-width: 0`).
-   - Chat header shows quick Pin/Mute icon toggles + `More` dropdown for Archive/Categories.
+   - 2-pane split with resizable sidebar (`240px` to `420px`, persisted, default `320px`) and fluid conversation pane (`min-width: 0`).
+   - Chat header shows Search, Pin, Mute, Info icon toggles + `More` dropdown for Archive/Categories.
 3. **Wide Desktop (`>= 1024px`):**
-   - 2-pane split with comfortable sidebar (`328px`, bounded `280px` to `380px`) and spacious conversation canvas where message bubbles cap at `min(72%, 560px)` for comfortable reading line length.
+   - 2-pane split with resizable sidebar (`240px` to `420px`, persisted, default `320px`) and spacious conversation canvas where message bubbles cap at `min(68%, 560px)` for comfortable reading line length; `ChatInfoDrawer` docks at `320px` on the right when open.
    - Hover actions on room rows and message bubbles (with keyboard focus-within parity).
 
 ## 8. Component Specifications
 
-### A. Sidebar (`RoomList` + `FilterPills`)
-- **Top bar:** Left: `Meld` wordmark + compact live sync status pill (solid dot + label: `Synced` / `Offline` / `Error`, never pulsing). Right: icon buttons with tooltips for `Manage categories` (`FolderAddIcon`) and `Account / Sign out` (`Logout01Icon`).
-- **Search field:** Rounded (`10px`) recessed input (`--row-hover` fill, subtle focus ring) with leading `Search01Icon` and clear `Cancel01Icon` button when non-empty.
-- **Filter bar:** Horizontally scrollable single row of filter pills (`All`, `Unread`, `WhatsApp`, `Telegram`, `Archived`) followed by a subtle vertical hairline divider and user custom categories (`folders`). Eliminates the stacked double-bar chrome on mobile.
+### A. Sidebar (`RoomList`)
+- **Top bar:** Left: `Meld` wordmark + clickable live sync status pill (`Synced` / `Partial` / `Offline` / `Error` opening connection details dropdown). Right: icon buttons with tooltips for `Search messages` (`Cmd+K`) and `Settings` (`Cmd+,`).
+- **Search field:** Rounded (`10px`) recessed input (`--search-bg` fill, subtle focus ring) with leading `Search01Icon`, clickable `⌘K` pill when empty, and clear `Cancel01Icon` button when non-empty.
+- **Filter bar:** Horizontally scrollable single row of filter pills (`All`, `Unread`, `WhatsApp`, `Telegram`, optional per-account WA pills when >1 linked, `Archived`) followed by a subtle vertical hairline divider and user custom categories (`folders`). Supports mouse-wheel horizontal scroll and auto-scrolls the active pill into view.
 - **Room row:**
   - Left: `40px` circular avatar (contact photo when available, otherwise deterministic muted-tone initials circle) with an `18px` bottom-right network badge chip (`WA`/`TG`) ringed by a `2px` `--sidebar` cutout.
-  - Body: Top line = room name + pinned/muted micro icons + tabular timestamp. Bottom line = single-line preview + unread pill (primary blue when highlighted/unmuted, neutral muted gray when muted) + hover/touch `More` trigger.
-  - Right-click opens `shadcn-vue` `ContextMenu` (Pin, Mute, Archive, category checkboxes, Manage categories).
+  - Body: Top line = room name + pinned/muted micro icons + tabular timestamp. Bottom line = `Draft:` preview (in accent color when unsent text exists) or single-line preview + unread pill + overlaid hover/touch `More` trigger (zero reflow jitter).
+  - Right-click opens `ContextMenu` (Preview without reading, Mark as read when unread, Pin, Mute, Archive, category checkboxes, Manage categories).
 
-### B. Conversation Pane (`ChatPane`)
-- **Empty state (desktop, no chat selected):** Quiet centered prompt naming the next action ("Select a chat to start messaging") with no fake metrics or generic illustrations.
-- **Sticky translucent header:** Left: mobile Back button + `34px` avatar with network corner badge + room title + subtitle (`WhatsApp` / `Telegram` plus subtle state text like `Muted` or `Pinned`). Right: compact icon buttons (desktop) or single `DropdownMenu` overflow (mobile) for Pin, Mute, Archive, and Categories.
-- **Message timeline:**
-  - **Date dividers:** Centered neutral pill (`Today`, `Yesterday`, `Mon, Dec 7`).
-  - **Smart bubble grouping:** Messages from the same sender within 3 minutes cluster together (`2px` vertical gap inside a cluster, `10px` between clusters). Only the first message in a group-chat cluster shows the sender name; only the last message in a cluster shows the timestamp (or hovering/tapping reveals exact time on inner bubbles).
-  - **Bubble styling:** Outgoing = solid `--primary` blue with `#FFFFFF` text; Incoming = solid `--bubble-in` gray with `--foreground` text. Non-text messages render as clean structured media cards with a Hugeicons icon, image/video preview, and type/filename label instead of raw italic brackets.
-  - **Pagination & scroll hygiene:** Loading older messages preserves the current scroll anchor (`scrollHeight` delta restoration) so reading position never jumps. Scrolling up > 240px reveals a floating `ArrowDown01Icon` jump-to-bottom button.
-- **Auto-growing composer:**
-  - Pill-ended container (`20px` radius) housing an auto-resizing `<textarea>` (1 to 5 rows max before internal scroll) + `32px` (desktop) / `36px` (mobile) circular `--primary` blue `ArrowUp02Icon` send button that activates when non-empty.
+### B. Conversation Pane (`ChatPane` + `src/components/chat/*`)
+- **Empty state (desktop, no chat selected):** Quiet centered prompt with `"Manage accounts"` button and compact `⌘K` Quick switcher + `⌘⇧U` Next unread hints.
+- **Sticky translucent header (`ChatHeader`):** Left: mobile Back button + clickable `36px` avatar/title block opening `ChatInfoDrawer` + subtitle (`WhatsApp` / `Telegram` plus subtle state text like `Muted` or `Pinned`). Right: Search (`Cmd+F`), Pin, Mute, Archive, Categories, and Info icon toggles (or single `DropdownMenu` overflow on narrower widths).
+- **Inline search bar (`InChatSearchBar`):** Match count stepper (`Enter` older / `Shift+Enter` newer) with `.rich-body mark` highlighting across visible bubbles.
+- **Message timeline (`MessageRow`):**
+  - **Date dividers:** Centered neutral label (`Today`, `Yesterday`, `Mon, Dec 7`).
+  - **Smart bubble grouping:** Messages from the same sender within 3 minutes cluster together (`2px` vertical gap inside a cluster, `10px` between clusters). Only the first message in a group-chat cluster shows the sender name; only the last message in a cluster shows the timestamp (or hovering reveals exact time on inner bubbles).
+  - **Actions:** Double-click non-interactive bubble area to reply; hover strip with tooltips for Reply, React, and More (`Copy text`, `Copy image` for both own and incoming, `Forward`, `Edit`, `Delete`).
+  - **Pagination & scroll hygiene:** Loading older messages preserves the current scroll anchor so reading position never jumps. Scrolling up > 240px reveals a floating jump-to-bottom pill (switching to `"Latest"` when anchored to a search result).
+- **Auto-growing composer (`MessageComposer`):**
+  - Pill-ended container housing attach button, auto-resizing `<textarea>` (1 to 5 rows max), `EmojiPickerPopover`, and `VoiceRecorderBar` / circular `--primary` blue `ArrowUp02Icon` send button.
+  - Selecting text floats a compact formatting mini-bar (`B`, `I`, `S`, `<>`) immediately above the input pill with toggle-off support. Multi-file staging adds an `+ Add` chip and caption note.
   - `Enter` sends on desktop, `Shift+Enter` inserts newline.
 
 ### C. Modals & Drawers
-- **`CategoryModal` (`Dialog`):** Keyboard-trapped, Escape-closable, clean create row + inline rename/delete list with clear empty state explaining how to assign chats.
-- **Login / Onboarding (`LoginView`, `LinkWhatsApp`, `LinkTelegram`):** Centered card on `--sidebar` canvas, visible `<label for>` on every input, honest placeholders (`+1 555 0100`, `12345`), inline error banner with icon + recovery hint, and an inline unofficial-client ban-risk notice.
-- **`SearchModal` (`Command` dialog, `Cmd+K`):** Cross-network hits with avatar badges and jump-to-message.
-- **Message surfaces reuse the same tokens:** Reply preview bar above the composer, reaction pills tucked beneath bubble corners, and media cards with explicit `aspect-ratio` dimensions to prevent layout shift.
+- **`SettingsModal` (`Dialog`):** Tabs for General (appearance, time format, notifications, cache, launch at login, diagnostics export, shortcuts, sign out, about), Accounts (`AccountsModal` embedded), and Categories (create, rename, inline-confirmed delete).
+- **`ChatInfoDrawer`:** Slide-over (`<lg`) or docked `320px` right panel (`lg:`) with quick actions and `Media`, `Files`, `Links`, and group `Members` tabs.
+- **`ForwardModal` (`Dialog`):** Filterable cross-network chat picker with keyboard navigation and 1-line preview.
+- **`RoomPeek`:** Read-only floating preview card (`shadow-float`, `cutout="canvas"`, positioned dynamically beside the resizable sidebar) that never sends read receipts.
+- **Login / Onboarding (`LoginView`, `LinkWhatsApp`, `LinkTelegram`):** Centered cards on `--sidebar` canvas with macOS drag spacer, visible `<label for>` on every input, inline error banner, and unofficial-client ban-risk notice.
+- **`SearchModal` (`Dialog`, `Cmd+K`):** Quick switcher + cross-network message search with archived-chat lookup, keyboard footer hints, and pagination.
 
 ## 9. Interaction, Accessibility & States
 

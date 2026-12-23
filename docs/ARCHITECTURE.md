@@ -8,15 +8,20 @@ Companion to [ENGINE.md](./ENGINE.md) (C ABI and engine contract), [RESEARCH.md]
 meld/
 ├── AGENTS.md                  agent guide (constraints, safety, commands)
 ├── BLUEPRINT.md               product scope + locked decisions
+├── CHANGELOG.md               release history and upgrade notes
+├── CODE_OF_CONDUCT.md         community standards
+├── CONTRIBUTING.md            dev setup, verification, and PR guidelines
 ├── DESIGN.md                  visual & interaction specification
 ├── LICENSE                    MIT
 ├── README.md
 ├── SECURITY.md                vulnerability disclosure and known limitations
 ├── .github/
+│   ├── dependabot.yml         grouped weekly updates (gomod, cargo, npm, actions)
+│   ├── release.yml            automated release notes categories
 │   ├── ISSUE_TEMPLATE/        bug report / feature request forms
 │   ├── pull_request_template.md
 │   └── workflows/
-│       ├── ci.yml             Go tests, cargo check, and Vue typecheck on pushes/PRs
+│       ├── ci.yml             Go tests/vet/fmt, cargo check/clippy/test, Vitest, vue-tsc, build, hygiene
 │       └── release.yml        macOS alpha .dmg build & GitHub prerelease workflow
 ├── docs/
 │   ├── ARCHITECTURE.md        this file
@@ -27,8 +32,9 @@ meld/
 │   └── plans/                 plan → execution workflow, ongoing/ and done/ plans
 ├── design/
 │   └── meld-hero.figcraft     FigCraft source for the README hero (export: docs/assets/hero.png)
-├── package.json               Vue 3 + Vite + Tauri CLI (pnpm)
+├── package.json               Vue 3 + Vite + Vitest + Tauri CLI (pnpm)
 ├── vite.config.ts
+├── vitest.config.ts
 ├── index.html
 ├── engine/                    embedded Go messaging engine
 │   ├── go.mod                 Go 1.27.3, whatsmeow, gotd/td, modernc.org/sqlite
@@ -38,22 +44,26 @@ meld/
 │   └── internal/core/         WhatsApp + Telegram managers, SQLite store, event batcher
 ├── src/                       Vue 3 + TypeScript UI
 │   ├── main.ts
-│   ├── App.vue                2-pane shell
+│   ├── App.vue                2-pane shell (lazy-loaded modals and peek card)
 │   ├── assets/main.css        Tailwind v4 theme tokens
-│   ├── components/            RoomList, ChatPane, LoginView, LinkWhatsApp, LinkTelegram,
+│   ├── components/            RoomList, RoomPeek, ChatPane, LoginView, LinkWhatsApp, LinkTelegram,
 │   │                          QrCode, SettingsModal, AccountsModal, SearchModal,
-│   │                          MediaMessage, MediaLightbox, ToastHost, ui/*
+│   │                          MediaMessage, MediaLightbox, ToastHost, ui/*,
+│   │                          chat/ (ChatHeader, InChatSearchBar, MessageRow, MessageComposer,
+│   │                                 VoiceRecorderBar, EmojiPickerPopover, ChatInfoDrawer, ForwardModal)
 │   ├── lib/                   ipc.ts (typed invoke/listen), media.ts (blob cache + photo
 │   │                          preview downscaling), mentions.ts (@ query + mention ranges),
+│   │                          prefs.ts (time format, notifications, sidebar width),
 │   │                          engineAccounts.ts, notifications.ts,
-│   │                          richtext.ts, theme.ts, toast.ts, format.ts, utils.ts
-│   ├── stores/                session.ts (room list + timeline state)
+│   │                          richtext.ts, theme.ts, toast.ts, format.ts, utils.ts,
+│   │                          __tests__/ (Vitest unit tests)
+│   ├── stores/                session.ts (room list, reactive drafts, timeline state)
 │   └── types/                 ambient declarations (hugeicons.d.ts)
 └── src-tauri/
-    ├── Cargo.toml             tauri 2.13.0, plugins, serde, tokio, mime, ogg,
-    │                          rusty-opus, symphonia, percent-encoding
+    ├── Cargo.toml             tauri 2.13.0, plugins (audio-recorder, autostart, notification),
+    │                          serde, tokio, ogg, rusty-opus, symphonia, percent-encoding
     ├── build.rs               compiles engine/ via `go build -buildmode=c-archive`
-    ├── tauri.conf.json        app metadata, macOS ad-hoc signing + dmg target
+    ├── tauri.conf.json        app metadata, strict CSP, macOS ad-hoc signing + dmg target
     ├── Entitlements.plist     audio-input entitlement
     ├── Info.plist             NSMicrophoneUsageDescription
     ├── capabilities/          default Tauri capability permissions
@@ -61,13 +71,14 @@ meld/
         ├── main.rs
         ├── lib.rs             Tauri builder, setup, command registration, lifecycle
         ├── engine.rs          unsafe C FFI wrapper + callback bridge to Rust
+        ├── diagnostics.rs     redacted diagnostics export formatting and log tail
         ├── dto.rs             serde DTOs mirroring src/lib/ipc.ts
         ├── voice.rs           WAV → OGG/Opus transcode for voice notes
         ├── commands/
-        │   ├── engine.rs      engine_accounts
+        │   ├── engine.rs      engine_accounts, set_wa_account_label, allowlisted engine_command
         │   └── mod.rs         IPC command handlers backed by the Go engine
         └── local/
-            ├── mod.rs         LocalState, event worker, folders.json persistence, upload temp dir
+            ├── mod.rs         LocalState, private file/dir helpers, event worker, folders.json
             └── mapper.rs      EngineChat/EngineMessage -> RoomSummary/TimelineItem mapping
 ```
 
@@ -121,7 +132,7 @@ All persistent state lives inside Tauri's `app_data_dir()` (on macOS: `~/Library
 - **Stable IDs:**
   - WhatsApp chats: `wa:<account>:<jid>`, where `<account>` is the local slug (`wa1`, `wa2`, …) and the JID is `@s.whatsapp.net`, `@g.us`, or `@lid`, preferring phone-number JIDs when known.
   - Telegram chats: `tg:user:<id>`, `tg:chat:<id>`, `tg:channel:<id>`. Access hashes stay inside `meld.db`, never in IPC IDs.
-- **WhatsApp accounts:** one `sqlstore.Container` holds every paired device and the engine runs one client per device. `wa_accounts` maps slug -> JID/label/push name; `accounts` is keyed by `(network, account)` with Telegram on `''`. A chat command is routed by the slug in its id, so send, react, edit, delete, media, members, and typing use that room's number. Unlinking WhatsApp or Telegram purges that account's local chats, messages, and cached media from disk and clears matching session state. Custom labels are editable via `set_wa_label` (`set_wa_account_label` in the engine) and shown on every room and in the composer.
+- **WhatsApp accounts:** one `sqlstore.Container` holds every paired device and the engine runs one client per device. `wa_accounts` maps slug -> JID/label/push name; `accounts` is keyed by `(network, account)` with Telegram on `''`. A chat command is routed by the slug in its id, so send, react, edit, delete, media, members, and typing use that room's number. Unlinking WhatsApp or Telegram purges that account's local chats, messages, and cached media from disk and clears matching session state. Custom labels are editable via `set_wa_label` (`set_wa_account_label` command in Rust) and shown on every room and in the composer.
 - **Local chat flags:** pin, mute, and archive overrides are stored in SQLite `local_flags` so user choices survive restarts and incoming syncs without writing upstream MTProto state.
 - **Dock & tray unread badge:** total unread count drives the macOS Dock icon badge and menu-bar tray indicator.
 - **Channel noise control:**
@@ -148,14 +159,18 @@ open_room_around(room_id, event_id, limit?) -> TimelineItem[]   // anchored wind
 peek_room(room_id, limit?) -> TimelineItem[]   // read-only snapshot; never calls open_room or mark_read
 paginate_back(room_id) -> boolean
 send_text(room_id, body, reply_to?, mentions?)
-fetch_media(source, mode?, width?, height?, crop?) -> bytes
-save_media(source, suggested_name?) -> string
+fetch_media(source, mode?) -> bytes
+save_media(source, filename) -> string
 reveal_in_finder(path)
 startup_error() -> StartupFailure | null     // { message, data_dir }
 export_diagnostics() -> string                // file path written to Downloads
+autostart_enabled() -> boolean
+set_autostart(enabled)
 cache_info() -> CacheInfo                     // { media_bytes, avatar_bytes, files }
 clear_media_cache() -> u64                    // bytes freed
 get_chat_members(room_id) -> ChatMember[]
+chat_media(room_id, filter, limit?) -> TimelineItem[]  // media | files | links
+forward_message(source_room_id, event_id, target_room_id)
 send_media(bytes, headers)
 send_reaction(room_id, event_id, key) -> boolean
 edit_message(room_id, event_id, body)
@@ -170,12 +185,12 @@ cancel_send(room_id, local_echo_id) -> boolean
 set_room_pinned(room_id, pinned)
 set_room_archived(room_id, archived)
 set_room_muted(room_id, muted)
-search_messages(query, network?, next_batch?, chat_id?) -> SearchResponse
+search_messages(query, network?, room_id?, next_batch?) -> SearchResponse
 get_folders() -> Folder[]
 save_folders(folders)
 engine_accounts() -> EngineAccount[]          // { network, account, state, id, name, label }
-set_wa_label(account, label)
-command_async(command)                      // fire-and-forget engine command
+set_wa_account_label(account, label)
+engine_command(command)                       // allowlisted auth/status commands only
 ```
 
 Events (Rust → Vue, `listen`):
@@ -193,11 +208,12 @@ engine_event      { type: "wa_qr" | "tg_qr" | "wa_state" | "tg_state" | "message
 
 - **Threads:** not implemented; no thread commands, events, or UI exist (`F1`).
 - **Telegram channels:** broadcast channels are always skipped; there is no opt-in command or UI (`F2`).
-- **Media resizing:** `fetch_media` accepts `width`/`height`/`crop` but the engine ignores them; the UI downscales photo previews client-side.
 
 ## Security boundaries
 
 - **No central backend:** All protocol traffic goes directly from the user's device to WhatsApp and Telegram.
+- **Strict webview CSP:** `src-tauri/tauri.conf.json` enforces a strict production CSP (`devCsp: null` for local Vite HMR) alongside HTML escaping in `src/lib/richtext.ts`.
+- **Allowlisted IPC & path containment:** `engine_command` allows only auth/status commands (no raw `command_async` exposed). Go `send_media` validates canonical containment inside `upload_tmp/`, Rust `query_media_file` enforces canonical containment inside `engine/{media,avatars}/`, `reveal_in_finder` confines paths to Downloads and app data, and `sanitize_filename` strips leading dots.
 - **Telegram app credentials:** `MELD_TG_API_ID` and `MELD_TG_API_HASH` are supplied via build-time environment variables (or GitHub Actions secrets in CI) and never committed to source control.
-- **Local storage:** Session keys (`whatsapp.db`, `telegram.session`), message history (`meld.db`), and cached media live in the user's local OS app data directory (`0700` created by the engine).
-- **Public repo hygiene:** Secret/path grep runs before every commit (`AGENTS.md`).
+- **Local storage:** Session keys (`whatsapp.db`, `telegram.session`), message history (`meld.db`), `folders.json`, and staged uploads are restricted to `0700` dirs / `0600` files on Unix inside the user's OS app data directory. Signing out clears in-memory and `localStorage` drafts and recent emojis.
+- **Public repo hygiene:** Secret/path grep runs before every commit (`AGENTS.md`) and in CI.

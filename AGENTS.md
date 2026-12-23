@@ -4,7 +4,7 @@ Read order for any session: `docs/plans/README.md` (plan → execution workflow)
 
 ## Layout
 
-- `src/` Vue 3 + TS UI · `src-tauri/` Rust core (`engine.rs` FFI, `local/` state + mapper, `commands/` IPC handlers, `build.rs` compiling the Go archive) · `engine/` embedded Go engine (`whatsmeow`, `gotd/td`, `modernc.org/sqlite`) · `.github/workflows/` release automation · `docs/` execution docs.
+- `src/` Vue 3 + TS UI (`components/chat/` for conversation submodules, `lib/__tests__/` for Vitest) · `src-tauri/` Rust core (`engine.rs` FFI, `local/` state + mapper, `commands/` IPC handlers, `diagnostics.rs`, `build.rs` compiling the Go archive) · `engine/` embedded Go engine (`whatsmeow`, `gotd/td`, `modernc.org/sqlite`) · `.github/workflows/` release automation · `docs/` execution docs.
 - One Rust crate (`src-tauri`), one Go module (`engine`), pnpm for the frontend.
 
 ## Plans & execution
@@ -44,7 +44,9 @@ Also verify staged file list (`git diff --cached --name-only`) contains no gitig
 ```sh
 cd engine && go test ./...                             # Go engine unit + store tests
 cargo check --manifest-path src-tauri/Cargo.toml       # Rust typecheck + C archive link
+cargo test --manifest-path src-tauri/Cargo.toml        # Rust unit tests
 cargo build --manifest-path src-tauri/Cargo.toml       # full Rust + Go engine build
+pnpm test                                              # Vitest frontend unit tests
 pnpm exec vue-tsc --noEmit                             # TypeScript / Vue typecheck
 pnpm install && pnpm tauri dev                         # macOS dev app
 pnpm tauri build                                       # macOS release .app + .dmg
@@ -52,6 +54,6 @@ pnpm tauri build                                       # macOS release .app + .d
 
 Set `MELD_TG_API_ID` and `MELD_TG_API_HASH` in your shell before running `cargo build`, `pnpm tauri dev`, or `pnpm tauri build` if you want Telegram linking enabled in the binary.
 
-Toolchain (verified 2026-12-14): Go 1.27.3, Rust 1.100.1 (`aarch64-apple-darwin`), Xcode 27.2, Node 26.12 / pnpm 11.9.
+Toolchain (verified 2026-12-23): Go 1.27.3, Rust 1.100.1 (`aarch64-apple-darwin`), Xcode 27.2, Node 26.12 / pnpm 11.9.
 
 After code changes: `git status` + `git diff` to confirm zero unexpected side effects. Re-verify pinned versions (`docs/RESEARCH.md`) before any dependency bump.

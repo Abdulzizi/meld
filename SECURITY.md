@@ -33,6 +33,15 @@ Out of scope:
 - Gatekeeper warnings caused by ad-hoc signing,
 - data loss during alpha upgrades.
 
+## Hardening controls
+
+- Production webviews run under a strict Content Security Policy (`src-tauri/tauri.conf.json`).
+- The webview can call only allowlisted auth/status engine commands (`engine_command`); raw command execution is internal to Rust.
+- File uploads (`send_media`) require canonical containment inside `upload_tmp/`, media reads (`query_media_file`) require canonical containment inside `engine/{media,avatars}/`, Finder reveals are confined to Downloads and app data, and downloaded filenames strip leading dots.
+- App data directories and sensitive local files (`meld.db`, `whatsapp.db`, `telegram.session`, `folders.json`, staged uploads) use `0700`/`0600` permissions on Unix.
+- Signing out wipes in-memory and `localStorage` drafts and recent emojis.
+- Diagnostics exports redact home paths, long digit runs, email addresses, and `@username` handles.
+
 ## Known limitations
 
 - **Unofficial clients carry ban risk.** This is a product risk accepted by every user, not a vulnerability.

@@ -35,12 +35,12 @@ Scope: Implement Wave 3 audit items across three disjoint parallel tracks after 
 ### P4: Stale docs tidy-up
 - Sync `docs/ARCHITECTURE.md`, `docs/ENGINE.md`, `docs/RESEARCH.md`, `docs/RELEASING.md`, `DESIGN.md`, `README.md`, `SECURITY.md`, `BLUEPRINT.md`, `CHANGELOG.md`, `AGENTS.md`, and `docs/ROADMAP.md` with the current codebase.
 
-## Automated exit checks
-- `pnpm test`
-- `pnpm exec vue-tsc --noEmit && pnpm build`
-- `cd engine && go test -race ./... && go vet ./... && test -z "$(gofmt -l .)"`
-- `cargo check --manifest-path src-tauri/Cargo.toml && cargo test --manifest-path src-tauri/Cargo.toml`
-- Secret/path grep, em-dash grep, and code comment check across all modified/added files
+## Automated exit checks (passed 2026-12-23)
+- [x] `pnpm test` (4 files, 19 tests passed)
+- [x] `pnpm exec vue-tsc --noEmit && pnpm build` (lazy-loaded modal and drawer chunks split)
+- [x] `cd engine && go test -race ./... && go vet ./... && test -z "$(gofmt -l .)"`
+- [x] `cargo check --manifest-path src-tauri/Cargo.toml && cargo test --manifest-path src-tauri/Cargo.toml`
+- [x] Secret/path grep, em-dash grep, and code comment check across all modified/added files
 
 ## Manual GUI checks remaining
 - Verify production build loads cleanly under the strict CSP in `pnpm tauri build` (images, avatars, video, audio, IPC, inline styles).

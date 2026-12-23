@@ -27,15 +27,16 @@ Unlike webview wrappers, Meld talks to both networks directly through an embedde
 
 | Feature | What it does |
 | :--- | :--- |
-| One inbox | WhatsApp and Telegram chats merged in a single two-pane window, with network badges, filter pills, and custom local folders. |
+| One inbox | WhatsApp and Telegram chats merged in a single two-pane window with a resizable sidebar, network badges, filter pills, `Draft:` indicators, row `Mark as read`, and custom local folders. |
 | Multi-account WhatsApp | Link multiple WhatsApp numbers with custom labels, per-account routing, and sidebar filtering. |
-| Chat parity & rich text | Rich text formatting, quote-replies, mentions with `@` member suggestions, reactions, edits, deletes, voice notes, read receipts, and typing indicators. |
-| Multi-file attachments & downloads | Attach multiple files (up to 64 MB), lazy on-demand media cache (2 GiB cap), native save to Downloads, and reveal in Finder. |
+| Chat parity & rich text | Rich text formatting with a selection toolbar, emoji picker, quote-replies, double-click reply, mentions with `@` member suggestions, cross-network forwarding, reactions, edits, deletes, voice notes, read receipts, and typing indicators. |
+| Chat Info & shared items | Side drawer with shared **Media**, **Files**, **Links**, and group **Members** loaded from local SQLite. |
+| Multi-file attachments & downloads | Attach multiple files (up to 64 MB), lazy on-demand media cache (2 GiB cap), audio/video/file downloads to Downloads, copy image (`Cmd+C` in lightbox), lightbox zoom-pan, and reveal in Finder. |
 | Quiet Chat Peek | Option+click any chat to read recent messages without sending read receipts. |
-| Search & navigation | Quick Switcher (`Cmd+K`), in-chat search (`Cmd+F`), and paginated SQLite FTS5 universal search across both networks. |
+| Search & navigation | Quick Switcher (`Cmd+K`, includes archived chats), inline in-chat search bar (`Cmd+F`) with match stepper and highlighting, and paginated SQLite FTS5 universal search across both networks. |
 | Menu-bar lifecycle | Close-to-tray menu-bar app, optional launch at login, and Dock/tray unread badges. |
 | Offline resilience | Local send queue with exponential retry backoff and stable network IDs. |
-| On-device by design | Messages, sessions, and media live in your app data directory. Nothing is sent to a Meld server. |
+| On-device & hardened | Strict production CSP, allowlisted IPC, canonical upload/media path containment, `0700`/`0600` local file permissions, and draft clearing on Sign Out. |
 | Diagnostics export | Redacted local diagnostics export under **Settings -> General -> Export diagnostics** for bug reports. |
 
 ## Why Meld?
@@ -52,10 +53,17 @@ Unlike webview wrappers, Meld talks to both networks directly through an embedde
 
 | Shortcut | Action |
 | :--- | :--- |
-| `Cmd+K` | Open Quick Switcher |
-| `Cmd+F` | Search inside the active chat |
+| `Cmd+K` | Open Quick Switcher and universal search |
+| `Cmd+F` | Open inline search bar inside the active chat |
+| `Cmd+Shift+U` | Jump to next unread chat (unmuted first) |
+| `Cmd+1..5` | Switch sidebar filter (`All`, `Unread`, `WhatsApp`, `Telegram`, `Archived`) |
+| `Alt+Up / Down` | Switch between visible chats |
 | `Option+Click` | Quiet Chat Peek (read without sending read receipts) |
-| `Escape` | Close active modal, lightbox, or peek card |
+| `Up Arrow` | Edit your last sent message (when composer is empty) |
+| `Cmd+B / I / E / Shift+X` | Bold, italic, inline code, or strikethrough |
+| `Double-click message` | Reply to message |
+| `Cmd+,` | Open Settings |
+| `Escape` | Unzoom lightbox, close panel/drawer, or cancel edit/reply |
 
 Android is planned after the macOS alpha and needs a foreground service for background receive; see [docs/ROADMAP.md](./docs/ROADMAP.md).
 
@@ -102,6 +110,8 @@ Verify the code:
 ```sh
 cd engine && go test ./...
 cargo check --manifest-path src-tauri/Cargo.toml
+cargo test --manifest-path src-tauri/Cargo.toml
+pnpm test
 pnpm exec vue-tsc --noEmit
 ```
 

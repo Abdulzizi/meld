@@ -24,11 +24,11 @@ Free, 0 USD-budget personal unified chat app for macOS (`WhatsApp` + `Telegram` 
 | **Phase 1 Networks** | WhatsApp and Telegram (direct on-device clients in a merged feed). Discord is on hold (no engine support in Phase 1) |
 | **Noisy Channels** | DMs and groups auto-synced; Telegram broadcast channels skipped in Phase 1 (per-channel opt-in deferred, see `docs/ROADMAP.md` F2); per-chat mute and hide/archive controls |
 | **UI Direction** | Minimal native-feeling 2-pane chat (Telegram / Apple Messages feel) |
-| **Chat Parity (Phase 1)** | Text, rich text formatting, quote-replies, mentions with member suggestions, images/video/files (multi-file uploads up to 64 MB), voice notes, reactions, edit/delete, read receipts, typing. Thread data is not implemented yet (`docs/ROADMAP.md` F1) |
+| **Chat Parity (Phase 1)** | Text, rich text formatting with selection toolbar, emoji picker, quote-replies, double-click reply, mentions with member suggestions, cross-network forwarding, images/video/files (multi-file uploads up to 64 MB), voice notes, reactions, edit/delete, read receipts, typing. Thread data is not implemented yet (`docs/ROADMAP.md` F1) |
 | **Deferred (Phase 2)** | Multi-account per network (WhatsApp done under the 2026-12-14 override, [plan](./docs/plans/done/multi-account-whatsapp.md)), calls, sticker packs, polls, WA Status, local app-lock / DB encryption |
-| **Power Tools (Phase 1)** | Local SQLite FTS5 universal search + network/unread filter pills + custom categories/folders |
+| **Power Tools (Phase 1)** | Local SQLite FTS5 universal search, inline in-chat search with highlighting, Chat Info drawer (Media/Files/Links/Members), resizable sidebar, `Draft:` indicators, row `Mark as read`, network/unread filter pills, custom categories/folders |
 | **Power Tools (Phase 2)** | Incognito read, snooze/archive/send-later, merged contacts, local/free AI summaries & voice transcription, Obsidian/task capture |
-| **Encryption (Phase 1)** | Direct protocol transport encryption (WhatsApp Signal/Noise via `whatsmeow`, Telegram MTProto via `gotd/td`) + private local disk storage |
+| **Encryption & Security (Phase 1)** | Direct protocol transport encryption (WhatsApp Signal/Noise via `whatsmeow`, Telegram MTProto via `gotd/td`), strict production CSP, allowlisted IPC, canonical upload/media path containment, and `0700`/`0600` local disk permissions |
 | **Client Stack** | Tauri v2 + Vue 3 / TypeScript UI + Rust (`src-tauri`) + embedded Go engine (`engine/`) |
 | **Android Push** | Deferred with Android; it requires an Android foreground service for background receive (not built yet), and there is no server push gateway |
 | **History & Offline** | 90-day WhatsApp initial history sync, up to 300 Telegram dialogs + update-state recovery across restarts, lazy on-demand media cache, local pending send queue + retry |
