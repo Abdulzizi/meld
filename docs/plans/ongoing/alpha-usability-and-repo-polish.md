@@ -57,20 +57,23 @@ Fix alpha usability defects across message rendering, sync state reporting, atta
 
 ## Phases
 
-- [ ] **P1 Track A bug fixes (`#1`-`#6`)** - Resolve alpha usability bugs and add `degraded` sync state handling.
+- [x] **P1 Track A bug fixes (`#1`-`#6`)** - Resolve alpha usability bugs and add `degraded` sync state handling.
   - Files: `engine/internal/core/`, `src-tauri/src/`, `src/`.
   - Verify: `cd engine && go test ./... && cargo check --manifest-path src-tauri/Cargo.toml && pnpm exec vue-tsc --noEmit`.
   - Exit: Track A tests pass and all 6 bug fixes are verified locally.
+  - Note: merged (`25517c5`); automated checks passed; live GUI checks (Quiet Peek, Clear cache, Telegram restart flag persistence, partial disconnect banner, notifications) remain manual.
 
-- [ ] **P2 Track C engine, IPC, and UX (`#7`-`#10`, `#12`-`#13`)** - Ship `local_flags`, `set_wa_label`/`set_wa_account_label`, paginated/scoped search, Quick Switcher (`Cmd+K`), in-chat search (`Cmd+F`), rich text formatting, multi-file attachments (64 MB), `save_media`, `reveal_in_finder`, and Dock/tray unread badge.
+- [x] **P2 Track C engine, IPC, and UX (`#7`-`#10`, `#12`-`#13`)** - Ship `local_flags`, `set_wa_label`/`set_wa_account_label`, paginated/scoped search, Quick Switcher (`Cmd+K`), in-chat search (`Cmd+F`), rich text formatting, multi-file attachments (64 MB), `save_media`, `reveal_in_finder`, and Dock/tray unread badge.
   - Files: `engine/internal/core/store.go`, `engine/internal/core/engine.go`, `src-tauri/src/`, `src/`.
   - Verify: `cd engine && go test ./... && cargo test --manifest-path src-tauri/Cargo.toml && pnpm build`.
   - Exit: Engine, Rust, and frontend checks pass; new commands and UI paths work as specified.
+  - Note: merged (`ad4e76a`); automated checks passed; live GUI checks (Dock/tray badge, `save_media` + Reveal in Finder, copy image, multi-file upload, editable WA label, keyboard shortcuts) remain manual.
 
-- [ ] **P3 Track B repo polish & docs sync (`#15`-`#18`)** - Add community health files, Dependabot, Changelog, release notes config, CI hardening, `bundleVersion: "3"`, README overhaul, and doc/template sync.
+- [x] **P3 Track B repo polish & docs sync (`#15`-`#18`)** - Add community health files, Dependabot, Changelog, release notes config, CI hardening, `bundleVersion: "3"`, README overhaul, and doc/template sync.
   - Files: `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `CHANGELOG.md`, `README.md`, `BLUEPRINT.md`, `.gitignore`, `.github/`, `src-tauri/tauri.conf.json`, `docs/ROADMAP.md`, `docs/ARCHITECTURE.md`, `docs/ENGINE.md`.
   - Verify: YAML validation for `.github/**/*.yml`, local markdown link check, secret/path grep.
   - Exit: All checks pass and branch commit is clean with no comments or AI attribution.
+  - Note: merged (`34ec399`); live GitHub settings applied (Wiki/Projects disabled, Discussions enabled, 5 domain labels created).
 
 ## Acceptance criteria
 

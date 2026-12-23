@@ -41,16 +41,6 @@ pub struct ConnectionStates {
 }
 
 impl ConnectionStates {
-    pub fn wa_aggregate_state(&self) -> &'static str {
-        if self.wa.values().any(|state| state == "connected") {
-            "connected"
-        } else if self.wa.is_empty() {
-            ""
-        } else {
-            "logged_out"
-        }
-    }
-
     fn has_reconnecting(&self) -> bool {
         self.wa
             .values()
