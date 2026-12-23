@@ -1,6 +1,6 @@
 # Contributing to Meld
 
-Thanks for helping improve Meld. Read [AGENTS.md](./AGENTS.md) and [BLUEPRINT.md](./BLUEPRINT.md) first so your change fits the project's scope and constraints.
+Thanks for helping improve Meld. Read [AGENTS.md](../AGENTS.md) and [BLUEPRINT.md](../BLUEPRINT.md) first so your change fits the project's scope and constraints.
 
 ## Scope
 
@@ -48,13 +48,14 @@ Run all relevant checks locally:
 cd engine && go test ./... && go vet ./... && test -z "$(gofmt -l .)"
 cargo check --manifest-path src-tauri/Cargo.toml
 cargo test --manifest-path src-tauri/Cargo.toml
+pnpm test
 pnpm exec vue-tsc --noEmit
 pnpm build
 ```
 
 ## Plan workflow
 
-Non-trivial changes (new engine or IPC surface, schema change, migration, multi-file refactor, or multi-session work) require a plan in `docs/plans/ongoing/` and a line in [docs/ROADMAP.md](./docs/ROADMAP.md) before the first code commit. See [docs/plans/README.md](./docs/plans/README.md) for the template and closing checklist.
+Non-trivial changes (new engine or IPC surface, schema change, migration, multi-file refactor, or multi-session work) require a plan in `docs/plans/ongoing/` and a line in [docs/ROADMAP.md](../docs/ROADMAP.md) before the first code commit. See [docs/plans/README.md](../docs/plans/README.md) for the template and closing checklist.
 
 ## Commits and style
 
@@ -76,5 +77,5 @@ Never commit `.env`, Telegram API credentials, `meld.db`, `whatsapp.db`, `telegr
 
 ## Reporting bugs and security issues
 
-- Bugs and feature requests: use the [GitHub issue forms](https://github.com/Abdulzizi/meld/issues/new/choose). For bugs, attach redacted output from **Settings -> General -> Export diagnostics**.
+- Bugs and feature requests: use the [GitHub issue forms](https://github.com/Abdulzizi/meld/issues/new/choose). For bugs, attach redacted output from **Settings → General → Export diagnostics**.
 - Security vulnerabilities: do **not** open a public issue. Follow [SECURITY.md](./SECURITY.md).

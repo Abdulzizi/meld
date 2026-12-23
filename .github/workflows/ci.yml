@@ -48,7 +48,7 @@ jobs:
           fi
       - name: Scan tracked files for secrets and personal paths
         run: |
-          if git grep -nEI '/Users/|MELD_TG_API_HASH[":= ]+[A-Za-z0-9]{16,}|MELD_TG_API_ID[":= ]+[0-9]{4,}|ghp_|gho_|github_pat_|AKIA|-----BEGIN' -- ':!.github/workflows/ci.yml' ':!AGENTS.md' ':!CONTRIBUTING.md' ':!README.md'; then
+          if git grep -nEI '/Users/|MELD_TG_API_HASH[":= ]+[A-Za-z0-9]{16,}|MELD_TG_API_ID[":= ]+[0-9]{4,}|ghp_|gho_|github_pat_|AKIA|-----BEGIN' -- ':!.github/workflows/ci.yml' ':!AGENTS.md' ':!.github/CONTRIBUTING.md' ':!README.md'; then
             echo "Secret or personal path detected in tracked files." >&2
             exit 1
           fi

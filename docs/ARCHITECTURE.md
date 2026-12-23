@@ -9,19 +9,20 @@ meld/
 ├── AGENTS.md                  agent guide (constraints, safety, commands)
 ├── BLUEPRINT.md               product scope + locked decisions
 ├── CHANGELOG.md               release history and upgrade notes
-├── CODE_OF_CONDUCT.md         community standards
-├── CONTRIBUTING.md            dev setup, verification, and PR guidelines
 ├── DESIGN.md                  visual & interaction specification
 ├── LICENSE                    MIT
 ├── README.md
-├── SECURITY.md                vulnerability disclosure and known limitations
 ├── .github/
+│   ├── CODE_OF_CONDUCT.md     community standards
+│   ├── CONTRIBUTING.md        dev setup, verification, and PR guidelines
+│   ├── SECURITY.md            vulnerability disclosure and known limitations
 │   ├── dependabot.yml         grouped weekly updates (gomod, cargo, npm, actions)
 │   ├── release.yml            automated release notes categories
 │   ├── ISSUE_TEMPLATE/        bug report / feature request forms
 │   ├── pull_request_template.md
 │   └── workflows/
 │       ├── ci.yml             Go tests/vet/fmt, cargo check/clippy/test, Vitest, vue-tsc, build, hygiene
+│       ├── pages.yml          GitHub Pages deploy for site/
 │       └── release.yml        macOS alpha .dmg build & GitHub prerelease workflow
 ├── docs/
 │   ├── ARCHITECTURE.md        this file
@@ -29,7 +30,9 @@ meld/
 │   ├── RELEASING.md           maintainer release checklist (secrets, tags, verification)
 │   ├── RESEARCH.md            pinned library/toolchain versions + verified facts
 │   ├── ROADMAP.md             batches, packages, gates
+│   ├── assets/                adaptive hero, social preview, screenshots, and walkthrough GIF
 │   └── plans/                 plan → execution workflow, ongoing/ and done/ plans
+├── site/                      zero-dependency static GitHub Pages showcase
 ├── design/
 │   └── meld-hero.figcraft     FigCraft source for the README hero (export: docs/assets/hero.png)
 ├── package.json               Vue 3 + Vite + Vitest + Tauri CLI (pnpm)

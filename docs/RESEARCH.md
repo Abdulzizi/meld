@@ -7,7 +7,7 @@ Pinned versions and runtime notes for Meld's on-device architecture, verified ag
 | Module | Pinned Version | Role | Source |
 | :--- | :--- | :--- | :--- |
 | `go.mau.fi/whatsmeow` | `v0.0.0-20261209130540-c9d56b97bb4c` | WhatsApp Web multidevice client, Signal sessions, history sync | https://pkg.go.dev/go.mau.fi/whatsmeow |
-| `github.com/gotd/td` | `v0.179.0` | Pure-Go Telegram MTProto client, auth, dialogs, updates | https://github.com/gotd/td |
+| `github.com/gotd/td` | `v0.180.0` | Pure-Go Telegram MTProto client, auth, dialogs, updates | https://github.com/gotd/td |
 | `modernc.org/sqlite` | `v1.64.0` | Pure-Go SQLite driver (WAL mode, FTS5 full-text search) | https://pkg.go.dev/modernc.org/sqlite |
 | `google.golang.org/protobuf` | `v1.36.12` | Protobuf runtime used by `whatsmeow` | https://pkg.go.dev/google.golang.org/protobuf |
 
