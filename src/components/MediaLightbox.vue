@@ -41,7 +41,7 @@ const emit = defineEmits<{
 function mediaErrorMessage(err: unknown, fallback: string): string {
   const bytes = mediaTooLargeBytes(err);
   if (bytes) {
-    return `Too large to preview — ${formatFileSize(bytes)}`;
+    return `Too large to preview (${formatFileSize(bytes)})`;
   }
   if (typeof err === "string" && err.trim()) {
     return err;
@@ -55,8 +55,79 @@ const error = ref<string | null>(null);
 const downloading = ref(false);
 const copying = ref(false);
 const zoomed = ref(false);
+const panX = ref(0);
+const panY = ref(0);
+const dragging = ref(false);
 
+let dragMoved = false;
+let dragStartX = 0;
+let dragStartY = 0;
+let panStartX = 0;
+let panStartY = 0;
+let skipNextClick = false;
 let loadToken = 0;
+
+function resetZoom(): void {
+  zoomed.value = false;
+  panX.value = 0;
+  panY.value = 0;
+  dragging.value = false;
+}
+
+function onImagePointerDown(event: PointerEvent): void {
+  if (!zoomed.value) {
+    return;
+  }
+  dragging.value = true;
+  dragMoved = false;
+  dragStartX = event.clientX;
+  dragStartY = event.clientY;
+  panStartX = panX.value;
+  panStartY = panY.value;
+  (event.currentTarget as HTMLElement | null)?.setPointerCapture?.(
+    event.pointerId,
+  );
+}
+
+function onImagePointerMove(event: PointerEvent): void {
+  if (!dragging.value) {
+    return;
+  }
+  const dx = event.clientX - dragStartX;
+  const dy = event.clientY - dragStartY;
+  if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
+    dragMoved = true;
+  }
+  panX.value = Math.max(-400, Math.min(400, panStartX + dx));
+  panY.value = Math.max(-400, Math.min(400, panStartY + dy));
+}
+
+function onImagePointerUp(): void {
+  if (!dragging.value) {
+    return;
+  }
+  dragging.value = false;
+  if (!dragMoved) {
+    resetZoom();
+    skipNextClick = true;
+  }
+}
+
+function onImagePointerCancel(): void {
+  dragging.value = false;
+}
+
+function onImageClick(): void {
+  if (skipNextClick) {
+    skipNextClick = false;
+    return;
+  }
+  if (!zoomed.value) {
+    zoomed.value = true;
+    panX.value = 0;
+    panY.value = 0;
+  }
+}
 
 const galleryIndex = computed(() => {
   if (!props.item || !props.gallery || props.gallery.length <= 1) {
@@ -79,13 +150,25 @@ function stepGallery(delta: -1 | 1): void {
   }
   const next = props.gallery[galleryIndex.value + delta];
   if (next) {
-    zoomed.value = false;
+    resetZoom();
     emit("select", next);
   }
 }
 
 function onLightboxKeydown(event: KeyboardEvent): void {
   if (!props.item) {
+    return;
+  }
+  if (
+    (event.metaKey || event.ctrlKey) &&
+    !event.shiftKey &&
+    event.key.toLowerCase() === "c"
+  ) {
+    const selection = window.getSelection()?.toString() ?? "";
+    if (!selection) {
+      event.preventDefault();
+      void handleCopyImage();
+    }
     return;
   }
   if (event.key === "ArrowLeft" && hasPrev.value) {
@@ -203,7 +286,7 @@ async function handleCopyImage(): Promise<void> {
 watch(
   () => props.item?.event_id,
   () => {
-    zoomed.value = false;
+    resetZoom();
     if (props.item) {
       loadFull();
     } else {
@@ -229,6 +312,7 @@ watch(
       <DialogContent
         class="fixed inset-0 z-50 flex flex-col justify-between outline-none pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] motion-safe:data-[state=open]:animate-in motion-safe:data-[state=closed]:animate-out motion-safe:data-[state=closed]:fade-out-0 motion-safe:data-[state=open]:fade-in-0 motion-safe:data-[state=open]:zoom-in-95 motion-safe:data-[state=closed]:zoom-out-95 duration-180"
         @click.self="emit('close')"
+        @escape-key-down="(event) => { if (zoomed) { event.preventDefault(); resetZoom(); } }"
       >
         <DialogTitle class="sr-only">
           {{ visibleFilename || "Photo preview" }}
@@ -241,13 +325,20 @@ watch(
           class="flex h-14 shrink-0 items-center justify-between gap-3 px-4"
           @click.self="emit('close')"
         >
-          <span
-            v-if="details"
-            class="min-w-0 truncate text-[0.8125rem] text-white/80 tabular-nums select-none"
-          >
-            {{ details }}
-          </span>
-          <span v-else />
+          <div class="flex min-w-0 items-center gap-2">
+            <span
+              v-if="gallery && gallery.length > 1 && galleryIndex >= 0"
+              class="shrink-0 rounded-full bg-white/14 px-2 py-0.5 text-[0.75rem] font-medium leading-none text-white/90 tabular-nums select-none"
+            >
+              {{ galleryIndex + 1 }} / {{ gallery.length }}
+            </span>
+            <span
+              v-if="details"
+              class="min-w-0 truncate text-[0.8125rem] text-white/80 tabular-nums select-none"
+            >
+              {{ details }}
+            </span>
+          </div>
 
           <div class="flex shrink-0 items-center gap-2">
             <button
@@ -367,9 +458,28 @@ watch(
             :width="item?.media?.width"
             :height="item?.media?.height"
             decoding="async"
-            class="block max-h-full max-w-full w-auto h-auto rounded-[10px] object-contain shadow-media select-none transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
-            :class="zoomed ? 'scale-150 cursor-zoom-out' : 'scale-100 cursor-zoom-in'"
-            @click.stop="zoomed = !zoomed"
+            draggable="false"
+            class="block max-h-full max-w-full w-auto h-auto rounded-[10px] object-contain shadow-media select-none"
+            :class="[
+              zoomed
+                ? 'cursor-grab active:cursor-grabbing'
+                : 'scale-100 cursor-zoom-in',
+              dragging
+                ? 'transition-none'
+                : 'transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]',
+            ]"
+            :style="
+              zoomed
+                ? {
+                    transform: `translate3d(${panX}px, ${panY}px, 0) scale(1.75)`,
+                  }
+                : undefined
+            "
+            @click.stop="onImageClick"
+            @pointerdown="onImagePointerDown"
+            @pointermove="onImagePointerMove"
+            @pointerup="onImagePointerUp"
+            @pointercancel="onImagePointerCancel"
           />
         </div>
 

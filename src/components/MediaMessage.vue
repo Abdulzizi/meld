@@ -59,7 +59,7 @@ let tokenCounter = 0;
 
 const oversizeLabel = computed(() => {
   const bytes = oversizeBytes.value;
-  return bytes ? `Too large to preview — ${formatFileSize(bytes)}` : "";
+  return bytes ? `Too large to preview (${formatFileSize(bytes)})` : "";
 });
 
 const reducedMotion = computed(
@@ -856,7 +856,7 @@ watch(
 
       <div
         v-else
-        class="relative min-w-full max-w-full max-h-[360px] overflow-hidden bg-black"
+        class="group/video relative min-w-full max-w-full max-h-[360px] overflow-hidden bg-black"
         :style="frameBoxStyle"
       >
         <video
@@ -930,18 +930,19 @@ watch(
         </template>
 
         <button
-          v-if="media?.source"
+          v-if="media?.source && !hasNativeVideoControls"
           type="button"
           :disabled="downloading"
           :aria-label="`Download ${displayFilename}`"
           :title="downloading ? 'Saving video' : 'Download video'"
-          class="absolute right-2 top-2 z-10 inline-flex h-8 w-8 items-center justify-center rounded-full bg-black/65 text-white transition-colors duration-150 hover:bg-black/80 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+          class="absolute right-2 top-2 z-10 inline-flex h-8 w-8 items-center justify-center rounded-full bg-black/65 text-white transition-[color,background-color,opacity] duration-150 hover:bg-black/80 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white md:opacity-0 md:group-hover/video:opacity-100 md:focus-visible:opacity-100"
           @click.stop="handleFileDownload"
         >
           <HugeiconsIcon
-            :icon="downloadError ? RefreshIcon : Download01Icon"
+            :icon="downloading || downloadError ? RefreshIcon : Download01Icon"
             :size="15"
             :stroke-width="1.75"
+            :class="downloading ? 'motion-safe:animate-spin' : undefined"
             aria-hidden="true"
           />
         </button>
@@ -1102,6 +1103,29 @@ watch(
             </button>
           </div>
         </div>
+
+        <button
+          v-if="media?.source"
+          type="button"
+          :disabled="downloading"
+          :aria-label="`Download ${isVoiceMessage ? 'voice note' : displayFilename}`"
+          :title="downloading ? 'Saving audio' : downloadError ? 'Retry download' : 'Download'"
+          class="relative inline-flex h-8 w-8 md:h-7 md:w-7 shrink-0 items-center justify-center rounded-full transition-colors duration-150 before:content-[''] before:absolute before:-inset-1 md:before:hidden disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+          :class="
+            item.is_own
+              ? 'bg-primary-foreground/18 text-primary-foreground hover:bg-primary-foreground/28'
+              : 'bg-background text-foreground hover:bg-row-hover border border-border/80'
+          "
+          @click="handleFileDownload"
+        >
+          <HugeiconsIcon
+            :icon="downloading || downloadError ? RefreshIcon : Download01Icon"
+            :size="14"
+            :stroke-width="1.75"
+            :class="downloading ? 'motion-safe:animate-spin' : undefined"
+            aria-hidden="true"
+          />
+        </button>
       </div>
     </template>
 
