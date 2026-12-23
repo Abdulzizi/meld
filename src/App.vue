@@ -9,6 +9,7 @@ import SettingsModal, { type SettingsTab } from "@/components/SettingsModal.vue"
 import ToastHost from "@/components/ToastHost.vue";
 import { Button } from "@/components/ui/button";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { useEngineAccounts } from "@/lib/engineAccounts";
 import { filterRooms, type ViewFilter } from "@/lib/format";
 import { exportDiagnostics, openExternal, type RoomSummary, type SearchHit } from "@/lib/ipc";
 import {
@@ -17,6 +18,7 @@ import {
   startNotifications,
 } from "@/lib/notifications";
 import { useTheme } from "@/lib/theme";
+import { showToast } from "@/lib/toast";
 import { useSessionStore } from "@/stores/session";
 
 const {
@@ -66,6 +68,7 @@ const {
 } = useSessionStore();
 
 const { theme, setTheme, cycleTheme } = useTheme();
+const { whatsappAccounts } = useEngineAccounts();
 
 const searchQuery = ref("");
 const activeFilter = ref<ViewFilter>({ kind: "all" });
@@ -75,9 +78,16 @@ const peekedRoom = ref<RoomSummary | null>(null);
 const showSearchModal = ref(false);
 const searchInitialQuery = ref("");
 const searchScopedRoom = ref<RoomSummary | null>(null);
+const inChatSearchOpen = ref(false);
+const inChatSearchFocusTick = ref(0);
 
 const multiWhatsApp = computed(() => {
   const accounts = new Set<string>();
+  for (const acc of whatsappAccounts.value) {
+    if (acc.state === "connected" && acc.account) {
+      accounts.add(acc.account);
+    }
+  }
   for (const room of rooms.value) {
     if (room.network === "whatsapp" && room.account) {
       accounts.add(room.account);
@@ -103,6 +113,10 @@ watch(session, (next) => {
   if (!next) {
     resetNotifications();
   }
+});
+
+watch(selectedRoomId, () => {
+  inChatSearchOpen.value = false;
 });
 
 function openPeek(roomId: string): void {
@@ -137,8 +151,15 @@ function handleSelectSearchRoom(roomId: string): void {
 }
 
 function jumpToNextUnread(): void {
-  const unread = rooms.value.filter((r) => !r.is_archived && r.unread_count > 0);
+  const unmuted = rooms.value.filter(
+    (r) => !r.is_archived && !r.is_muted && r.unread_count > 0,
+  );
+  const unread =
+    unmuted.length > 0
+      ? unmuted
+      : rooms.value.filter((r) => !r.is_archived && r.unread_count > 0);
   if (unread.length === 0) {
+    showToast("No unread chats");
     return;
   }
   const currentIdx = selectedRoomId.value
@@ -191,7 +212,8 @@ function onGlobalKeydown(event: KeyboardEvent): void {
   ) {
     event.preventDefault();
     if (selectedRoom.value) {
-      openUniversalSearch("", selectedRoom.value);
+      inChatSearchOpen.value = true;
+      inChatSearchFocusTick.value += 1;
     } else {
       document.getElementById("room-search")?.focus();
     }
@@ -216,7 +238,8 @@ function onGlobalKeydown(event: KeyboardEvent): void {
     !event.shiftKey &&
     !event.altKey &&
     !showSettingsModal.value &&
-    !showSearchModal.value
+    !showSearchModal.value &&
+    !peekedRoom.value
   ) {
     const filterMap: Record<string, ViewFilter> = {
       "1": { kind: "all" },
@@ -237,7 +260,8 @@ function onGlobalKeydown(event: KeyboardEvent): void {
     !event.metaKey &&
     !event.ctrlKey &&
     !showSettingsModal.value &&
-    !showSearchModal.value
+    !showSearchModal.value &&
+    !peekedRoom.value
   ) {
     if (event.key === "ArrowDown") {
       event.preventDefault();
@@ -471,6 +495,8 @@ async function handleDeleteFolder(folderId: string): Promise<void> {
           :reached-start="reachedStart"
           :sending="sending"
           :error="error"
+          v-model:in-chat-search-open="inChatSearchOpen"
+          :in-chat-search-focus-tick="inChatSearchFocusTick"
           @back="clearSelectedRoom"
           @send="sendMessage"
           @send-media="sendAttachment"
@@ -492,6 +518,7 @@ async function handleDeleteFolder(folderId: string): Promise<void> {
           @toggle-folder="toggleRoomInFolder"
           @open-categories="openSettings('categories')"
           @open-accounts="openSettings('accounts')"
+          @open-search="openUniversalSearch"
         />
 
         <RoomPeek

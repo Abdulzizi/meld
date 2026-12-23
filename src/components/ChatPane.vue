@@ -2,97 +2,28 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch, type ComponentPublicInstance } from "vue";
 import { useVirtualizer } from "@tanstack/vue-virtual";
 import appIcon from "../../src-tauri/icons/icon.svg";
-import { HugeiconsIcon, type IconSvgObject } from "@hugeicons/vue";
+import { HugeiconsIcon } from "@hugeicons/vue";
 import AlertCircleIcon from "@hugeicons/core-free-icons/AlertCircleIcon";
-import Archive01Icon from "@hugeicons/core-free-icons/Archive01Icon";
 import ArrowDown01Icon from "@hugeicons/core-free-icons/ArrowDown01Icon";
-import ArrowLeft01Icon from "@hugeicons/core-free-icons/ArrowLeft01Icon";
-import ArrowTurnBackwardIcon from "@hugeicons/core-free-icons/ArrowTurnBackwardIcon";
-import ArrowUp02Icon from "@hugeicons/core-free-icons/ArrowUp02Icon";
 import Attachment01Icon from "@hugeicons/core-free-icons/Attachment01Icon";
-import Cancel01Icon from "@hugeicons/core-free-icons/Cancel01Icon";
-import Clock01Icon from "@hugeicons/core-free-icons/Clock01Icon";
-import CloudOffIcon from "@hugeicons/core-free-icons/CloudOffIcon";
-import Copy01Icon from "@hugeicons/core-free-icons/Copy01Icon";
-import Delete02Icon from "@hugeicons/core-free-icons/Delete02Icon";
-import File01Icon from "@hugeicons/core-free-icons/File01Icon";
-import Folder01Icon from "@hugeicons/core-free-icons/Folder01Icon";
-import FolderAddIcon from "@hugeicons/core-free-icons/FolderAddIcon";
-import Image01Icon from "@hugeicons/core-free-icons/Image01Icon";
-import Mic01Icon from "@hugeicons/core-free-icons/Mic01Icon";
-import MoreHorizontalIcon from "@hugeicons/core-free-icons/MoreHorizontalIcon";
-import Notification01Icon from "@hugeicons/core-free-icons/Notification01Icon";
-import NotificationOff01Icon from "@hugeicons/core-free-icons/NotificationOff01Icon";
-import PauseIcon from "@hugeicons/core-free-icons/PauseIcon";
-import PencilEdit01Icon from "@hugeicons/core-free-icons/PencilEdit01Icon";
-import PinIcon from "@hugeicons/core-free-icons/PinIcon";
-import PinOffIcon from "@hugeicons/core-free-icons/PinOffIcon";
-import RefreshIcon from "@hugeicons/core-free-icons/RefreshIcon";
-import SmileIcon from "@hugeicons/core-free-icons/SmileIcon";
-import Tick02Icon from "@hugeicons/core-free-icons/Tick02Icon";
-import TickDouble02Icon from "@hugeicons/core-free-icons/TickDouble02Icon";
-import Video01Icon from "@hugeicons/core-free-icons/Video01Icon";
-import {
-  checkPermission as checkMicPermission,
-  getStatus as getRecorderStatus,
-  pauseRecording,
-  requestPermission as requestMicPermission,
-  resumeRecording,
-  startRecording,
-  stopRecording,
-} from "tauri-plugin-audio-recorder-api";
-import {
-  discardVoiceNote,
-  getChatMembers,
-  prepareVoiceRecording,
-  type ChatMember,
-  type Folder,
-  type MentionRange,
-  type ReplyTo,
-  type RoomSummary,
-  type SyncStateEvent,
-  type TimelineItem,
-  type TypingUser,
+import type {
+  Folder,
+  MentionRange,
+  RoomSummary,
+  SyncStateEvent,
+  TimelineItem,
+  TypingUser,
 } from "@/lib/ipc";
 import {
   dateKey,
   formatDateDivider,
-  formatTime,
   isRemoteTimelineItem,
-  networkIcon,
   networkLabel,
-  parseNoticePresentation,
-  senderLabel,
   toEpochMs,
 } from "@/lib/format";
-import {
-  copyImageToClipboard,
-  formatDuration,
-  formatFileSize,
-  inferMimeFromFile,
-  MAX_UPLOAD_BYTES,
-} from "@/lib/media";
-import { renderRichMessage, stripReplyFallback } from "@/lib/richtext";
-import {
-  buildMentionRanges,
-  filterMentionCandidates,
-  findMentionQuery,
-  mentionToken,
-  type PendingMention,
-} from "@/lib/mentions";
-import { showToast, warnQuiet } from "@/lib/toast";
-import { getDraft, setDraft } from "@/stores/session";
+import { stripReplyFallback } from "@/lib/richtext";
 import MediaLightbox from "./MediaLightbox.vue";
-import MediaMessage from "./MediaMessage.vue";
-import RoomAvatar from "./RoomAvatar.vue";
 import { Button } from "./ui/button";
-import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuSeparator,
-  ContextMenuTrigger,
-} from "./ui/context-menu";
 import {
   Dialog,
   DialogContent,
@@ -101,16 +32,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from "./ui/dialog";
-import {
-  DropdownMenu,
-  DropdownMenuCheckboxItem,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "./ui/dropdown-menu";
-import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
+import ChatHeader from "./chat/ChatHeader.vue";
+import InChatSearchBar from "./chat/InChatSearchBar.vue";
+import MessageComposer from "./chat/MessageComposer.vue";
+import MessageRow, { type GroupedTimelineEntry } from "./chat/MessageRow.vue";
 
 interface ScrollAnchor {
   scrollHeight: number;
@@ -118,21 +43,7 @@ interface ScrollAnchor {
   firstEventId: string | null;
 }
 
-interface GroupedTimelineEntry {
-  item: TimelineItem;
-  showDate: boolean;
-  dateLabel: string;
-  isFirst: boolean;
-  isLast: boolean;
-}
-
-interface MediaDescriptor {
-  icon: IconSvgObject;
-  label: string;
-}
-
 const CLUSTER_WINDOW_MS = 3 * 60 * 1000;
-const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🙏"] as const;
 
 const props = defineProps<{
   room: RoomSummary | null;
@@ -148,6 +59,8 @@ const props = defineProps<{
   error?: string | null;
   searchActive?: boolean;
   showAccountBadge?: boolean;
+  inChatSearchOpen?: boolean;
+  inChatSearchFocusTick?: number;
 }>();
 
 const emit = defineEmits<{
@@ -172,50 +85,26 @@ const emit = defineEmits<{
   (e: "toggle-folder", folderId: string, roomId: string): void;
   (e: "open-categories"): void;
   (e: "open-accounts"): void;
+  (e: "open-search"): void;
+  (e: "update:inChatSearchOpen", open: boolean): void;
 }>();
 
-const draft = ref(props.room ? getDraft(props.room.room_id) : "");
-const mentionOpen = ref(false);
-const mentionMembers = ref<ChatMember[]>([]);
-const mentionCandidates = ref<ChatMember[]>([]);
-const mentionIndex = ref(0);
-const pendingMentions = ref<PendingMention[]>([]);
-let mentionMembersRoomId: string | null = null;
-let mentionLoading = false;
 const scroller = ref<HTMLElement | null>(null);
-const textareaRef = ref<HTMLTextAreaElement | null>(null);
-const fileInputRef = ref<HTMLInputElement | null>(null);
+const composerRef = ref<InstanceType<typeof MessageComposer> | null>(null);
 const showJumpButton = ref(false);
 const unseenWhileScrolled = ref(0);
 const unreadDividerEventId = ref<string | null>(null);
 const freshMessageIds = ref<Set<string>>(new Set());
 const swipeOffsetX = ref(0);
-const replyTarget = ref<TimelineItem | null>(null);
-const editTarget = ref<TimelineItem | null>(null);
 const deleteTarget = ref<TimelineItem | null>(null);
 const lightboxItem = ref<TimelineItem | null>(null);
 const activeVideoControls = ref<Record<string, boolean>>({});
-const pendingFiles = ref<
-  Array<{ id: string; file: File; mime: string; previewUrl: string | null }>
->([]);
-let nextPendingFileId = 1;
-const attachmentError = ref<string | null>(null);
-const recordingState = ref<"idle" | "recording" | "paused">("idle");
-const recordingBusy = ref(false);
-const recordingMs = ref(0);
 const dragActive = ref(false);
 const flashedEventId = ref<string | null>(null);
 const reactionMotion = ref(new Map<string, "pop" | "bump">());
+const searchHighlightQuery = ref("");
 
-let recordingTimer: number | null = null;
-let recordingStartedAt = 0;
-let recordingAccumulatedMs = 0;
-let recordingOutputBase: string | null = null;
-let typingStopTimer: number | null = null;
-let lastTypingSentAt = 0;
-let typingActiveRoomId: string | null = null;
 let lastMarkedEventId: string | null = null;
-
 let pinnedToBottom = true;
 let pendingAnchor: ScrollAnchor | null = null;
 let flashTimer: number | null = null;
@@ -236,12 +125,6 @@ let initialUnreadSnapshot = 0;
 
 const roomTitle = computed(() =>
   props.room ? props.room.name || props.room.room_id : "",
-);
-
-const composerAccountLabel = computed(() =>
-  props.room && props.room.network === "whatsapp"
-    ? props.room.account_label
-    : "",
 );
 
 function formatUserLabel(userId: string, displayName?: string): string {
@@ -272,112 +155,6 @@ const typingSubtitle = computed(() => {
   return `${names.length} people are typing…`;
 });
 
-const readStatusMap = computed(() => {
-  const readEventIds = new Set<string>();
-  let latestReadOwnId: string | null = null;
-  let latestReaders: string[] = [];
-  const seenReaderIds = new Set<string>();
-
-  for (let i = props.items.length - 1; i >= 0; i -= 1) {
-    const item = props.items[i];
-    if (!item) continue;
-    for (const receipt of item.read_by ?? []) {
-      if (!seenReaderIds.has(receipt.user_id)) {
-        seenReaderIds.add(receipt.user_id);
-        latestReaders.push(formatUserLabel(receipt.user_id, receipt.display_name));
-      }
-    }
-    if (
-      seenReaderIds.size > 0 &&
-      item.is_own &&
-      item.kind !== "redacted" &&
-      isRemoteEvent(item)
-    ) {
-      readEventIds.add(item.event_id);
-      if (latestReadOwnId === null) {
-        latestReadOwnId = item.event_id;
-      }
-    }
-  }
-
-  return { readEventIds, latestReadOwnId, latestReaders };
-});
-
-watch(
-  () => {
-    const last = props.items[props.items.length - 1];
-    return [
-      props.room?.room_id ?? null,
-      last?.event_id ?? null,
-      last?.is_own ?? true,
-      last ? isRemoteEvent(last) : false,
-    ] as const;
-  },
-  ([roomId, eventId, isOwn, isRemote]) => {
-    if (
-      !roomId ||
-      !eventId ||
-      isOwn ||
-      !isRemote ||
-      !pinnedToBottom ||
-      eventId === lastMarkedEventId
-    ) {
-      return;
-    }
-    if (typeof document !== "undefined" && document.hidden) {
-      return;
-    }
-    lastMarkedEventId = eventId;
-    emit("mark-read", roomId);
-  },
-);
-
-function readReceiptLabel(readers: string[]): string {
-  if (props.room?.is_dm || readers.length <= 1) {
-    return props.room?.is_dm || readers.length === 0
-      ? "Read"
-      : `Read by ${readers[0]}`;
-  }
-  return `Read by ${readers.length}`;
-}
-
-function clearTypingNotice(): void {
-  if (typingStopTimer !== null) {
-    window.clearTimeout(typingStopTimer);
-    typingStopTimer = null;
-  }
-  if (typingActiveRoomId) {
-    const prevRoom = typingActiveRoomId;
-    typingActiveRoomId = null;
-    lastTypingSentAt = 0;
-    emit("typing", prevRoom, false);
-  }
-}
-
-function handleComposerTyping(): void {
-  const roomId = props.room?.room_id;
-  if (!roomId || editTarget.value) {
-    clearTypingNotice();
-    return;
-  }
-  if (draft.value.trim().length === 0) {
-    clearTypingNotice();
-    return;
-  }
-  const now = Date.now();
-  if (typingActiveRoomId !== roomId || now - lastTypingSentAt > 4000) {
-    typingActiveRoomId = roomId;
-    lastTypingSentAt = now;
-    emit("typing", roomId, true);
-  }
-  if (typingStopTimer !== null) {
-    window.clearTimeout(typingStopTimer);
-  }
-  typingStopTimer = window.setTimeout(() => {
-    clearTypingNotice();
-  }, 4500);
-}
-
 const roomSubtitle = computed(() => {
   if (!props.room) {
     return "";
@@ -395,280 +172,36 @@ const roomSubtitle = computed(() => {
   return parts.join(" · ");
 });
 
-const canSend = computed(
-  () =>
-    !(props.sending && pendingFiles.value.length > 0) &&
-    (draft.value.trim().length > 0 || pendingFiles.value.length > 0),
-);
+const readStatusMap = computed(() => {
+  const readEventIds = new Set<string>();
+  let latestReadOwnId: string | null = null;
+  const latestReaders: string[] = [];
+  const seenReaderIds = new Set<string>();
 
-const showMicButton = computed(
-  () =>
-    recordingState.value === "idle" &&
-    !editTarget.value &&
-    pendingFiles.value.length === 0 &&
-    draft.value.trim().length === 0,
-);
-
-const recordingLabel = computed(
-  () => formatDuration(recordingMs.value) || "0:00",
-);
-
-function stopRecordingClock(): void {
-  if (recordingTimer !== null) {
-    window.clearInterval(recordingTimer);
-    recordingTimer = null;
-  }
-}
-
-function startRecordingClock(): void {
-  stopRecordingClock();
-  recordingTimer = window.setInterval(() => {
-    if (recordingState.value === "recording") {
-      recordingMs.value = recordingAccumulatedMs + (Date.now() - recordingStartedAt);
-      void getRecorderStatus()
-        .then((status) => {
-          if (status.state === "recording" && status.durationMs > 0) {
-            recordingMs.value = status.durationMs;
-          }
-        })
-        .catch(warnQuiet("recorder status"));
-    }
-  }, 250);
-}
-
-async function beginVoiceRecording(): Promise<void> {
-  if (recordingBusy.value || recordingState.value !== "idle" || props.sending || !props.room) {
-    return;
-  }
-  recordingBusy.value = true;
-  attachmentError.value = null;
-  try {
-    let perm = await checkMicPermission();
-    if (!perm.granted) {
-      if (!perm.canRequest) {
-        attachmentError.value =
-          "Microphone access is blocked. Enable microphone permission for Meld in system settings.";
-        return;
-      }
-      perm = await requestMicPermission();
-      if (!perm.granted) {
-        attachmentError.value = "Microphone permission is required to record voice notes.";
-        return;
+  for (let i = props.items.length - 1; i >= 0; i -= 1) {
+    const item = props.items[i];
+    if (!item) continue;
+    for (const receipt of item.read_by ?? []) {
+      if (!seenReaderIds.has(receipt.user_id)) {
+        seenReaderIds.add(receipt.user_id);
+        latestReaders.push(formatUserLabel(receipt.user_id, receipt.display_name));
       }
     }
-    const outputPath = await prepareVoiceRecording();
-    recordingOutputBase = outputPath;
-    await startRecording({
-      outputPath,
-      quality: "medium",
-      maxDuration: 300,
-    });
-    recordingAccumulatedMs = 0;
-    recordingStartedAt = Date.now();
-    recordingMs.value = 0;
-    recordingState.value = "recording";
-    startRecordingClock();
-  } catch (err) {
-    recordingOutputBase = null;
-    recordingState.value = "idle";
-    attachmentError.value =
-      err instanceof Error ? err.message : typeof err === "string" ? err : "Could not start microphone recording.";
-  } finally {
-    recordingBusy.value = false;
-  }
-}
-
-async function toggleVoicePause(): Promise<void> {
-  if (recordingBusy.value || recordingState.value === "idle") {
-    return;
-  }
-  recordingBusy.value = true;
-  try {
-    if (recordingState.value === "recording") {
-      await pauseRecording();
-      recordingAccumulatedMs = recordingMs.value;
-      recordingState.value = "paused";
-      stopRecordingClock();
-    } else {
-      await resumeRecording();
-      recordingStartedAt = Date.now();
-      recordingState.value = "recording";
-      startRecordingClock();
-    }
-  } catch (err) {
-    attachmentError.value =
-      err instanceof Error ? err.message : "Could not update recording state.";
-  } finally {
-    recordingBusy.value = false;
-  }
-}
-
-async function discardVoiceRecording(): Promise<void> {
-  if (recordingState.value === "idle" && !recordingOutputBase) {
-    return;
-  }
-  stopRecordingClock();
-  const prevState = recordingState.value;
-  const fallbackBase = recordingOutputBase;
-  recordingState.value = "idle";
-  recordingMs.value = 0;
-  recordingAccumulatedMs = 0;
-  recordingOutputBase = null;
-  if (prevState !== "idle") {
-    try {
-      const result = await stopRecording();
-      if (result.filePath) {
-        await discardVoiceNote(result.filePath);
-      }
-    } catch {
-      if (fallbackBase) {
-        void discardVoiceNote(`${fallbackBase}.wav`).catch(warnQuiet("discard voice note"));
-        void discardVoiceNote(`${fallbackBase}.m4a`).catch(warnQuiet("discard voice note"));
+    if (
+      seenReaderIds.size > 0 &&
+      item.is_own &&
+      item.kind !== "redacted" &&
+      isRemoteTimelineItem(item)
+    ) {
+      readEventIds.add(item.event_id);
+      if (latestReadOwnId === null) {
+        latestReadOwnId = item.event_id;
       }
     }
   }
-}
 
-async function finishVoiceRecording(): Promise<void> {
-  if (recordingBusy.value || recordingState.value === "idle" || !props.room) {
-    return;
-  }
-  recordingBusy.value = true;
-  stopRecordingClock();
-  const elapsedFallback = recordingMs.value;
-  const replyId = replyTarget.value?.event_id;
-  try {
-    const result = await stopRecording();
-    recordingState.value = "idle";
-    recordingMs.value = 0;
-    recordingAccumulatedMs = 0;
-    recordingOutputBase = null;
-    if (!result.filePath || result.fileSize === 0) {
-      attachmentError.value = "Voice recording was empty.";
-      return;
-    }
-    const duration = result.durationMs > 0 ? result.durationMs : elapsedFallback;
-    if (duration < 300) {
-      await discardVoiceNote(result.filePath);
-      attachmentError.value = "Hold or record a little longer before sending.";
-      return;
-    }
-    replyTarget.value = null;
-    pinnedToBottom = true;
-    showJumpButton.value = false;
-    emit("send-voice", result.filePath, duration, replyId);
-    void nextTick(() => scrollToBottom(false));
-  } catch (err) {
-    recordingState.value = "idle";
-    recordingMs.value = 0;
-    recordingAccumulatedMs = 0;
-    recordingOutputBase = null;
-    attachmentError.value =
-      err instanceof Error ? err.message : typeof err === "string" ? err : "Could not finish voice recording.";
-  } finally {
-    recordingBusy.value = false;
-  }
-}
-
-onUnmounted(() => {
-  clearTypingNotice();
-  void discardVoiceRecording();
+  return { readEventIds, latestReadOwnId, latestReaders };
 });
-
-function isRemoteEvent(item: TimelineItem): boolean {
-  return isRemoteTimelineItem(item);
-}
-
-function canActOn(item: TimelineItem): boolean {
-  return item.kind !== "redacted" && isRemoteEvent(item);
-}
-
-function canEdit(item: TimelineItem): boolean {
-  return item.is_own && item.kind === "text" && isRemoteEvent(item);
-}
-
-function canDelete(item: TimelineItem): boolean {
-  return item.is_own && item.kind !== "redacted" && isRemoteEvent(item);
-}
-
-function canCopy(item: TimelineItem): boolean {
-  if (item.kind === "redacted" || item.kind === "sticker") {
-    return false;
-  }
-  return Boolean(item.body && item.body.trim().length > 0);
-}
-
-function hasAnyMenuAction(item: TimelineItem): boolean {
-  return canActOn(item) || canCopy(item);
-}
-
-function hasReacted(item: TimelineItem, key: string): boolean {
-  return item.reactions.some((r) => r.key === key && r.mine);
-}
-
-function replySenderLabel(reply: ReplyTo): string {
-  const named = reply.sender_name?.trim();
-  if (named) {
-    return named;
-  }
-  if (reply.sender) {
-    const localpart = reply.sender.replace(/^@/, "").split(":")[0];
-    if (localpart) {
-      return localpart;
-    }
-  }
-  return "Message";
-}
-
-function previewForItem(item: TimelineItem): string {
-  if (item.kind === "redacted") {
-    return "Message deleted";
-  }
-  if (item.kind === "sticker") {
-    return "Sticker";
-  }
-  if (item.kind === "text" || item.kind === "notice") {
-    const raw = item.body ?? "";
-    return item.reply_to ? stripReplyFallback(raw) : raw;
-  }
-  if (item.kind === "image" && item.media?.is_gif) {
-    return item.body?.trim() ? `GIF: ${item.body.trim()}` : "GIF";
-  }
-  if (item.kind === "video" && item.media?.is_gif) {
-    return item.body?.trim() ? `GIF: ${item.body.trim()}` : "GIF";
-  }
-  const desc = mediaDescriptor(item.kind);
-  const caption = item.body?.trim();
-  if (caption) {
-    return `${desc.label}: ${caption}`;
-  }
-  if (item.kind === "file" && item.media?.filename?.trim()) {
-    return item.media.filename.trim();
-  }
-  return desc.label;
-}
-
-function isFramedVisual(item: TimelineItem): boolean {
-  return (item.kind === "image" || item.kind === "video") && Boolean(item.media);
-}
-
-function isStandaloneVisual(item: TimelineItem): boolean {
-  return (
-    isFramedVisual(item) &&
-    !hasMediaCaption(item) &&
-    !item.reply_to
-  );
-}
-
-function hasMediaCaption(item: TimelineItem): boolean {
-  return (
-    (item.kind === "image" ||
-      item.kind === "video" ||
-      item.kind === "audio" ||
-      item.kind === "file") &&
-    Boolean(item.body && item.body.trim().length > 0)
-  );
-}
 
 function canCluster(a: TimelineItem, b: TimelineItem): boolean {
   if (
@@ -717,119 +250,6 @@ const groupedItems = computed<GroupedTimelineEntry[]>(() => {
   }
   return result;
 });
-
-function setVideoControls(eventId: string, active: boolean): void {
-  if (active) {
-    activeVideoControls.value = {
-      ...activeVideoControls.value,
-      [eventId]: true,
-    };
-    return;
-  }
-  if (!activeVideoControls.value[eventId]) {
-    return;
-  }
-  const next = { ...activeVideoControls.value };
-  delete next[eventId];
-  activeVideoControls.value = next;
-}
-
-function showInlineMeta(entry: GroupedTimelineEntry): boolean {
-  if (
-    isStandaloneVisual(entry.item) &&
-    activeVideoControls.value[entry.item.event_id]
-  ) {
-    return false;
-  }
-  return (
-    entry.isLast ||
-    entry.item.edited ||
-    entry.item.send_state === "sending" ||
-    entry.item.send_state === "failed"
-  );
-}
-
-function bubbleRadiusClass(entry: GroupedTimelineEntry): string {
-  const { isFirst, isLast, item } = entry;
-  if (isFirst && isLast) {
-    return "rounded-[18px]";
-  }
-  if (item.is_own) {
-    if (isFirst) {
-      return "rounded-[18px] rounded-br-[5px]";
-    }
-    if (isLast) {
-      return "rounded-[18px] rounded-tr-[5px]";
-    }
-    return "rounded-[18px] rounded-r-[5px]";
-  }
-  if (isFirst) {
-    return "rounded-[18px] rounded-bl-[5px]";
-  }
-  if (isLast) {
-    return "rounded-[18px] rounded-tl-[5px]";
-  }
-  return "rounded-[18px] rounded-l-[5px]";
-}
-
-function bubbleSurfaceClass(item: TimelineItem): string {
-  if (item.kind === "sticker") {
-    return "bg-transparent p-0";
-  }
-  if (item.kind === "redacted") {
-    return "bg-sidebar border border-border text-muted-foreground px-3.5 py-2";
-  }
-  if (isStandaloneVisual(item)) {
-    return "relative overflow-hidden p-0 bg-transparent border border-border";
-  }
-  if (isFramedVisual(item)) {
-    const surface = item.is_own
-      ? "bg-primary text-primary-foreground"
-      : "bg-bubble-in text-bubble-in-foreground";
-    return `w-min overflow-hidden p-0 ${surface}`;
-  }
-  if (item.is_own) {
-    return "bg-primary text-primary-foreground px-3.5 py-2";
-  }
-  return "bg-bubble-in text-bubble-in-foreground px-3.5 py-2";
-}
-
-function noticeSurfaceClass(tone: "default" | "warning" | "error" | "success"): string {
-  if (tone === "error") {
-    return "border-destructive/25 bg-destructive-subtle text-destructive";
-  }
-  return "border-border bg-sidebar text-muted-foreground";
-}
-
-function mediaDescriptor(kind: TimelineItem["kind"]): MediaDescriptor {
-  switch (kind) {
-    case "image":
-      return { icon: Image01Icon, label: "Photo" };
-    case "video":
-      return { icon: Video01Icon, label: "Video" };
-    case "audio":
-      return { icon: Mic01Icon, label: "Audio" };
-    case "file":
-      return { icon: File01Icon, label: "File" };
-    default:
-      return { icon: AlertCircleIcon, label: "Unsupported message" };
-  }
-}
-
-function toIsoString(ts: number): string | undefined {
-  const date = new Date(toEpochMs(ts));
-  if (Number.isNaN(date.getTime())) {
-    return undefined;
-  }
-  return date.toISOString();
-}
-
-function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  );
-}
 
 function estimateEntryHeight(entry?: GroupedTimelineEntry): number {
   if (!entry) {
@@ -883,56 +303,62 @@ const lightboxGallery = computed(() =>
   props.items.filter((it) => it.kind === "image" && Boolean(it.media?.source)),
 );
 
-function onTouchStartPane(event: TouchEvent): void {
-  if (!props.room || event.touches.length !== 1) {
+function setVideoControls(eventId: string, active: boolean): void {
+  if (active) {
+    activeVideoControls.value = {
+      ...activeVideoControls.value,
+      [eventId]: true,
+    };
     return;
   }
-  const touch = event.touches[0];
-  if (!touch || touch.clientX > 26 || window.innerWidth >= 768) {
+  if (!activeVideoControls.value[eventId]) {
     return;
   }
-  swipeTracking = true;
-  swipeAxis = "none";
-  swipeStartX = touch.clientX;
-  swipeStartY = touch.clientY;
-  swipeStartedAt = Date.now();
-  swipeOffsetX.value = 0;
+  const next = { ...activeVideoControls.value };
+  delete next[eventId];
+  activeVideoControls.value = next;
 }
 
-function onTouchMovePane(event: TouchEvent): void {
-  if (!swipeTracking || event.touches.length !== 1) {
-    return;
+function previewForDelete(item: TimelineItem): string {
+  if (item.kind === "redacted") {
+    return "Message deleted";
   }
-  const touch = event.touches[0];
-  if (!touch) {
-    return;
+  if (item.kind === "sticker") {
+    return "Sticker";
   }
-  const dx = touch.clientX - swipeStartX;
-  const dy = touch.clientY - swipeStartY;
-  if (swipeAxis === "none") {
-    if (Math.abs(dx) < 8 && Math.abs(dy) < 8) {
-      return;
-    }
-    swipeAxis = Math.abs(dx) > Math.abs(dy) && dx > 0 ? "x" : "y";
+  if (item.kind === "text" || item.kind === "notice") {
+    const raw = item.body ?? "";
+    return item.reply_to ? stripReplyFallback(raw) : raw;
   }
-  if (swipeAxis === "x") {
-    swipeOffsetX.value = Math.max(0, Math.min(dx, window.innerWidth));
+  const label =
+    item.kind === "image"
+      ? item.media?.is_gif
+        ? "GIF"
+        : "Photo"
+      : item.kind === "video"
+        ? item.media?.is_gif
+          ? "GIF"
+          : "Video"
+        : item.kind === "audio"
+          ? "Audio"
+          : item.kind === "file"
+            ? "File"
+            : "Unsupported message";
+  const caption = item.body?.trim();
+  if (caption) {
+    return `${label}: ${caption}`;
   }
+  if (item.kind === "file" && item.media?.filename?.trim()) {
+    return item.media.filename.trim();
+  }
+  return label;
 }
 
-function onTouchEndPane(): void {
-  if (!swipeTracking) {
-    return;
-  }
-  const dx = swipeOffsetX.value;
-  const dt = Math.max(1, Date.now() - swipeStartedAt);
-  const velocity = dx / dt;
-  swipeTracking = false;
-  swipeAxis = "none";
-  swipeOffsetX.value = 0;
-  if (dx > 84 || (dx > 40 && velocity > 0.45)) {
-    emit("back");
-  }
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
 }
 
 function scrollToBottom(smooth = false): void {
@@ -955,6 +381,12 @@ function scrollToBottom(smooth = false): void {
   pinnedToBottom = true;
   showJumpButton.value = false;
   unseenWhileScrolled.value = 0;
+}
+
+function onScrolledSend(): void {
+  pinnedToBottom = true;
+  showJumpButton.value = false;
+  void nextTick(() => scrollToBottom(false));
 }
 
 function jumpToEvent(eventId: string): void {
@@ -1054,246 +486,55 @@ function requestLoadOlder(): void {
   emit("load-older");
 }
 
-function resizeComposer(): void {
-  const el = textareaRef.value;
-  if (!el) {
+function onTouchStartPane(event: TouchEvent): void {
+  if (!props.room || event.touches.length !== 1) {
     return;
   }
-  el.style.height = "auto";
-  el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
-}
-
-function resetComposerHeight(): void {
-  const el = textareaRef.value;
-  if (!el) {
+  const touch = event.touches[0];
+  if (!touch || touch.clientX > 26 || window.innerWidth >= 768) {
     return;
   }
-  el.style.height = "";
+  swipeTracking = true;
+  swipeAxis = "none";
+  swipeStartX = touch.clientX;
+  swipeStartY = touch.clientY;
+  swipeStartedAt = Date.now();
+  swipeOffsetX.value = 0;
 }
 
-function focusComposer(): void {
-  void nextTick(() => {
-    resizeComposer();
-    textareaRef.value?.focus();
-  });
-}
-
-function closeMention(): void {
-  mentionOpen.value = false;
-  mentionCandidates.value = [];
-  mentionIndex.value = 0;
-}
-
-const canMention = computed(
-  () =>
-    props.room?.is_dm === false &&
-    !editTarget.value &&
-    pendingFiles.value.length === 0,
-);
-
-async function loadMentionMembers(): Promise<void> {
-  const roomId = props.room?.room_id;
-  if (
-    !roomId ||
-    mentionLoading ||
-    props.room?.is_dm !== false ||
-    mentionMembersRoomId === roomId
-  ) {
+function onTouchMovePane(event: TouchEvent): void {
+  if (!swipeTracking || event.touches.length !== 1) {
     return;
   }
-  mentionLoading = true;
-  try {
-    const members = await getChatMembers(roomId);
-    if (props.room?.room_id !== roomId) {
+  const touch = event.touches[0];
+  if (!touch) {
+    return;
+  }
+  const dx = touch.clientX - swipeStartX;
+  const dy = touch.clientY - swipeStartY;
+  if (swipeAxis === "none") {
+    if (Math.abs(dx) < 8 && Math.abs(dy) < 8) {
       return;
     }
-    mentionMembers.value = members;
-    mentionMembersRoomId = roomId;
-    updateMentionState();
-  } catch {
-    closeMention();
-  } finally {
-    mentionLoading = false;
+    swipeAxis = Math.abs(dx) > Math.abs(dy) && dx > 0 ? "x" : "y";
+  }
+  if (swipeAxis === "x") {
+    swipeOffsetX.value = Math.max(0, Math.min(dx, window.innerWidth));
   }
 }
 
-function updateMentionState(): void {
-  const el = textareaRef.value;
-  if (!canMention.value || !el || el.disabled) {
-    closeMention();
+function onTouchEndPane(): void {
+  if (!swipeTracking) {
     return;
   }
-  const found = findMentionQuery(draft.value, el.selectionStart ?? draft.value.length);
-  if (!found) {
-    closeMention();
-    return;
-  }
-  if (mentionMembersRoomId !== props.room?.room_id) {
-    mentionCandidates.value = [];
-    mentionOpen.value = false;
-    void loadMentionMembers();
-    return;
-  }
-  mentionCandidates.value = filterMentionCandidates(
-    mentionMembers.value,
-    found.query,
-  );
-  mentionIndex.value = 0;
-  mentionOpen.value = mentionCandidates.value.length > 0;
-}
-
-function moveMention(delta: number): void {
-  if (!mentionOpen.value || mentionCandidates.value.length === 0) {
-    return;
-  }
-  const count = mentionCandidates.value.length;
-  mentionIndex.value = (mentionIndex.value + delta + count) % count;
-}
-
-function selectMention(member: ChatMember): void {
-  const el = textareaRef.value;
-  if (!el) {
-    return;
-  }
-  const caret = el.selectionStart ?? draft.value.length;
-  const found = findMentionQuery(draft.value, caret);
-  if (!found) {
-    closeMention();
-    return;
-  }
-  const token = mentionToken(member);
-  const start = found.start;
-  const next = `${draft.value.slice(0, start)}${token} ${draft.value.slice(caret)}`;
-  draft.value = next;
-  pendingMentions.value.push({ id: member.id, token });
-  const nextCaret = start + token.length + 1;
-  closeMention();
-  void nextTick(() => {
-    el.focus();
-    el.setSelectionRange(nextCaret, nextCaret);
-    resizeComposer();
-  });
-}
-
-function takeMentionRanges(text: string): MentionRange[] {
-  if (pendingMentions.value.length === 0) {
-    return [];
-  }
-  const ranges = buildMentionRanges(text, pendingMentions.value);
-  pendingMentions.value = [];
-  return ranges;
-}
-
-function startReply(item: TimelineItem): void {
-  editTarget.value = null;
-  replyTarget.value = item;
-  focusComposer();
-}
-
-function startEdit(item: TimelineItem): void {
-  clearPendingFile();
-  closeMention();
-  pendingMentions.value = [];
-  replyTarget.value = null;
-  editTarget.value = item;
-  const raw = item.body ?? "";
-  draft.value = item.reply_to ? stripReplyFallback(raw) : raw;
-  focusComposer();
-}
-
-function clearPendingFile(): void {
-  for (const item of pendingFiles.value) {
-    if (item.previewUrl) {
-      URL.revokeObjectURL(item.previewUrl);
-    }
-  }
-  pendingFiles.value = [];
-  attachmentError.value = null;
-  if (fileInputRef.value) {
-    fileInputRef.value.value = "";
-  }
-}
-
-function removePendingFile(id: string): void {
-  const idx = pendingFiles.value.findIndex((item) => item.id === id);
-  if (idx === -1) {
-    return;
-  }
-  const [removed] = pendingFiles.value.splice(idx, 1);
-  if (removed?.previewUrl) {
-    URL.revokeObjectURL(removed.previewUrl);
-  }
-  if (pendingFiles.value.length === 0 && fileInputRef.value) {
-    fileInputRef.value.value = "";
-  }
-}
-
-function stageFile(file: File): void {
-  attachmentError.value = null;
-  if (file.size === 0) {
-    attachmentError.value = "Selected file is empty.";
-    return;
-  }
-  if (file.size > MAX_UPLOAD_BYTES) {
-    attachmentError.value = "File exceeds the 64 MB limit.";
-    return;
-  }
-  if (editTarget.value !== null) {
-    editTarget.value = null;
-    draft.value = "";
-  }
-  const mime = inferMimeFromFile(file);
-  const previewUrl =
-    mime.startsWith("image/") || mime.startsWith("video/")
-      ? URL.createObjectURL(file)
-      : null;
-  pendingFiles.value.push({
-    id: `att-${nextPendingFileId++}`,
-    file,
-    mime,
-    previewUrl,
-  });
-  focusComposer();
-}
-
-function openFilePicker(): void {
-  if (props.sending || !props.room) {
-    return;
-  }
-  fileInputRef.value?.click();
-}
-
-function onFileInputChange(event: Event): void {
-  const input = event.target as HTMLInputElement;
-  const files = input.files ? Array.from(input.files) : [];
-  for (const file of files) {
-    stageFile(file);
-  }
-  if (fileInputRef.value) {
-    fileInputRef.value.value = "";
-  }
-}
-
-function handlePaste(event: ClipboardEvent): void {
-  if (props.sending || !props.room || editTarget.value) {
-    return;
-  }
-  const items = event.clipboardData?.items;
-  if (!items) {
-    return;
-  }
-  let staged = false;
-  for (const item of Array.from(items)) {
-    if (item.kind === "file") {
-      const file = item.getAsFile();
-      if (file) {
-        if (!staged) {
-          event.preventDefault();
-          staged = true;
-        }
-        stageFile(file);
-      }
-    }
+  const dx = swipeOffsetX.value;
+  const dt = Math.max(1, Date.now() - swipeStartedAt);
+  const velocity = dx / dt;
+  swipeTracking = false;
+  swipeAxis = "none";
+  swipeOffsetX.value = 0;
+  if (dx > 84 || (dx > 40 && velocity > 0.45)) {
+    emit("back");
   }
 }
 
@@ -1336,58 +577,9 @@ function onDrop(event: DragEvent): void {
   if (files.length > 0) {
     event.preventDefault();
     for (const file of files) {
-      stageFile(file);
+      composerRef.value?.stageFile(file);
     }
   }
-}
-
-function pendingFileIcon(mime: string): IconSvgObject {
-  if (mime.startsWith("image/")) {
-    return Image01Icon;
-  }
-  if (mime.startsWith("video/")) {
-    return Video01Icon;
-  }
-  if (mime.startsWith("audio/")) {
-    return Mic01Icon;
-  }
-  return File01Icon;
-}
-
-function cancelComposerMode(): void {
-  const wasEditing = editTarget.value !== null;
-  replyTarget.value = null;
-  editTarget.value = null;
-  if (wasEditing) {
-    draft.value = "";
-    resetComposerHeight();
-  }
-}
-
-function canCopyImage(item: TimelineItem): boolean {
-  return item.kind === "image" && Boolean(item.media?.source);
-}
-
-function copyItemImage(item: TimelineItem): void {
-  const media = item.media;
-  if (!media?.source) {
-    return;
-  }
-  void copyImageToClipboard(media.source, media.mime)
-    .then(() => showToast("Image copied"))
-    .catch(() => showToast("Could not copy image"));
-}
-
-function copyItemText(item: TimelineItem): void {
-  const raw = item.body;
-  if (!raw) {
-    return;
-  }
-  const text = item.reply_to ? stripReplyFallback(raw) : raw;
-  void navigator.clipboard
-    ?.writeText(text)
-    .then(() => showToast("Copied"))
-    .catch(() => showToast("Could not copy"));
 }
 
 function confirmDelete(): void {
@@ -1396,241 +588,42 @@ function confirmDelete(): void {
     return;
   }
   deleteTarget.value = null;
-  if (replyTarget.value?.event_id === target.event_id) {
-    replyTarget.value = null;
-  }
-  if (editTarget.value?.event_id === target.event_id) {
-    cancelComposerMode();
-  }
+  composerRef.value?.clearIfTargetDeleted(target.event_id);
   emit("delete", target.event_id);
 }
 
-function handleSend(): void {
-  if (!props.room) {
-    return;
-  }
-
-  if (pendingFiles.value.length > 0) {
-    if (props.sending) {
-      return;
-    }
-    const queue = pendingFiles.value.map((item) => item.file);
-    const caption = draft.value.trim() ? draft.value : undefined;
-    const replyId = replyTarget.value?.event_id;
-    clearPendingFile();
-    closeMention();
-    pendingMentions.value = [];
-    replyTarget.value = null;
-    draft.value = "";
-    resetComposerHeight();
-    pinnedToBottom = true;
-    showJumpButton.value = false;
-    queue.forEach((file, idx) => {
-      emit(
-        "send-media",
-        file,
-        idx === 0 ? caption : undefined,
-        idx === 0 ? replyId : undefined,
-      );
-    });
-    void nextTick(() => scrollToBottom(false));
-    return;
-  }
-
-  const value = draft.value;
-  if (!value.trim()) {
-    return;
-  }
-
-  if (editTarget.value) {
-    const target = editTarget.value;
-    const original = target.reply_to
-      ? stripReplyFallback(target.body ?? "")
-      : (target.body ?? "");
-    editTarget.value = null;
-    closeMention();
-    pendingMentions.value = [];
-    draft.value = "";
-    resetComposerHeight();
-    if (value.trim() !== original.trim()) {
-      emit("edit", target.event_id, value);
-    }
-    return;
-  }
-
-  const replyId = replyTarget.value?.event_id;
-  const mentions = takeMentionRanges(value);
-  closeMention();
-  clearTypingNotice();
-  replyTarget.value = null;
-  draft.value = "";
-  resetComposerHeight();
-  pinnedToBottom = true;
-  showJumpButton.value = false;
-  emit("send", value, replyId, mentions.length > 0 ? mentions : undefined);
-  void nextTick(() => scrollToBottom(false));
-}
-
-function wrapSelection(marker: string): void {
-  const el = textareaRef.value;
-  if (!el) {
-    return;
-  }
-  const start = el.selectionStart ?? draft.value.length;
-  const end = el.selectionEnd ?? start;
-  const value = draft.value;
-  const selected = value.slice(start, end);
-  draft.value = `${value.slice(0, start)}${marker}${selected}${marker}${value.slice(end)}`;
-  void nextTick(() => {
-    const nextStart = start + marker.length;
-    const nextEnd = nextStart + selected.length;
-    el.setSelectionRange(nextStart, nextEnd);
-  });
-}
-
-function handleKeydown(event: KeyboardEvent): void {
-  if (mentionOpen.value && mentionCandidates.value.length > 0) {
-    if (event.key === "ArrowDown") {
-      event.preventDefault();
-      moveMention(1);
-      return;
-    }
-    if (event.key === "ArrowUp") {
-      event.preventDefault();
-      moveMention(-1);
-      return;
-    }
+watch(
+  () => {
+    const last = props.items[props.items.length - 1];
+    return [
+      props.room?.room_id ?? null,
+      last?.event_id ?? null,
+      last?.is_own ?? true,
+      last ? isRemoteTimelineItem(last) : false,
+    ] as const;
+  },
+  ([roomId, eventId, isOwn, isRemote]) => {
     if (
-      (event.key === "Enter" || event.key === "Tab") &&
-      !event.shiftKey &&
-      !event.isComposing
+      !roomId ||
+      !eventId ||
+      isOwn ||
+      !isRemote ||
+      !pinnedToBottom ||
+      eventId === lastMarkedEventId
     ) {
-      event.preventDefault();
-      const member = mentionCandidates.value[mentionIndex.value];
-      if (member) {
-        selectMention(member);
-      }
       return;
     }
-    if (event.key === "Escape") {
-      event.preventDefault();
-      closeMention();
+    if (typeof document !== "undefined" && document.hidden) {
       return;
     }
-  }
-  if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.isComposing) {
-    const lower = event.key.toLowerCase();
-    if (!event.shiftKey && lower === "b") {
-      event.preventDefault();
-      wrapSelection("*");
-      return;
-    }
-    if (!event.shiftKey && lower === "i") {
-      event.preventDefault();
-      wrapSelection("_");
-      return;
-    }
-    if (!event.shiftKey && lower === "e") {
-      event.preventDefault();
-      wrapSelection("`");
-      return;
-    }
-    if (event.shiftKey && lower === "x") {
-      event.preventDefault();
-      wrapSelection("~");
-      return;
-    }
-  }
-  if (
-    event.key === "ArrowUp" &&
-    !event.metaKey &&
-    !event.ctrlKey &&
-    !event.altKey &&
-    !event.shiftKey &&
-    !draft.value &&
-    !replyTarget.value &&
-    !editTarget.value &&
-    pendingFiles.value.length === 0
-  ) {
-    for (let i = props.items.length - 1; i >= 0; i -= 1) {
-      const candidate = props.items[i];
-      if (candidate && canEdit(candidate)) {
-        event.preventDefault();
-        startEdit(candidate);
-        return;
-      }
-    }
-  }
-  if (
-    event.key === "Escape" &&
-    (replyTarget.value || editTarget.value || pendingFiles.value.length > 0)
-  ) {
-    event.preventDefault();
-    if (pendingFiles.value.length > 0) {
-      clearPendingFile();
-    } else {
-      cancelComposerMode();
-    }
-    return;
-  }
-  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
-    event.preventDefault();
-    handleSend();
-  }
-}
-
-function isRoomInFolder(folder: Folder): boolean {
-  if (!props.room) {
-    return false;
-  }
-  return folder.rooms.includes(props.room.room_id);
-}
-
-function onTogglePin(): void {
-  if (props.room) {
-    emit("toggle-pin", props.room.room_id);
-  }
-}
-
-function onToggleMute(): void {
-  if (props.room) {
-    emit("toggle-mute", props.room.room_id);
-  }
-}
-
-function onToggleArchive(): void {
-  if (props.room) {
-    emit("toggle-archive", props.room.room_id);
-  }
-}
-
-function onToggleFolder(folderId: string): void {
-  if (props.room) {
-    emit("toggle-folder", folderId, props.room.room_id);
-  }
-}
-
-onMounted(() => {
-  if (props.room && props.items.length > 0) {
-    void nextTick(() => scrollToBottom(false));
-  }
-});
-
-onUnmounted(() => {
-  if (flashTimer !== null) {
-    window.clearTimeout(flashTimer);
-    flashTimer = null;
-  }
-  if (reactionMotionTimer !== null) {
-    window.clearTimeout(reactionMotionTimer);
-    reactionMotionTimer = null;
-  }
-  clearPendingFile();
-});
+    lastMarkedEventId = eventId;
+    emit("mark-read", roomId);
+  },
+);
 
 watch(
   () => props.room?.room_id,
-  (roomId) => {
+  () => {
     pendingAnchor = null;
     showJumpButton.value = false;
     unseenWhileScrolled.value = 0;
@@ -1639,47 +632,21 @@ watch(
     freshMessageIds.value = new Set();
     swipeOffsetX.value = 0;
     swipeTracking = false;
-    prevObservedRoomId = roomId ?? null;
+    prevObservedRoomId = props.room?.room_id ?? null;
     prevTailEventId = props.items[props.items.length - 1]?.event_id ?? null;
     pinnedToBottom = true;
-    replyTarget.value = null;
-    clearTypingNotice();
-    clearPendingFile();
-    closeMention();
-    pendingMentions.value = [];
-    mentionMembers.value = [];
-    mentionMembersRoomId = null;
-    void discardVoiceRecording();
     lastMarkedEventId = null;
     lightboxItem.value = null;
     activeVideoControls.value = {};
     dragDepth = 0;
     dragActive.value = false;
-    if (editTarget.value !== null) {
-      editTarget.value = null;
-      draft.value = "";
-    }
     deleteTarget.value = null;
     flashedEventId.value = null;
+    searchHighlightQuery.value = "";
     autoPaginateBlockedUntil = Date.now() + 600;
-    draft.value = roomId ? getDraft(roomId) : "";
-    void nextTick(() => {
-      if (draft.value.length > 0) {
-        resizeComposer();
-      } else {
-        resetComposerHeight();
-      }
-      settleBottomScroll();
-    });
+    settleBottomScroll();
   },
 );
-
-watch(draft, (value) => {
-  const roomId = props.room?.room_id;
-  if (roomId && !editTarget.value) {
-    setDraft(roomId, value);
-  }
-});
 
 watch(
   () => props.items,
@@ -1852,6 +819,23 @@ watch(
     }
   },
 );
+
+onMounted(() => {
+  if (props.room && props.items.length > 0) {
+    void nextTick(() => scrollToBottom(false));
+  }
+});
+
+onUnmounted(() => {
+  if (flashTimer !== null) {
+    window.clearTimeout(flashTimer);
+    flashTimer = null;
+  }
+  if (reactionMotionTimer !== null) {
+    window.clearTimeout(reactionMotionTimer);
+    reactionMotionTimer = null;
+  }
+});
 </script>
 
 <template>
@@ -1890,6 +874,7 @@ watch(
         Up to 64 MB
       </p>
     </div>
+
     <div
       v-if="!room"
       class="flex-1 flex flex-col items-center justify-center gap-3 p-8 text-center bg-background"
@@ -1908,282 +893,58 @@ watch(
           Choose a chat from the sidebar to read and reply, or link another number.
         </p>
       </div>
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        class="mt-1"
-        @click="emit('open-accounts')"
-      >
-        Manage accounts
-      </Button>
+      <div class="mt-1 flex flex-wrap items-center justify-center gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          @click="emit('open-accounts')"
+        >
+          Manage accounts
+        </Button>
+      </div>
+      <div class="mt-2 hidden md:flex items-center gap-3 text-[0.75rem] text-muted-foreground">
+        <button
+          type="button"
+          class="inline-flex items-center gap-1.5 rounded-[7px] px-1.5 py-1 hover:bg-row-hover hover:text-foreground transition-colors"
+          @click="emit('open-search')"
+        >
+          <kbd class="rounded-[5px] border border-border bg-sidebar px-1.5 py-0.5 font-sans text-[0.6875rem] font-medium text-foreground">⌘K</kbd>
+          <span>Quick switcher</span>
+        </button>
+        <span class="inline-flex items-center gap-1.5">
+          <kbd class="rounded-[5px] border border-border bg-sidebar px-1.5 py-0.5 font-sans text-[0.6875rem] font-medium text-foreground">⌘⇧U</kbd>
+          <span>Next unread</span>
+        </span>
+      </div>
     </div>
 
     <template v-else>
       <div class="relative flex-1 min-h-0 flex flex-col">
         <div class="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-col">
-          <header
-            data-tauri-drag-region
-            class="pointer-events-auto surface-glass h-[calc(56px+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] pl-[calc(0.5rem+env(safe-area-inset-left))] pr-[calc(0.5rem+env(safe-area-inset-right))] md:h-14 md:pt-0 md:px-4 border-b border-border flex items-center justify-between gap-3 shrink-0"
-          >
-            <div data-tauri-drag-region class="flex items-center gap-2.5 md:gap-3 min-w-0 flex-1">
-              <button
-                type="button"
-                class="md:hidden inline-flex h-11 w-11 items-center justify-center rounded-[10px] text-accent-text hover:bg-row-hover transition-[color,background-color,opacity,transform] duration-150 motion-safe:active:scale-95 shrink-0"
-                aria-label="Back to chats"
-                @click="emit('back')"
-              >
-                <HugeiconsIcon
-                  :icon="ArrowLeft01Icon"
-                  :size="20"
-                  :stroke-width="1.75"
-                  aria-hidden="true"
-                />
-              </button>
+          <ChatHeader
+            :room="room"
+            :typing-subtitle="typingSubtitle"
+            :room-subtitle="roomSubtitle"
+            :folders="folders"
+            :search-open="Boolean(inChatSearchOpen)"
+            @back="emit('back')"
+            @toggle-search="emit('update:inChatSearchOpen', !inChatSearchOpen)"
+            @toggle-pin="emit('toggle-pin', room.room_id)"
+            @toggle-mute="emit('toggle-mute', room.room_id)"
+            @toggle-archive="emit('toggle-archive', room.room_id)"
+            @toggle-folder="(folderId) => emit('toggle-folder', folderId, room!.room_id)"
+            @open-categories="emit('open-categories')"
+          />
 
-              <RoomAvatar
-                :name="roomTitle"
-                :room-id="room.room_id"
-                :network="room.network"
-                :avatar-url="room.avatar_url"
-                :is-dm="room.is_dm"
-                size="sm"
-                cutout="canvas"
-              />
-
-              <div class="min-w-0 flex flex-col gap-0.5">
-                <h2 class="text-[0.9375rem] font-semibold tracking-[-0.01em] text-foreground truncate leading-tight">
-                  {{ roomTitle }}
-                </h2>
-                <span
-                  class="text-[0.75rem] truncate leading-tight"
-                  :class="typingSubtitle ? 'text-accent-text font-medium' : 'text-muted-foreground'"
-                >
-                  {{ typingSubtitle || roomSubtitle }}
-                </span>
-              </div>
-            </div>
-
-            <div class="flex items-center gap-1 shrink-0">
-              <div class="hidden md:flex items-center gap-1">
-                <Tooltip>
-                  <TooltipTrigger as-child>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      :aria-label="room.is_pinned ? 'Unpin chat' : 'Pin chat'"
-                      :aria-pressed="room.is_pinned"
-                      :class="room.is_pinned ? 'bg-accent text-accent-text' : undefined"
-                      @click="onTogglePin"
-                    >
-                      <HugeiconsIcon
-                        :icon="PinIcon"
-                        :size="18"
-                        :stroke-width="1.75"
-                        aria-hidden="true"
-                      />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent side="bottom">
-                    {{ room.is_pinned ? "Unpin chat" : "Pin chat" }}
-                  </TooltipContent>
-                </Tooltip>
-
-                <Tooltip>
-                  <TooltipTrigger as-child>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      :aria-label="room.is_muted ? 'Unmute chat' : 'Mute chat'"
-                      :aria-pressed="room.is_muted"
-                      :class="room.is_muted ? 'bg-accent text-accent-text' : undefined"
-                      @click="onToggleMute"
-                    >
-                      <HugeiconsIcon
-                        :icon="room.is_muted ? NotificationOff01Icon : Notification01Icon"
-                        :size="18"
-                        :stroke-width="1.75"
-                        aria-hidden="true"
-                      />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent side="bottom">
-                    {{ room.is_muted ? "Unmute chat" : "Mute chat" }}
-                  </TooltipContent>
-                </Tooltip>
-              </div>
-
-              <div class="hidden lg:flex items-center gap-1">
-                <Tooltip>
-                  <TooltipTrigger as-child>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      :aria-label="room.is_archived ? 'Unarchive chat' : 'Archive chat'"
-                      :aria-pressed="room.is_archived"
-                      :class="room.is_archived ? 'bg-accent text-accent-text' : undefined"
-                      @click="onToggleArchive"
-                    >
-                      <HugeiconsIcon
-                        :icon="Archive01Icon"
-                        :size="18"
-                        :stroke-width="1.75"
-                        aria-hidden="true"
-                      />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent side="bottom">
-                    {{ room.is_archived ? "Unarchive chat" : "Archive chat" }}
-                  </TooltipContent>
-                </Tooltip>
-
-                <DropdownMenu>
-                  <Tooltip>
-                    <TooltipTrigger as-child>
-                      <DropdownMenuTrigger as-child>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label="Assign categories"
-                        >
-                          <HugeiconsIcon
-                            :icon="Folder01Icon"
-                            :size="18"
-                            :stroke-width="1.75"
-                            aria-hidden="true"
-                          />
-                        </Button>
-                      </DropdownMenuTrigger>
-                    </TooltipTrigger>
-                    <TooltipContent side="bottom">Assign categories</TooltipContent>
-                  </Tooltip>
-
-                  <DropdownMenuContent align="end" class="w-52">
-                    <DropdownMenuLabel>Categories</DropdownMenuLabel>
-                    <div
-                      v-if="folders.length === 0"
-                      role="presentation"
-                      class="px-2.5 py-1.5 text-[0.75rem] text-muted-foreground"
-                    >
-                      No categories yet
-                    </div>
-                    <DropdownMenuCheckboxItem
-                      v-for="folder in folders"
-                      :key="folder.id"
-                      :model-value="isRoomInFolder(folder)"
-                      @select.prevent
-                      @update:model-value="onToggleFolder(folder.id)"
-                    >
-                      <span class="truncate">{{ folder.name }}</span>
-                    </DropdownMenuCheckboxItem>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      variant="accent"
-                      @select="emit('open-categories')"
-                    >
-                      <HugeiconsIcon
-                        :icon="FolderAddIcon"
-                        :size="16"
-                        :stroke-width="1.75"
-                        aria-hidden="true"
-                      />
-                      <span>Manage categories</span>
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </div>
-
-              <div class="lg:hidden">
-                <DropdownMenu>
-                  <Tooltip>
-                    <TooltipTrigger as-child>
-                      <DropdownMenuTrigger as-child>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label="Chat actions"
-                        >
-                          <HugeiconsIcon
-                            :icon="MoreHorizontalIcon"
-                            :size="20"
-                            :stroke-width="1.75"
-                            aria-hidden="true"
-                          />
-                        </Button>
-                      </DropdownMenuTrigger>
-                    </TooltipTrigger>
-                    <TooltipContent side="bottom">More actions</TooltipContent>
-                  </Tooltip>
-
-                  <DropdownMenuContent align="end" class="w-56">
-                    <DropdownMenuItem class="md:hidden" @select="onTogglePin">
-                      <HugeiconsIcon
-                        :icon="room.is_pinned ? PinOffIcon : PinIcon"
-                        :size="16"
-                        :stroke-width="1.75"
-                        aria-hidden="true"
-                      />
-                      <span>{{ room.is_pinned ? "Unpin chat" : "Pin chat" }}</span>
-                    </DropdownMenuItem>
-                    <DropdownMenuItem class="md:hidden" @select="onToggleMute">
-                      <HugeiconsIcon
-                        :icon="room.is_muted ? Notification01Icon : NotificationOff01Icon"
-                        :size="16"
-                        :stroke-width="1.75"
-                        aria-hidden="true"
-                      />
-                      <span>{{ room.is_muted ? "Unmute chat" : "Mute chat" }}</span>
-                    </DropdownMenuItem>
-                    <DropdownMenuItem @select="onToggleArchive">
-                      <HugeiconsIcon
-                        :icon="Archive01Icon"
-                        :size="16"
-                        :stroke-width="1.75"
-                        aria-hidden="true"
-                      />
-                      <span>{{ room.is_archived ? "Unarchive chat" : "Archive chat" }}</span>
-                    </DropdownMenuItem>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuLabel>Categories</DropdownMenuLabel>
-                    <div
-                      v-if="folders.length === 0"
-                      role="presentation"
-                      class="px-2.5 py-1.5 text-[0.75rem] text-muted-foreground"
-                    >
-                      No categories yet
-                    </div>
-                    <DropdownMenuCheckboxItem
-                      v-for="folder in folders"
-                      :key="folder.id"
-                      :model-value="isRoomInFolder(folder)"
-                      @select.prevent
-                      @update:model-value="onToggleFolder(folder.id)"
-                    >
-                      <span class="truncate">{{ folder.name }}</span>
-                    </DropdownMenuCheckboxItem>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      variant="accent"
-                      @select="emit('open-categories')"
-                    >
-                      <HugeiconsIcon
-                        :icon="FolderAddIcon"
-                        :size="16"
-                        :stroke-width="1.75"
-                        aria-hidden="true"
-                      />
-                      <span>Manage categories</span>
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </div>
-            </div>
-          </header>
+          <InChatSearchBar
+            :open="Boolean(inChatSearchOpen)"
+            :room-id="room.room_id"
+            :focus-tick="inChatSearchFocusTick ?? 0"
+            @update:query="searchHighlightQuery = $event"
+            @jump="jumpToEvent"
+            @close="emit('update:inChatSearchOpen', false)"
+          />
 
           <div
             v-if="error"
@@ -2203,7 +964,12 @@ watch(
 
         <div
           ref="scroller"
-          class="flex-1 overflow-y-auto overflow-x-hidden overscroll-y-contain pt-[calc(56px+env(safe-area-inset-top)+16px)] scroll-pt-[calc(56px+env(safe-area-inset-top)+16px)] md:pt-[72px] md:scroll-pt-[72px] pb-4 px-3 md:px-6 flex flex-col"
+          class="flex-1 overflow-y-auto overflow-x-hidden overscroll-y-contain pb-4 px-3 md:px-6 flex flex-col"
+          :class="
+            inChatSearchOpen
+              ? 'pt-[calc(56px+env(safe-area-inset-top)+60px)] scroll-pt-[calc(56px+env(safe-area-inset-top)+60px)] md:pt-[122px] md:scroll-pt-[122px]'
+              : 'pt-[calc(56px+env(safe-area-inset-top)+16px)] scroll-pt-[calc(56px+env(safe-area-inset-top)+16px)] md:pt-[72px] md:scroll-pt-[72px]'
+          "
           @scroll="onScroll"
         >
           <div
@@ -2277,806 +1043,28 @@ watch(
                     class="absolute left-0 top-0 w-full flow-root"
                     :style="{ transform: `translateY(${vRow.start}px)` }"
                   >
-                    <div v-if="entry.showDate" class="my-4 first:mt-1 flex justify-center">
-                      <span
-                        class="px-2 py-0.5 text-[0.75rem] font-medium leading-none tracking-[-0.005em] text-muted-foreground tabular-nums select-none"
-                      >
-                        {{ entry.dateLabel }}
-                      </span>
-                    </div>
-
-                    <div
-                      v-if="unreadDividerEventId === entry.item.event_id"
-                      class="my-3 flex items-center gap-3 px-2 select-none"
-                    >
-                      <span class="h-px flex-1 bg-primary/35" />
-                      <span class="text-[0.6875rem] font-semibold tracking-[0.01em] text-accent-text">
-                        New messages
-                      </span>
-                      <span class="h-px flex-1 bg-primary/35" />
-                    </div>
-
-                  <div
-                    v-if="entry.item.kind === 'notice'"
-                    :data-event-id="entry.item.event_id"
-                    class="max-w-[min(86%,520px)] mx-auto my-2 flex items-start gap-2 rounded-[14px] border px-3.5 py-2 text-[0.8125rem] leading-[1.4]"
-                    :class="[
-                      noticeSurfaceClass(parseNoticePresentation(entry.item.body).tone),
-                      flashedEventId === entry.item.event_id ? 'reply-flash' : undefined,
-                    ]"
-                  >
-                    <HugeiconsIcon
-                      v-if="parseNoticePresentation(entry.item.body).icon"
-                      :icon="parseNoticePresentation(entry.item.body).icon!"
-                      :size="15"
-                      :stroke-width="1.8"
-                      class="mt-0.5 shrink-0"
-                      aria-hidden="true"
+                    <MessageRow
+                      :entry="entry"
+                      :is-dm="room.is_dm"
+                      :unread-divider="unreadDividerEventId === entry.item.event_id"
+                      :flashed="flashedEventId === entry.item.event_id"
+                      :fresh="freshMessageIds.has(entry.item.event_id)"
+                      :search-query="searchHighlightQuery"
+                      :active-video-controls="Boolean(activeVideoControls[entry.item.event_id])"
+                      :read-event-ids="readStatusMap.readEventIds"
+                      :latest-read-own-id="readStatusMap.latestReadOwnId"
+                      :latest-readers="readStatusMap.latestReaders"
+                      :reaction-motion="reactionMotion"
+                      @react="(eventId, key) => emit('react', eventId, key)"
+                      @reply="(item) => composerRef?.startReply(item)"
+                      @edit="(item) => composerRef?.startEdit(item)"
+                      @delete="(item) => { deleteTarget = item; }"
+                      @retry-send="(id) => emit('retry-send', id)"
+                      @cancel-send="(id) => emit('cancel-send', id)"
+                      @jump-to-event="jumpToEvent"
+                      @open-lightbox="(item) => { lightboxItem = item; }"
+                      @video-controls="setVideoControls"
                     />
-                    <div
-                      class="rich-body min-w-0"
-                      v-html="
-                        renderRichMessage(
-                          parseNoticePresentation(entry.item.body).text,
-                          false,
-                        )
-                      "
-                    />
-                  </div>
-
-                  <div
-                    v-else
-                    :data-event-id="entry.item.event_id"
-                    class="flex flex-col"
-                    :class="[
-                      entry.item.is_own ? 'items-end' : 'items-start',
-                      freshMessageIds.has(entry.item.event_id) ? 'meld-msg-settle' : undefined,
-                      entry.showDate
-                        ? 'mt-0'
-                        : entry.isFirst
-                          ? 'mt-[10px]'
-                          : 'mt-[2px]',
-                    ]"
-                  >
-                    <span
-                      v-if="!entry.item.is_own && !room.is_dm && entry.isFirst"
-                      class="mb-1 ml-3 text-[0.75rem] font-medium text-muted-foreground"
-                    >
-                      {{ senderLabel(entry.item) }}
-                    </span>
-
-                    <div
-                      class="group/msg flex items-end gap-1 w-full"
-                      :class="entry.item.is_own ? 'justify-end' : 'justify-start'"
-                    >
-                      <template v-if="entry.item.is_own && hasAnyMenuAction(entry.item)">
-                        <div class="md:hidden [@media(hover:none)]:inline-flex items-center shrink-0">
-                          <DropdownMenu>
-                            <DropdownMenuTrigger as-child>
-                              <button
-                                type="button"
-                                aria-label="Message actions"
-                                class="relative inline-flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground transition-[color,background-color,transform] duration-150 motion-safe:active:scale-95 hover:bg-row-hover hover:text-foreground before:content-[''] before:absolute before:-inset-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                              >
-                                <HugeiconsIcon
-                                  :icon="MoreHorizontalIcon"
-                                  :size="16"
-                                  :stroke-width="1.75"
-                                  aria-hidden="true"
-                                />
-                              </button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="start" class="w-56">
-                              <div
-                                v-if="canActOn(entry.item)"
-                                class="flex items-center justify-between gap-0.5 px-1 py-1"
-                              >
-                                <DropdownMenuItem
-                                  v-for="emoji in QUICK_REACTIONS"
-                                  :key="emoji"
-                                  :aria-label="`React with ${emoji}`"
-                                  class="min-h-0 h-9 w-9 justify-center p-0 text-[1rem] rounded-[8px] transition-transform duration-150 motion-safe:hover:scale-110 motion-safe:active:scale-125"
-                                  :class="hasReacted(entry.item, emoji) ? 'bg-accent' : undefined"
-                                  @select="emit('react', entry.item.event_id, emoji)"
-                                >
-                                  {{ emoji }}
-                                </DropdownMenuItem>
-                              </div>
-                              <DropdownMenuSeparator v-if="canActOn(entry.item)" />
-                              <DropdownMenuItem
-                                v-if="canActOn(entry.item)"
-                                @select="startReply(entry.item)"
-                              >
-                                <HugeiconsIcon
-                                  :icon="ArrowTurnBackwardIcon"
-                                  :size="16"
-                                  :stroke-width="1.75"
-                                  aria-hidden="true"
-                                />
-                                <span>Reply</span>
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                v-if="canCopy(entry.item)"
-                                @select="copyItemText(entry.item)"
-                              >
-                                <HugeiconsIcon
-                                  :icon="Copy01Icon"
-                                  :size="16"
-                                  :stroke-width="1.75"
-                                  aria-hidden="true"
-                                />
-                                <span>Copy text</span>
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                v-if="canCopyImage(entry.item)"
-                                @select="copyItemImage(entry.item)"
-                              >
-                                <HugeiconsIcon
-                                  :icon="Copy01Icon"
-                                  :size="16"
-                                  :stroke-width="1.75"
-                                  aria-hidden="true"
-                                />
-                                <span>Copy image</span>
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                v-if="canEdit(entry.item)"
-                                @select="startEdit(entry.item)"
-                              >
-                                <HugeiconsIcon
-                                  :icon="PencilEdit01Icon"
-                                  :size="16"
-                                  :stroke-width="1.75"
-                                  aria-hidden="true"
-                                />
-                                <span>Edit</span>
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                v-if="canDelete(entry.item)"
-                                variant="destructive"
-                                @select="deleteTarget = entry.item"
-                              >
-                                <HugeiconsIcon
-                                  :icon="Delete02Icon"
-                                  :size="16"
-                                  :stroke-width="1.75"
-                                  aria-hidden="true"
-                                />
-                                <span>Delete</span>
-                              </DropdownMenuItem>
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                        </div>
-
-                        <div
-                          class="hidden md:flex [@media(hover:none)]:hidden items-center gap-0.5 shrink-0 pb-1 opacity-0 group-hover/msg:opacity-100 group-focus-within/msg:opacity-100 group-has-[[data-state=open]]/msg:opacity-100 transition-opacity duration-150"
-                        >
-                          <time
-                            v-if="!showInlineMeta(entry)"
-                            :datetime="toIsoString(entry.item.ts)"
-                            class="text-[0.6875rem] text-muted-foreground tabular-nums pr-1 select-none"
-                          >
-                            {{ formatTime(entry.item.ts) }}
-                          </time>
-
-                          <DropdownMenu>
-                            <DropdownMenuTrigger as-child>
-                              <button
-                                type="button"
-                                aria-label="Message actions"
-                                class="inline-flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground transition-[color,background-color,transform] duration-150 motion-safe:active:scale-95 hover:bg-row-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                              >
-                                <HugeiconsIcon
-                                  :icon="MoreHorizontalIcon"
-                                  :size="15"
-                                  :stroke-width="1.75"
-                                  aria-hidden="true"
-                                />
-                              </button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end" class="w-44">
-                              <DropdownMenuItem
-                                v-if="canCopy(entry.item)"
-                                @select="copyItemText(entry.item)"
-                              >
-                                <HugeiconsIcon
-                                  :icon="Copy01Icon"
-                                  :size="15"
-                                  :stroke-width="1.75"
-                                  aria-hidden="true"
-                                />
-                                <span>Copy text</span>
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                v-if="canCopyImage(entry.item)"
-                                @select="copyItemImage(entry.item)"
-                              >
-                                <HugeiconsIcon
-                                  :icon="Copy01Icon"
-                                  :size="15"
-                                  :stroke-width="1.75"
-                                  aria-hidden="true"
-                                />
-                                <span>Copy image</span>
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                v-if="canEdit(entry.item)"
-                                @select="startEdit(entry.item)"
-                              >
-                                <HugeiconsIcon
-                                  :icon="PencilEdit01Icon"
-                                  :size="15"
-                                  :stroke-width="1.75"
-                                  aria-hidden="true"
-                                />
-                                <span>Edit</span>
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                v-if="canDelete(entry.item)"
-                                variant="destructive"
-                                @select="deleteTarget = entry.item"
-                              >
-                                <HugeiconsIcon
-                                  :icon="Delete02Icon"
-                                  :size="15"
-                                  :stroke-width="1.75"
-                                  aria-hidden="true"
-                                />
-                                <span>Delete</span>
-                              </DropdownMenuItem>
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-
-                          <button
-                            v-if="canActOn(entry.item)"
-                            type="button"
-                            aria-label="Reply to message"
-                            class="inline-flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground transition-[color,background-color,transform] duration-150 motion-safe:active:scale-95 hover:bg-row-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                            @click="startReply(entry.item)"
-                          >
-                            <HugeiconsIcon
-                              :icon="ArrowTurnBackwardIcon"
-                              :size="15"
-                              :stroke-width="1.75"
-                              aria-hidden="true"
-                            />
-                          </button>
-
-                          <DropdownMenu v-if="canActOn(entry.item)">
-                            <DropdownMenuTrigger as-child>
-                              <button
-                                type="button"
-                                aria-label="Add reaction"
-                                class="inline-flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground transition-[color,background-color,transform] duration-150 motion-safe:active:scale-95 hover:bg-row-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                              >
-                                <HugeiconsIcon
-                                  :icon="SmileIcon"
-                                  :size="15"
-                                  :stroke-width="1.75"
-                                  aria-hidden="true"
-                                />
-                              </button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent
-                              align="end"
-                              side="top"
-                              class="min-w-0 w-auto p-1 rounded-full"
-                            >
-                              <div class="flex items-center gap-0.5">
-                                <DropdownMenuItem
-                                  v-for="emoji in QUICK_REACTIONS"
-                                  :key="emoji"
-                                  :aria-label="`React with ${emoji}`"
-                                  class="min-h-0 h-8 w-8 justify-center p-0 text-[1rem] rounded-full transition-transform duration-150 motion-safe:hover:scale-110 motion-safe:active:scale-125"
-                                  :class="hasReacted(entry.item, emoji) ? 'bg-accent' : undefined"
-                                  @select="emit('react', entry.item.event_id, emoji)"
-                                >
-                                  {{ emoji }}
-                                </DropdownMenuItem>
-                              </div>
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                        </div>
-                      </template>
-                      <time
-                        v-else-if="entry.item.is_own && !showInlineMeta(entry)"
-                        :datetime="toIsoString(entry.item.ts)"
-                        class="hidden md:inline-block opacity-0 group-hover/msg:opacity-100 transition-opacity duration-150 text-[0.6875rem] text-muted-foreground tabular-nums px-1.5 pb-1.5 select-none shrink-0"
-                      >
-                        {{ formatTime(entry.item.ts) }}
-                      </time>
-
-                      <ContextMenu>
-                        <ContextMenuTrigger
-                          as-child
-                          :disabled="!hasAnyMenuAction(entry.item)"
-                        >
-                          <div
-                            class="max-w-[76%] md:max-w-[min(68%,560px)] min-w-0 flex flex-col transition-shadow duration-150"
-                            :class="[
-                              bubbleRadiusClass(entry),
-                              bubbleSurfaceClass(entry.item),
-                              flashedEventId === entry.item.event_id ? 'reply-flash' : undefined,
-                            ]"
-                            :title="!showInlineMeta(entry) ? formatTime(entry.item.ts) : undefined"
-                          >
-                            <button
-                              v-if="entry.item.reply_to && entry.item.kind !== 'redacted'"
-                              type="button"
-                              class="min-w-0 text-left rounded-[10px] border-l-2 px-2.5 py-1.5 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
-                              :class="[
-                                isFramedVisual(entry.item) ? 'mx-2.5 mt-2 mb-2' : 'w-full mb-1.5',
-                                entry.item.kind === 'sticker'
-                                  ? 'bg-sidebar hover:bg-row-hover border-primary text-foreground border border-border'
-                                  : entry.item.is_own
-                                    ? 'bg-primary-foreground/15 hover:bg-primary-foreground/20 border-primary-foreground/80 text-primary-foreground'
-                                    : 'bg-background/70 hover:bg-background border-primary text-foreground',
-                              ]"
-                              @click="jumpToEvent(entry.item.reply_to.event_id)"
-                            >
-                              <span class="block text-[0.75rem] font-semibold leading-tight truncate">
-                                {{ replySenderLabel(entry.item.reply_to) }}
-                              </span>
-                              <span
-                                class="mt-0.5 block text-[0.75rem] leading-[1.35] line-clamp-2 [overflow-wrap:anywhere]"
-                                :class="
-                                  entry.item.is_own && entry.item.kind !== 'sticker'
-                                    ? 'text-bubble-out-meta'
-                                    : 'text-muted-foreground'
-                                "
-                              >
-                                {{ stripReplyFallback(entry.item.reply_to.preview) }}
-                              </span>
-                            </button>
-
-                            <div
-                              v-if="entry.item.kind === 'redacted'"
-                              class="flex items-center gap-1.5 text-[0.875rem] md:text-[0.8125rem] leading-[1.42]"
-                            >
-                              <HugeiconsIcon
-                                :icon="Delete02Icon"
-                                :size="14"
-                                :stroke-width="1.75"
-                                class="shrink-0"
-                                aria-hidden="true"
-                              />
-                              <span>Message deleted</span>
-                            </div>
-
-                            <div
-                              v-else-if="entry.item.kind === 'text'"
-                              class="rich-body text-[0.9375rem] md:text-[0.875rem] leading-[1.42]"
-                              :class="entry.item.is_own ? 'rich-body-own' : undefined"
-                              v-html="
-                                renderRichMessage(
-                                  entry.item.body,
-                                  Boolean(entry.item.reply_to),
-                                )
-                              "
-                            />
-
-                            <template v-else>
-                              <MediaMessage
-                                :item="entry.item"
-                                @open-lightbox="lightboxItem = $event"
-                                @video-controls="setVideoControls(entry.item.event_id, $event)"
-                              />
-                              <div
-                                v-if="hasMediaCaption(entry.item)"
-                                class="rich-body text-[0.9375rem] md:text-[0.875rem] leading-[1.42]"
-                                :class="[
-                                  entry.item.is_own ? 'rich-body-own' : undefined,
-                                  isFramedVisual(entry.item) ? 'px-3 pt-2' : 'mt-1.5',
-                                ]"
-                                v-html="
-                                  renderRichMessage(
-                                    entry.item.body,
-                                    Boolean(entry.item.reply_to),
-                                  )
-                                "
-                              />
-                            </template>
-
-                            <div
-                              v-if="showInlineMeta(entry)"
-                              class="flex items-center justify-end gap-1.5 text-[0.6875rem] leading-none tabular-nums"
-                              :class="[
-                                isStandaloneVisual(entry.item)
-                                  ? 'pointer-events-none absolute bottom-2 right-2 rounded-full bg-black/65 px-2 py-1 text-white'
-                                  : entry.item.kind === 'sticker'
-                                    ? 'mt-1 px-1 text-muted-foreground'
-                                    : entry.item.is_own && entry.item.kind !== 'redacted'
-                                      ? isFramedVisual(entry.item)
-                                        ? 'mt-1 px-3 pb-2 text-bubble-out-meta'
-                                        : 'mt-1 text-bubble-out-meta'
-                                      : isFramedVisual(entry.item)
-                                        ? 'mt-1 px-3 pb-2 text-muted-foreground'
-                                        : 'mt-1 text-muted-foreground',
-                              ]"
-                            >
-                              <span v-if="entry.item.edited">edited</span>
-                              <button
-                                v-if="
-                                  entry.item.send_state === 'sending' &&
-                                  entry.item.send_error &&
-                                  entry.item.local_echo_id
-                                "
-                                type="button"
-                                :title="entry.item.send_error"
-                                class="meld-fade-in pointer-events-auto inline-flex items-center gap-0.5 rounded-md px-1 py-0.5 font-medium hover:bg-row-hover focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
-                                @click="emit('retry-send', entry.item.local_echo_id)"
-                              >
-                                <HugeiconsIcon
-                                  :icon="RefreshIcon"
-                                  :size="11"
-                                  :stroke-width="2"
-                                  aria-hidden="true"
-                                />
-                                <span>Retry now</span>
-                              </button>
-                              <span
-                                v-else-if="entry.item.send_state === 'sending'"
-                                :title="entry.item.send_error || 'Sending'"
-                                class="meld-fade-in inline-flex items-center gap-0.5"
-                              >
-                                <HugeiconsIcon
-                                  :icon="Clock01Icon"
-                                  :size="11"
-                                  :stroke-width="2"
-                                  aria-hidden="true"
-                                />
-                                <span>{{ entry.item.send_error ? "Reconnecting…" : "Sending" }}</span>
-                              </span>
-                              <time :datetime="toIsoString(entry.item.ts)">
-                                {{ formatTime(entry.item.ts) }}
-                              </time>
-                              <HugeiconsIcon
-                                v-if="
-                                  entry.item.is_own &&
-                                  entry.item.kind !== 'redacted' &&
-                                  isRemoteEvent(entry.item)
-                                "
-                                :key="readStatusMap.readEventIds.has(entry.item.event_id) ? 'read' : 'sent'"
-                                class="meld-fade-in"
-                                :icon="
-                                  readStatusMap.readEventIds.has(entry.item.event_id)
-                                    ? TickDouble02Icon
-                                    : Tick02Icon
-                                "
-                                :size="13"
-                                :stroke-width="2"
-                                aria-hidden="true"
-                              />
-                            </div>
-                          </div>
-                        </ContextMenuTrigger>
-
-                        <ContextMenuContent
-                          v-if="hasAnyMenuAction(entry.item)"
-                          class="w-56"
-                        >
-                          <div
-                            v-if="canActOn(entry.item)"
-                            class="flex items-center justify-between gap-0.5 px-1 py-1"
-                          >
-                            <ContextMenuItem
-                              v-for="emoji in QUICK_REACTIONS"
-                              :key="emoji"
-                              :aria-label="`React with ${emoji}`"
-                              class="min-h-0 h-8 w-8 justify-center p-0 text-[1rem] rounded-[8px] transition-transform duration-150 motion-safe:hover:scale-110 motion-safe:active:scale-125"
-                              :class="hasReacted(entry.item, emoji) ? 'bg-accent' : undefined"
-                              @select="emit('react', entry.item.event_id, emoji)"
-                            >
-                              {{ emoji }}
-                            </ContextMenuItem>
-                          </div>
-                          <ContextMenuSeparator v-if="canActOn(entry.item)" />
-                          <ContextMenuItem
-                            v-if="canActOn(entry.item)"
-                            @select="startReply(entry.item)"
-                          >
-                            <HugeiconsIcon
-                              :icon="ArrowTurnBackwardIcon"
-                              :size="16"
-                              :stroke-width="1.75"
-                              aria-hidden="true"
-                            />
-                            <span>Reply</span>
-                          </ContextMenuItem>
-                          <ContextMenuItem
-                            v-if="canCopy(entry.item)"
-                            @select="copyItemText(entry.item)"
-                          >
-                            <HugeiconsIcon
-                              :icon="Copy01Icon"
-                              :size="16"
-                              :stroke-width="1.75"
-                              aria-hidden="true"
-                            />
-                            <span>Copy text</span>
-                          </ContextMenuItem>
-                          <ContextMenuItem
-                            v-if="canCopyImage(entry.item)"
-                            @select="copyItemImage(entry.item)"
-                          >
-                            <HugeiconsIcon
-                              :icon="Copy01Icon"
-                              :size="16"
-                              :stroke-width="1.75"
-                              aria-hidden="true"
-                            />
-                            <span>Copy image</span>
-                          </ContextMenuItem>
-                          <ContextMenuItem
-                            v-if="canEdit(entry.item)"
-                            @select="startEdit(entry.item)"
-                          >
-                            <HugeiconsIcon
-                              :icon="PencilEdit01Icon"
-                              :size="16"
-                              :stroke-width="1.75"
-                              aria-hidden="true"
-                            />
-                            <span>Edit</span>
-                          </ContextMenuItem>
-                          <ContextMenuItem
-                            v-if="canDelete(entry.item)"
-                            variant="destructive"
-                            @select="deleteTarget = entry.item"
-                          >
-                            <HugeiconsIcon
-                              :icon="Delete02Icon"
-                              :size="16"
-                              :stroke-width="1.75"
-                              aria-hidden="true"
-                            />
-                            <span>Delete</span>
-                          </ContextMenuItem>
-                        </ContextMenuContent>
-                      </ContextMenu>
-
-                      <template v-if="!entry.item.is_own && hasAnyMenuAction(entry.item)">
-                        <div class="md:hidden [@media(hover:none)]:inline-flex items-center shrink-0">
-                          <DropdownMenu>
-                            <DropdownMenuTrigger as-child>
-                              <button
-                                type="button"
-                                aria-label="Message actions"
-                                class="relative inline-flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground transition-[color,background-color,transform] duration-150 motion-safe:active:scale-95 hover:bg-row-hover hover:text-foreground before:content-[''] before:absolute before:-inset-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                              >
-                                <HugeiconsIcon
-                                  :icon="MoreHorizontalIcon"
-                                  :size="16"
-                                  :stroke-width="1.75"
-                                  aria-hidden="true"
-                                />
-                              </button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end" class="w-56">
-                              <div
-                                v-if="canActOn(entry.item)"
-                                class="flex items-center justify-between gap-0.5 px-1 py-1"
-                              >
-                                <DropdownMenuItem
-                                  v-for="emoji in QUICK_REACTIONS"
-                                  :key="emoji"
-                                  :aria-label="`React with ${emoji}`"
-                                  class="min-h-0 h-9 w-9 justify-center p-0 text-[1rem] rounded-[8px] transition-transform duration-150 motion-safe:hover:scale-110 motion-safe:active:scale-125"
-                                  :class="hasReacted(entry.item, emoji) ? 'bg-accent' : undefined"
-                                  @select="emit('react', entry.item.event_id, emoji)"
-                                >
-                                  {{ emoji }}
-                                </DropdownMenuItem>
-                              </div>
-                              <DropdownMenuSeparator v-if="canActOn(entry.item)" />
-                              <DropdownMenuItem
-                                v-if="canActOn(entry.item)"
-                                @select="startReply(entry.item)"
-                              >
-                                <HugeiconsIcon
-                                  :icon="ArrowTurnBackwardIcon"
-                                  :size="16"
-                                  :stroke-width="1.75"
-                                  aria-hidden="true"
-                                />
-                                <span>Reply</span>
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                v-if="canCopy(entry.item)"
-                                @select="copyItemText(entry.item)"
-                              >
-                                <HugeiconsIcon
-                                  :icon="Copy01Icon"
-                                  :size="16"
-                                  :stroke-width="1.75"
-                                  aria-hidden="true"
-                                />
-                                <span>Copy text</span>
-                              </DropdownMenuItem>
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                        </div>
-
-                        <div
-                          class="hidden md:flex [@media(hover:none)]:hidden items-center gap-0.5 shrink-0 pb-1 opacity-0 group-hover/msg:opacity-100 group-focus-within/msg:opacity-100 group-has-[[data-state=open]]/msg:opacity-100 transition-opacity duration-150"
-                        >
-                          <DropdownMenu v-if="canActOn(entry.item)">
-                            <DropdownMenuTrigger as-child>
-                              <button
-                                type="button"
-                                aria-label="Add reaction"
-                                class="inline-flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground transition-[color,background-color,transform] duration-150 motion-safe:active:scale-95 hover:bg-row-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                              >
-                                <HugeiconsIcon
-                                  :icon="SmileIcon"
-                                  :size="15"
-                                  :stroke-width="1.75"
-                                  aria-hidden="true"
-                                />
-                              </button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent
-                              align="start"
-                              side="top"
-                              class="min-w-0 w-auto p-1 rounded-full"
-                            >
-                              <div class="flex items-center gap-0.5">
-                                <DropdownMenuItem
-                                  v-for="emoji in QUICK_REACTIONS"
-                                  :key="emoji"
-                                  :aria-label="`React with ${emoji}`"
-                                  class="min-h-0 h-8 w-8 justify-center p-0 text-[1rem] rounded-full transition-transform duration-150 motion-safe:hover:scale-110 motion-safe:active:scale-125"
-                                  :class="hasReacted(entry.item, emoji) ? 'bg-accent' : undefined"
-                                  @select="emit('react', entry.item.event_id, emoji)"
-                                >
-                                  {{ emoji }}
-                                </DropdownMenuItem>
-                              </div>
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-
-                          <button
-                            v-if="canActOn(entry.item)"
-                            type="button"
-                            aria-label="Reply to message"
-                            class="inline-flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground transition-[color,background-color,transform] duration-150 motion-safe:active:scale-95 hover:bg-row-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                            @click="startReply(entry.item)"
-                          >
-                            <HugeiconsIcon
-                              :icon="ArrowTurnBackwardIcon"
-                              :size="15"
-                              :stroke-width="1.75"
-                              aria-hidden="true"
-                            />
-                          </button>
-
-                          <DropdownMenu v-if="canCopy(entry.item)">
-                            <DropdownMenuTrigger as-child>
-                              <button
-                                type="button"
-                                aria-label="Message actions"
-                                class="inline-flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground transition-[color,background-color,transform] duration-150 motion-safe:active:scale-95 hover:bg-row-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                              >
-                                <HugeiconsIcon
-                                  :icon="MoreHorizontalIcon"
-                                  :size="15"
-                                  :stroke-width="1.75"
-                                  aria-hidden="true"
-                                />
-                              </button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="start" class="w-40">
-                              <DropdownMenuItem @select="copyItemText(entry.item)">
-                                <HugeiconsIcon
-                                  :icon="Copy01Icon"
-                                  :size="15"
-                                  :stroke-width="1.75"
-                                  aria-hidden="true"
-                                />
-                                <span>Copy text</span>
-                              </DropdownMenuItem>
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-
-                          <time
-                            v-if="!showInlineMeta(entry)"
-                            :datetime="toIsoString(entry.item.ts)"
-                            class="text-[0.6875rem] text-muted-foreground tabular-nums pl-1 select-none"
-                          >
-                            {{ formatTime(entry.item.ts) }}
-                          </time>
-                        </div>
-                      </template>
-                      <time
-                        v-else-if="!entry.item.is_own && !showInlineMeta(entry)"
-                        :datetime="toIsoString(entry.item.ts)"
-                        class="hidden md:inline-block opacity-0 group-hover/msg:opacity-100 transition-opacity duration-150 text-[0.6875rem] text-muted-foreground tabular-nums px-1.5 pb-1.5 select-none shrink-0"
-                      >
-                        {{ formatTime(entry.item.ts) }}
-                      </time>
-                    </div>
-
-                    <div
-                      v-if="entry.item.reactions.length > 0"
-                      class="mt-1 mb-0.5 flex flex-wrap gap-1 max-w-[82%] md:max-w-[min(68%,560px)]"
-                      :class="entry.item.is_own ? 'justify-end' : 'justify-start'"
-                    >
-                      <button
-                        v-for="reaction in entry.item.reactions"
-                        :key="reaction.key"
-                        type="button"
-                        :aria-pressed="reaction.mine"
-                        :aria-label="`Toggle ${reaction.key} reaction, ${reaction.count}`"
-                        :disabled="!isRemoteEvent(entry.item)"
-                        class="relative inline-flex items-center gap-1 h-7 md:h-6 px-2 rounded-full border text-[0.75rem] leading-none tabular-nums transition-[color,background-color,transform] duration-150 motion-safe:active:scale-95 before:content-[''] before:absolute before:-inset-y-2 before:inset-x-0 md:before:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                        :class="[
-                          reaction.mine
-                            ? 'bg-accent border-ring/50 text-foreground font-semibold'
-                            : 'bg-sidebar border-border text-muted-foreground hover:bg-row-hover hover:text-foreground',
-                          reactionMotion.get(`${entry.item.event_id}|${reaction.key}`) === 'pop' ? 'meld-react-pop' : undefined,
-                        ]"
-                        @click="emit('react', entry.item.event_id, reaction.key)"
-                      >
-                        <span>{{ reaction.key }}</span>
-                        <span
-                          class="inline-block"
-                          :class="reactionMotion.get(`${entry.item.event_id}|${reaction.key}`) === 'bump' ? 'meld-react-bump' : undefined"
-                        >{{ reaction.count }}</span>
-                      </button>
-                    </div>
-
-                    <div
-                      v-if="entry.item.is_own && entry.item.send_state === 'failed'"
-                      role="alert"
-                      class="mt-1 flex items-center justify-end gap-2 px-1 text-[0.75rem] text-destructive"
-                    >
-                      <span
-                        class="inline-flex items-center gap-1 font-medium"
-                        :title="entry.item.send_error || 'Message could not be delivered'"
-                      >
-                        <HugeiconsIcon
-                          :icon="AlertCircleIcon"
-                          :size="13"
-                          :stroke-width="1.9"
-                          aria-hidden="true"
-                        />
-                        <span>Not delivered</span>
-                      </span>
-                      <button
-                        v-if="entry.item.local_echo_id"
-                        type="button"
-                        class="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-medium text-foreground hover:bg-row-hover focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
-                        @click="emit('retry-send', entry.item.local_echo_id)"
-                      >
-                        <HugeiconsIcon
-                          :icon="RefreshIcon"
-                          :size="12"
-                          :stroke-width="2"
-                          aria-hidden="true"
-                        />
-                        <span>Retry</span>
-                      </button>
-                      <button
-                        v-if="entry.item.local_echo_id"
-                        type="button"
-                        class="rounded-md px-1.5 py-0.5 text-muted-foreground hover:bg-row-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
-                        @click="emit('cancel-send', entry.item.local_echo_id)"
-                      >
-                        Discard
-                      </button>
-                    </div>
-
-                    <div
-                      v-else-if="
-                        entry.item.is_own &&
-                        readStatusMap.latestReadOwnId === entry.item.event_id
-                      "
-                      :title="readStatusMap.latestReaders.join(', ')"
-                      class="mt-0.5 px-1 text-right text-[0.6875rem] font-medium leading-tight text-muted-foreground"
-                    >
-                      {{ readReceiptLabel(readStatusMap.latestReaders) }}
-                    </div>
-                  </div>
                   </div>
                 </template>
               </div>
@@ -3109,388 +1097,20 @@ watch(
         </Transition>
       </div>
 
-      <form
-        class="shrink-0 border-t border-border bg-background pt-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom))] pl-[calc(0.75rem+env(safe-area-inset-left))] pr-[calc(0.75rem+env(safe-area-inset-right))] md:px-6 md:py-3"
-        @submit.prevent="handleSend"
-      >
-        <div class="relative mx-auto w-full max-w-[820px]">
-          <div
-            v-if="mentionOpen"
-            role="listbox"
-            aria-label="Tag a member"
-            class="absolute bottom-full left-0 right-0 z-20 mb-2 max-h-72 overflow-y-auto rounded-[14px] border border-border bg-popover p-1 shadow-float"
-          >
-            <div class="px-2 pb-1 pt-1 text-[0.75rem] font-medium text-muted-foreground">
-              Tag a member
-            </div>
-            <button
-              v-for="(member, index) in mentionCandidates"
-              :key="member.id"
-              type="button"
-              role="option"
-              :aria-selected="index === mentionIndex"
-              class="flex w-full items-center gap-2.5 rounded-[9px] px-2 py-1.5 text-left transition-colors"
-              :class="index === mentionIndex ? 'bg-row-hover' : ''"
-              @mousedown.prevent="selectMention(member)"
-              @mouseenter="mentionIndex = index"
-            >
-              <span
-                class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-accent text-[0.75rem] font-semibold text-accent-text"
-              >
-                {{ member.name.trim().slice(0, 1).toUpperCase() || "?" }}
-              </span>
-              <span class="min-w-0 flex-1">
-                <span class="block truncate text-[0.8125rem] font-medium text-foreground">{{ member.name }}</span>
-                <span v-if="member.username" class="block truncate text-[0.75rem] text-muted-foreground">@{{ member.username }}</span>
-              </span>
-            </button>
-          </div>
-          <Transition name="meld-bar">
-            <div
-              v-if="replyTarget || editTarget"
-              class="mb-2 flex items-center justify-between gap-2.5 rounded-[12px] border border-border bg-sidebar px-3 py-2"
-            >
-            <HugeiconsIcon
-              :icon="editTarget ? PencilEdit01Icon : ArrowTurnBackwardIcon"
-              :size="16"
-              :stroke-width="1.75"
-              class="text-accent-text shrink-0"
-              aria-hidden="true"
-            />
-            <div class="min-w-0 flex-1 flex flex-col gap-0.5">
-              <span class="text-[0.75rem] font-semibold leading-tight text-foreground truncate">
-                <template v-if="editTarget">Editing message</template>
-                <template v-else-if="replyTarget">
-                  Replying to {{ replyTarget.is_own ? "yourself" : senderLabel(replyTarget) }}
-                </template>
-              </span>
-              <span class="text-[0.75rem] leading-tight text-muted-foreground truncate">
-                {{ previewForItem((editTarget ?? replyTarget)!) }}
-              </span>
-            </div>
-            <button
-              type="button"
-              :aria-label="editTarget ? 'Cancel edit' : 'Cancel reply'"
-              class="relative inline-flex h-8 w-8 md:h-6 md:w-6 shrink-0 items-center justify-center rounded-[8px] text-muted-foreground hover:bg-row-hover hover:text-foreground before:content-[''] before:absolute before:-inset-1.5 md:before:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-              @click="cancelComposerMode"
-            >
-              <HugeiconsIcon
-                :icon="Cancel01Icon"
-                :size="15"
-                :stroke-width="1.75"
-                aria-hidden="true"
-              />
-            </button>
-            </div>
-          </Transition>
-
-          <Transition name="meld-bar">
-            <div
-              v-if="syncState.state !== 'running'"
-            role="status"
-            class="mb-2 flex items-center gap-2 rounded-[10px] border border-border bg-sidebar px-3 py-1.5 text-[0.75rem] text-muted-foreground"
-          >
-            <HugeiconsIcon
-              :icon="CloudOffIcon"
-              :size="14"
-              :stroke-width="1.75"
-              class="shrink-0"
-              aria-hidden="true"
-            />
-            <span class="min-w-0 truncate">
-              {{
-                syncState.state === "offline"
-                  ? "Offline. Messages will send when you reconnect."
-                  : syncState.state === "degraded"
-                    ? syncState.detail || "One account is reconnecting."
-                    : syncState.detail || "Reconnecting. Messages stay queued."
-              }}
-            </span>
-            </div>
-          </Transition>
-
-          <Transition name="meld-bar">
-            <div
-              v-if="attachmentError"
-            role="alert"
-            class="mb-2 flex items-center justify-between gap-2 rounded-[10px] bg-destructive-subtle px-3 py-2 text-[0.8125rem] text-destructive"
-          >
-            <span class="min-w-0 [overflow-wrap:anywhere]">{{ attachmentError }}</span>
-            <button
-              type="button"
-              aria-label="Dismiss attachment error"
-              class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[6px] hover:bg-black/5"
-              @click="attachmentError = null"
-            >
-              <HugeiconsIcon
-                :icon="Cancel01Icon"
-                :size="14"
-                :stroke-width="1.75"
-                aria-hidden="true"
-              />
-            </button>
-            </div>
-          </Transition>
-
-          <Transition name="meld-bar">
-            <div
-              v-if="pendingFiles.length > 0"
-              class="mb-2 flex flex-wrap gap-2"
-            >
-              <div
-                v-for="item in pendingFiles"
-                :key="item.id"
-                class="flex min-w-0 max-w-[260px] items-center gap-2 rounded-[12px] border border-border bg-sidebar px-2.5 py-1.5"
-              >
-                <img
-                  v-if="item.previewUrl && item.mime.startsWith('image/')"
-                  :src="item.previewUrl"
-                  alt=""
-                  width="36"
-                  height="36"
-                  class="h-9 w-9 shrink-0 rounded-[7px] object-cover border border-border"
-                />
-                <video
-                  v-else-if="item.previewUrl && item.mime.startsWith('video/')"
-                  :src="item.previewUrl"
-                  width="36"
-                  height="36"
-                  muted
-                  playsinline
-                  preload="metadata"
-                  class="h-9 w-9 shrink-0 rounded-[7px] object-cover border border-border bg-black"
-                />
-                <span
-                  v-else
-                  class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[7px] border border-border bg-background text-muted-foreground"
-                >
-                  <HugeiconsIcon
-                    :icon="pendingFileIcon(item.mime)"
-                    :size="16"
-                    :stroke-width="1.75"
-                    aria-hidden="true"
-                  />
-                </span>
-                <div class="min-w-0 flex-1 flex flex-col gap-0.5">
-                  <span class="text-[0.8125rem] font-medium leading-tight text-foreground truncate">
-                    {{ item.file.name }}
-                  </span>
-                  <span class="text-[0.75rem] leading-tight text-muted-foreground tabular-nums">
-                    {{ sending ? "Uploading…" : formatFileSize(item.file.size) }}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  :aria-label="`Remove ${item.file.name}`"
-                  :disabled="sending"
-                  class="relative inline-flex h-7 w-7 md:h-6 md:w-6 shrink-0 items-center justify-center rounded-[7px] text-muted-foreground hover:bg-row-hover hover:text-foreground before:content-[''] before:absolute before:-inset-1.5 md:before:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                  @click="removePendingFile(item.id)"
-                >
-                  <HugeiconsIcon
-                    :icon="Cancel01Icon"
-                    :size="14"
-                    :stroke-width="1.75"
-                    aria-hidden="true"
-                  />
-                </button>
-              </div>
-            </div>
-          </Transition>
-
-          <input
-            ref="fileInputRef"
-            type="file"
-            multiple
-            accept="image/*,video/*,audio/*,*/*"
-            class="sr-only"
-            tabindex="-1"
-            @change="onFileInputChange"
-          />
-
-          <label for="chat-composer" class="sr-only">
-            {{
-              editTarget
-                ? "Edit message"
-                : pendingFiles.length > 0
-                  ? "Add an optional caption"
-                  : `Message ${roomTitle}`
-            }}
-          </label>
-          <div
-            v-if="showAccountBadge && composerAccountLabel"
-            class="mb-1.5 flex items-center gap-1.5 px-1"
-          >
-            <span
-              class="network-chip inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full"
-              data-network="whatsapp"
-              aria-hidden="true"
-            >
-              <HugeiconsIcon
-                :icon="networkIcon('whatsapp')"
-                :size="10"
-                :stroke-width="1.85"
-              />
-            </span>
-            <span class="min-w-0 truncate text-[0.6875rem] leading-none text-muted-foreground">
-              Sending as {{ composerAccountLabel }}
-            </span>
-          </div>
-          <div
-            v-if="recordingState !== 'idle'"
-            class="flex items-center gap-2 rounded-[22px] border border-destructive/40 bg-background px-1.5 py-1.5"
-          >
-            <button
-              type="button"
-              aria-label="Discard voice note"
-              title="Discard"
-              :disabled="recordingBusy"
-              class="relative inline-flex h-9 w-9 md:h-8 md:w-8 shrink-0 items-center justify-center rounded-full text-destructive transition-[color,background-color,opacity,transform] duration-150 motion-safe:active:scale-95 hover:bg-destructive-subtle before:content-[''] before:absolute before:-inset-1 md:before:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-              @click="discardVoiceRecording"
-            >
-              <HugeiconsIcon
-                :icon="Delete02Icon"
-                :size="17"
-                :stroke-width="1.75"
-                aria-hidden="true"
-              />
-            </button>
-
-            <div class="flex min-w-0 flex-1 items-center gap-2.5 px-1.5" role="status" aria-live="off">
-              <span
-                class="h-2.5 w-2.5 shrink-0 rounded-full"
-                :class="recordingState === 'recording' ? 'bg-destructive' : 'bg-status-idle'"
-                aria-hidden="true"
-              />
-              <span class="text-[0.875rem] font-semibold text-foreground tabular-nums">
-                {{ recordingLabel }}
-              </span>
-              <span class="truncate text-[0.8125rem] text-muted-foreground">
-                {{ recordingState === "paused" ? "Paused" : "Recording voice note" }}
-              </span>
-            </div>
-
-            <button
-              type="button"
-              :aria-label="recordingState === 'paused' ? 'Resume recording' : 'Pause recording'"
-              :title="recordingState === 'paused' ? 'Resume' : 'Pause'"
-              :disabled="recordingBusy"
-              class="relative inline-flex h-9 w-9 md:h-8 md:w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-[color,background-color,opacity,transform] duration-150 motion-safe:active:scale-95 hover:bg-row-hover hover:text-foreground before:content-[''] before:absolute before:-inset-1 md:before:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-              @click="toggleVoicePause"
-            >
-              <HugeiconsIcon
-                :icon="recordingState === 'paused' ? Mic01Icon : PauseIcon"
-                :size="17"
-                :stroke-width="1.85"
-                aria-hidden="true"
-              />
-            </button>
-
-            <button
-              type="button"
-              aria-label="Send voice note"
-              title="Send voice note"
-              :disabled="recordingBusy || sending"
-              class="relative inline-flex h-9 w-9 md:h-8 md:w-8 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground transition-[color,background-color,opacity,transform] duration-150 motion-safe:active:scale-95 hover:brightness-95 active:brightness-90 disabled:opacity-60 before:content-[''] before:absolute before:-inset-1 md:before:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-              @click="finishVoiceRecording"
-            >
-              <HugeiconsIcon
-                :icon="ArrowUp02Icon"
-                :size="18"
-                :stroke-width="2"
-                aria-hidden="true"
-              />
-            </button>
-          </div>
-
-          <div
-            v-else
-            class="flex items-end gap-2 rounded-[22px] border border-input bg-background pl-1.5 pr-1.5 py-1.5 transition-colors duration-150 has-[textarea:focus-visible]:border-ring has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-offset-2 has-[textarea:focus-visible]:outline-ring"
-          >
-            <button
-              v-if="!editTarget"
-              type="button"
-              aria-label="Attach photo, video, or file"
-              :disabled="sending"
-              class="relative inline-flex h-9 w-9 md:h-8 md:w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-[color,background-color,opacity,transform] duration-150 motion-safe:active:scale-95 hover:bg-row-hover hover:text-foreground before:content-[''] before:absolute before:-inset-1 md:before:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-              @click="openFilePicker"
-            >
-              <HugeiconsIcon
-                :icon="Attachment01Icon"
-                :size="18"
-                :stroke-width="1.75"
-                aria-hidden="true"
-              />
-            </button>
-            <textarea
-              id="chat-composer"
-              ref="textareaRef"
-              v-model="draft"
-              rows="1"
-              :placeholder="
-                editTarget
-                  ? 'Edit message'
-                  : pendingFiles.length > 0
-                    ? 'Add a caption (optional)'
-                    : 'Message'
-              "
-              :disabled="sending && pendingFiles.length > 0"
-              class="flex-1 min-w-0 min-h-[36px] md:min-h-[32px] max-h-[120px] resize-none bg-transparent py-[7px] md:py-[6px] text-[0.9375rem] md:text-[0.875rem] leading-[22px] md:leading-[20px] text-foreground placeholder:text-muted-foreground overflow-y-auto focus-visible:outline-none"
-              :class="editTarget ? 'pl-2.5' : undefined"
-              @input="resizeComposer(); handleComposerTyping(); updateMentionState()"
-              @keydown="handleKeydown"
-              @click="updateMentionState"
-              @blur="closeMention"
-              @paste="handlePaste"
-            ></textarea>
-            <Tooltip v-if="showMicButton">
-              <TooltipTrigger as-child>
-                <button
-                  type="button"
-                  aria-label="Record voice note"
-                  :disabled="sending || recordingBusy"
-                  class="relative inline-flex h-9 w-9 md:h-8 md:w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-[color,background-color,opacity,transform] duration-150 before:content-[''] before:absolute before:-inset-1 md:before:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50 motion-safe:active:scale-95 hover:bg-row-hover hover:text-foreground"
-                  @click="beginVoiceRecording"
-                >
-                  <HugeiconsIcon
-                    :icon="Mic01Icon"
-                    :size="18"
-                    :stroke-width="1.75"
-                    aria-hidden="true"
-                  />
-                </button>
-              </TooltipTrigger>
-              <TooltipContent side="top">
-                Record voice note
-              </TooltipContent>
-            </Tooltip>
-            <button
-              v-else
-              type="submit"
-              :aria-label="
-                editTarget
-                  ? 'Save edit'
-                  : pendingFiles.length > 0
-                    ? 'Send attachment'
-                    : 'Send message'
-              "
-              :disabled="!canSend"
-              class="relative inline-flex h-9 w-9 md:h-8 md:w-8 shrink-0 items-center justify-center rounded-full transition-[color,background-color,opacity,transform] duration-150 motion-safe:active:scale-95 before:content-[''] before:absolute before:-inset-1 md:before:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-              :class="
-                canSend
-                  ? 'bg-primary text-primary-foreground hover:brightness-95 active:brightness-90'
-                  : 'bg-muted text-muted-foreground'
-              "
-            >
-              <HugeiconsIcon
-                :icon="editTarget ? Tick02Icon : ArrowUp02Icon"
-                :size="18"
-                :stroke-width="2"
-                aria-hidden="true"
-              />
-            </button>
-          </div>
-        </div>
-      </form>
+      <MessageComposer
+        ref="composerRef"
+        :room="room"
+        :items="items"
+        :sync-state="syncState"
+        :sending="sending"
+        :show-account-badge="showAccountBadge"
+        @send="(body, replyTo, mentions) => emit('send', body, replyTo, mentions)"
+        @send-media="(file, caption, replyTo) => emit('send-media', file, caption, replyTo)"
+        @send-voice="(filePath, durationMs, replyTo) => emit('send-voice', filePath, durationMs, replyTo)"
+        @edit="(eventId, body) => emit('edit', eventId, body)"
+        @typing="(roomId, typing) => emit('typing', roomId, typing)"
+        @scrolled-send="onScrolledSend"
+      />
     </template>
 
     <MediaLightbox
@@ -3518,7 +1138,7 @@ watch(
           v-if="deleteTarget"
           class="rounded-[10px] border border-border bg-sidebar px-3 py-2 text-[0.8125rem] leading-[1.4] text-muted-foreground line-clamp-3 [overflow-wrap:anywhere]"
         >
-          {{ previewForItem(deleteTarget) }}
+          {{ previewForDelete(deleteTarget) }}
         </p>
 
         <DialogFooter class="flex justify-end gap-2 pt-1">
