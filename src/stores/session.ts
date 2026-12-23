@@ -1,4 +1,4 @@
-import { computed, ref } from "vue";
+import { computed, reactive, ref } from "vue";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import {
   cancelSend as ipcCancelSend,
@@ -145,14 +145,16 @@ function formatError(err: unknown): string {
 const DRAFTS_KEY = "meld.drafts";
 const MAX_DRAFTS = 100;
 
-const drafts = (() => {
-  try {
-    const raw = window.localStorage.getItem(DRAFTS_KEY);
-    return new Map<string, string>(raw ? JSON.parse(raw) : []);
-  } catch {
-    return new Map<string, string>();
-  }
-})();
+const drafts = reactive(
+  (() => {
+    try {
+      const raw = window.localStorage.getItem(DRAFTS_KEY);
+      return new Map<string, string>(raw ? JSON.parse(raw) : []);
+    } catch {
+      return new Map<string, string>();
+    }
+  })(),
+);
 
 export function getDraft(roomId: string): string {
   return drafts.get(roomId) ?? "";
@@ -170,6 +172,16 @@ export function setDraft(roomId: string, value: string): void {
     window.localStorage.setItem(DRAFTS_KEY, JSON.stringify([...drafts]));
   } catch (err) {
     console.warn("[meld] drafts persist", err);
+  }
+}
+
+export function clearAllDrafts(): void {
+  drafts.clear();
+  try {
+    window.localStorage.removeItem(DRAFTS_KEY);
+    window.localStorage.removeItem("meld-recent-emojis");
+  } catch (err) {
+    console.warn("[meld] drafts clear", err);
   }
 }
 
@@ -335,6 +347,7 @@ async function completeOnboarding(): Promise<boolean> {
 
 function resetSessionState(): void {
   clearMediaCache();
+  clearAllDrafts();
   timelineCache.clear();
   session.value = null;
   rooms.value = [];

@@ -15,6 +15,7 @@ import PinIcon from "@hugeicons/core-free-icons/PinIcon";
 import PinOffIcon from "@hugeicons/core-free-icons/PinOffIcon";
 import Search01Icon from "@hugeicons/core-free-icons/Search01Icon";
 import Settings01Icon from "@hugeicons/core-free-icons/Settings01Icon";
+import TickDouble02Icon from "@hugeicons/core-free-icons/TickDouble02Icon";
 import WhatsappIcon from "@hugeicons/core-free-icons/WhatsappIcon";
 import RoomAvatar from "@/components/RoomAvatar.vue";
 import { Button } from "@/components/ui/button";
@@ -65,6 +66,7 @@ import {
   type RoomSummary,
   type SyncStateEvent,
 } from "@/lib/ipc";
+import { getDraft } from "@/stores/session";
 
 const props = defineProps<{
   rooms: RoomSummary[];
@@ -80,6 +82,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: "select-room", roomId: string): void;
   (e: "peek-room", roomId: string): void;
+  (e: "mark-read", roomId: string): void;
   (e: "update:activeFilter", filter: ViewFilter): void;
   (e: "update:searchQuery", query: string): void;
   (e: "toggle-pin", roomId: string): void;
@@ -327,6 +330,12 @@ function clearSearch(): void {
 function resetFilters(): void {
   emit("update:searchQuery", "");
   emit("update:activeFilter", { kind: "all" });
+}
+
+function roomDraftPreview(roomId: string): string {
+  return roomId === props.selectedRoomId
+    ? ""
+    : getDraft(roomId).replace(/\s+/g, " ").trim();
 }
 </script>
 
@@ -842,22 +851,28 @@ function resetFilters(): void {
                   <span
                     class="flex min-w-0 flex-1 items-center gap-1 text-[0.8125rem] leading-[1.35] text-muted-foreground"
                   >
-                    <HugeiconsIcon
-                      v-if="parseNoticePresentation(room.last_preview).icon"
-                      :icon="parseNoticePresentation(room.last_preview).icon!"
-                      :size="13"
-                      :stroke-width="1.8"
-                      class="shrink-0"
-                      :class="
-                        parseNoticePresentation(room.last_preview).tone === 'error'
-                          ? 'text-destructive'
-                          : undefined
-                      "
-                      aria-hidden="true"
-                    />
-                    <span class="min-w-0 truncate">
-                      {{ parseNoticePresentation(room.last_preview).text }}
-                    </span>
+                    <template v-if="roomDraftPreview(room.room_id)">
+                      <span class="shrink-0 font-medium text-accent-text">Draft:</span>
+                      <span class="min-w-0 truncate">{{ roomDraftPreview(room.room_id) }}</span>
+                    </template>
+                    <template v-else>
+                      <HugeiconsIcon
+                        v-if="parseNoticePresentation(room.last_preview).icon"
+                        :icon="parseNoticePresentation(room.last_preview).icon!"
+                        :size="13"
+                        :stroke-width="1.8"
+                        class="shrink-0"
+                        :class="
+                          parseNoticePresentation(room.last_preview).tone === 'error'
+                            ? 'text-destructive'
+                            : undefined
+                        "
+                        aria-hidden="true"
+                      />
+                      <span class="min-w-0 truncate">
+                        {{ parseNoticePresentation(room.last_preview).text }}
+                      </span>
+                    </template>
                   </span>
                   <span
                     v-if="hasMultipleWaAccounts && room.network === 'whatsapp' && room.account_label"
@@ -911,6 +926,18 @@ function resetFilters(): void {
                     aria-hidden="true"
                   />
                   <span>Preview without reading</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  v-if="room.unread_count > 0"
+                  @select="emit('mark-read', room.room_id)"
+                >
+                  <HugeiconsIcon
+                    :icon="TickDouble02Icon"
+                    :size="16"
+                    :stroke-width="1.75"
+                    aria-hidden="true"
+                  />
+                  <span>Mark as read</span>
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem @select="emit('toggle-pin', room.room_id)">
@@ -998,6 +1025,18 @@ function resetFilters(): void {
               aria-hidden="true"
             />
             <span>Preview without reading</span>
+          </ContextMenuItem>
+          <ContextMenuItem
+            v-if="room.unread_count > 0"
+            @select="emit('mark-read', room.room_id)"
+          >
+            <HugeiconsIcon
+              :icon="TickDouble02Icon"
+              :size="16"
+              :stroke-width="1.75"
+              aria-hidden="true"
+            />
+            <span>Mark as read</span>
           </ContextMenuItem>
           <ContextMenuSeparator />
           <ContextMenuItem @select="emit('toggle-pin', room.room_id)">

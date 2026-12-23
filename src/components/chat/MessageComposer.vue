@@ -564,10 +564,34 @@ function wrapSelection(marker: string): void {
   const end = el.selectionEnd ?? start;
   const value = draft.value;
   const selected = value.slice(start, end);
-  draft.value = `${value.slice(0, start)}${marker}${selected}${marker}${value.slice(end)}`;
+  const m = marker.length;
+  let nextStart: number;
+  let nextEnd: number;
+
+  if (
+    start >= m &&
+    value.slice(start - m, start) === marker &&
+    value.slice(end, end + m) === marker
+  ) {
+    draft.value = `${value.slice(0, start - m)}${selected}${value.slice(end + m)}`;
+    nextStart = start - m;
+    nextEnd = nextStart + selected.length;
+  } else if (
+    selected.length >= 2 * m &&
+    selected.startsWith(marker) &&
+    selected.endsWith(marker)
+  ) {
+    const inner = selected.slice(m, selected.length - m);
+    draft.value = `${value.slice(0, start)}${inner}${value.slice(end)}`;
+    nextStart = start;
+    nextEnd = start + inner.length;
+  } else {
+    draft.value = `${value.slice(0, start)}${marker}${selected}${marker}${value.slice(end)}`;
+    nextStart = start + m;
+    nextEnd = nextStart + selected.length;
+  }
+
   void nextTick(() => {
-    const nextStart = start + marker.length;
-    const nextEnd = nextStart + selected.length;
     el.focus();
     el.setSelectionRange(nextStart, nextEnd);
     hasSelection.value = nextEnd > nextStart;
@@ -971,68 +995,6 @@ defineExpose({
         </span>
       </div>
 
-      <Transition name="meld-pop">
-        <div
-          v-if="hasSelection && !isRecording"
-          role="toolbar"
-          aria-label="Text formatting"
-          class="absolute bottom-full left-2 z-20 mb-2 inline-flex items-center gap-0.5 rounded-full border border-border bg-popover p-1 shadow-float"
-        >
-          <Tooltip>
-            <TooltipTrigger as-child>
-              <button
-                type="button"
-                aria-label="Bold"
-                class="inline-flex h-7 w-7 items-center justify-center rounded-full text-[0.75rem] font-bold text-foreground hover:bg-row-hover"
-                @mousedown.prevent="wrapSelection('*')"
-              >
-                B
-              </button>
-            </TooltipTrigger>
-            <TooltipContent side="top">Bold (Cmd+B)</TooltipContent>
-          </Tooltip>
-          <Tooltip>
-            <TooltipTrigger as-child>
-              <button
-                type="button"
-                aria-label="Italic"
-                class="inline-flex h-7 w-7 items-center justify-center rounded-full text-[0.75rem] italic font-medium text-foreground hover:bg-row-hover"
-                @mousedown.prevent="wrapSelection('_')"
-              >
-                I
-              </button>
-            </TooltipTrigger>
-            <TooltipContent side="top">Italic (Cmd+I)</TooltipContent>
-          </Tooltip>
-          <Tooltip>
-            <TooltipTrigger as-child>
-              <button
-                type="button"
-                aria-label="Strikethrough"
-                class="inline-flex h-7 w-7 items-center justify-center rounded-full text-[0.75rem] line-through font-medium text-foreground hover:bg-row-hover"
-                @mousedown.prevent="wrapSelection('~')"
-              >
-                S
-              </button>
-            </TooltipTrigger>
-            <TooltipContent side="top">Strikethrough (Cmd+Shift+X)</TooltipContent>
-          </Tooltip>
-          <Tooltip>
-            <TooltipTrigger as-child>
-              <button
-                type="button"
-                aria-label="Inline code"
-                class="inline-flex h-7 w-7 items-center justify-center rounded-full font-mono text-[0.6875rem] font-medium text-foreground hover:bg-row-hover"
-                @mousedown.prevent="wrapSelection('`')"
-              >
-                &lt;&gt;
-              </button>
-            </TooltipTrigger>
-            <TooltipContent side="top">Inline code (Cmd+E)</TooltipContent>
-          </Tooltip>
-        </div>
-      </Transition>
-
       <VoiceRecorderBar
         ref="voiceRecorderRef"
         :room-id="room.room_id"
@@ -1041,10 +1003,73 @@ defineExpose({
         @error="attachmentError = $event"
       />
 
-      <div
-        v-show="!isRecording"
-        class="flex items-end gap-1.5 rounded-[22px] border border-input bg-background pl-1.5 pr-1.5 py-1.5 transition-colors duration-150 has-[textarea:focus-visible]:border-ring has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-offset-2 has-[textarea:focus-visible]:outline-ring"
-      >
+      <div class="relative">
+        <Transition name="meld-pop">
+          <div
+            v-if="hasSelection && !isRecording && !mentionOpen"
+            role="toolbar"
+            aria-label="Text formatting"
+            class="absolute bottom-full left-2 z-20 mb-2 inline-flex items-center gap-0.5 rounded-full border border-border bg-popover p-1 shadow-float"
+          >
+            <Tooltip>
+              <TooltipTrigger as-child>
+                <button
+                  type="button"
+                  aria-label="Bold"
+                  class="inline-flex h-7 w-7 items-center justify-center rounded-full text-[0.75rem] font-bold text-foreground hover:bg-row-hover"
+                  @mousedown.prevent="wrapSelection('*')"
+                >
+                  B
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="top">Bold (Cmd+B)</TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger as-child>
+                <button
+                  type="button"
+                  aria-label="Italic"
+                  class="inline-flex h-7 w-7 items-center justify-center rounded-full text-[0.75rem] italic font-medium text-foreground hover:bg-row-hover"
+                  @mousedown.prevent="wrapSelection('_')"
+                >
+                  I
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="top">Italic (Cmd+I)</TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger as-child>
+                <button
+                  type="button"
+                  aria-label="Strikethrough"
+                  class="inline-flex h-7 w-7 items-center justify-center rounded-full text-[0.75rem] line-through font-medium text-foreground hover:bg-row-hover"
+                  @mousedown.prevent="wrapSelection('~')"
+                >
+                  S
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="top">Strikethrough (Cmd+Shift+X)</TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger as-child>
+                <button
+                  type="button"
+                  aria-label="Inline code"
+                  class="inline-flex h-7 w-7 items-center justify-center rounded-full font-mono text-[0.6875rem] font-medium text-foreground hover:bg-row-hover"
+                  @mousedown.prevent="wrapSelection('`')"
+                >
+                  &lt;&gt;
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="top">Inline code (Cmd+E)</TooltipContent>
+            </Tooltip>
+          </div>
+        </Transition>
+
+        <div
+          v-show="!isRecording"
+          class="flex items-end gap-1.5 rounded-[22px] border border-input bg-background pl-1.5 pr-1.5 py-1.5 transition-colors duration-150 has-[textarea:focus-visible]:border-ring has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-offset-2 has-[textarea:focus-visible]:outline-ring"
+        >
         <button
           v-if="!editTarget"
           type="button"
@@ -1136,6 +1161,7 @@ defineExpose({
             aria-hidden="true"
           />
         </button>
+        </div>
       </div>
     </div>
   </form>
