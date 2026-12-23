@@ -457,8 +457,30 @@ export function setWaAccountLabel(account: string, label: string): Promise<void>
   return invoke<void>("set_wa_account_label", { account, label });
 }
 
+export type ChatMediaFilter = "media" | "files" | "links";
+
+export function chatMedia(
+  roomId: string,
+  filter: ChatMediaFilter,
+  limit?: number,
+): Promise<TimelineItem[]> {
+  return invoke<TimelineItem[]>("chat_media", { roomId, filter, limit });
+}
+
+export function forwardMessage(
+  sourceRoomId: string,
+  eventId: string,
+  targetRoomId: string,
+): Promise<void> {
+  return invoke<void>("forward_message", {
+    sourceRoomId,
+    eventId,
+    targetRoomId,
+  });
+}
+
 export function engineCommand(command: EngineCommand): Promise<void> {
-  return invoke<void>("command_async", { command });
+  return invoke<void>("engine_command", { command });
 }
 
 export function onEngineEvent(
