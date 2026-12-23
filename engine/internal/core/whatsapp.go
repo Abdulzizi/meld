@@ -79,6 +79,7 @@ func newWAManagerSet(parentCtx context.Context, dataDir string, store *Store, ba
 		cancel()
 		return nil, fmt.Errorf("open whatsapp store: %w", err)
 	}
+	chmodSQLiteFiles(dbPath)
 	s := &waManagerSet{
 		ctx:       ctx,
 		cancel:    cancel,

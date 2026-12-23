@@ -1345,3 +1345,58 @@ func TestSearchMessagesPageAndSetWAAccountLabel(t *testing.T) {
 		t.Fatalf("expected b1 from filename search, got %+v", byFile)
 	}
 }
+
+func TestGetChatMedia(t *testing.T) {
+	st, err := OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+
+	chatID := "tg:user:42"
+	msgs := []StoredMessage{
+		{Message: Message{ID: "m_img", ChatID: chatID, TS: 10, Kind: "image", Status: "sent"}},
+		{Message: Message{ID: "m_vid", ChatID: chatID, TS: 20, Kind: "video", Status: "sent"}},
+		{Message: Message{ID: "m_file", ChatID: chatID, TS: 30, Kind: "file", Status: "sent"}},
+		{Message: Message{ID: "m_aud", ChatID: chatID, TS: 40, Kind: "audio", Status: "sent"}},
+		{Message: Message{ID: "m_voice", ChatID: chatID, TS: 50, Kind: "voice", Status: "sent"}},
+		{Message: Message{ID: "m_link1", ChatID: chatID, TS: 60, Kind: "text", Text: "See HTTPS://example.com", Status: "sent"}},
+		{Message: Message{ID: "m_link2", ChatID: chatID, TS: 70, Kind: "text", Text: "plain http://foo.test", Status: "sent"}},
+		{Message: Message{ID: "m_plain", ChatID: chatID, TS: 80, Kind: "text", Text: "no url here", Status: "sent"}},
+		{Message: Message{ID: "m_fail", ChatID: chatID, TS: 90, Kind: "image", Status: "failed"}},
+		{Message: Message{ID: "m_del", ChatID: chatID, TS: 100, Kind: "deleted", Status: "sent"}},
+	}
+	for _, m := range msgs {
+		if _, err := st.UpsertMessage(m, false, false); err != nil {
+			t.Fatalf("upsert %s: %v", m.ID, err)
+		}
+	}
+
+	media, err := st.GetChatMedia(chatID, "media", 10)
+	if err != nil {
+		t.Fatalf("media filter: %v", err)
+	}
+	if len(media) != 2 || media[0].ID != "m_vid" || media[1].ID != "m_img" {
+		t.Fatalf("unexpected media results: %+v", media)
+	}
+
+	files, err := st.GetChatMedia(chatID, "files", 10)
+	if err != nil {
+		t.Fatalf("files filter: %v", err)
+	}
+	if len(files) != 3 || files[0].ID != "m_voice" || files[1].ID != "m_aud" || files[2].ID != "m_file" {
+		t.Fatalf("unexpected files results: %+v", files)
+	}
+
+	links, err := st.GetChatMedia(chatID, "links", 10)
+	if err != nil {
+		t.Fatalf("links filter: %v", err)
+	}
+	if len(links) != 2 || links[0].ID != "m_link2" || links[1].ID != "m_link1" {
+		t.Fatalf("unexpected links results: %+v", links)
+	}
+
+	if _, err := st.GetChatMedia(chatID, "bogus", 10); err == nil {
+		t.Fatal("expected error for unknown filter")
+	}
+}

@@ -130,6 +130,7 @@ type Query struct {
 	Offset    int      `json:"offset,omitempty"`
 	Text      string   `json:"text,omitempty"`
 	Network   string   `json:"network,omitempty"`
+	Filter    string   `json:"filter,omitempty"`
 	IDs       []string `json:"ids,omitempty"`
 	Thumbnail bool     `json:"thumbnail,omitempty"`
 }

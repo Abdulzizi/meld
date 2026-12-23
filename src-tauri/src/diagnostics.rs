@@ -47,17 +47,89 @@ fn redact_with_home(text: &str, home: Option<&str>) -> String {
         Some(home) if !home.is_empty() => text.replace(home, "~"),
         _ => text.to_owned(),
     };
-    let mut out = String::with_capacity(text.len());
+    let mut digits_redacted = String::with_capacity(text.len());
     let mut run = String::new();
     for ch in text.chars() {
         if ch.is_ascii_digit() {
             run.push(ch);
             continue;
         }
-        flush_digit_run(&mut out, &mut run);
-        out.push(ch);
+        flush_digit_run(&mut digits_redacted, &mut run);
+        digits_redacted.push(ch);
     }
-    flush_digit_run(&mut out, &mut run);
+    flush_digit_run(&mut digits_redacted, &mut run);
+    redact_handles(&redact_emails(&digits_redacted))
+}
+
+fn is_email_local(ch: char) -> bool {
+    ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '%' | '+' | '-')
+}
+
+fn is_domain_char(ch: char) -> bool {
+    ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-')
+}
+
+fn redact_emails(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < chars.len() {
+        if is_email_local(chars[i]) {
+            let start = i;
+            while i < chars.len() && is_email_local(chars[i]) {
+                i += 1;
+            }
+            if i < chars.len() && chars[i] == '@' {
+                let dom_start = i + 1;
+                let mut j = dom_start;
+                while j < chars.len() && is_domain_char(chars[j]) {
+                    j += 1;
+                }
+                let domain: String = chars[dom_start..j].iter().collect();
+                if let Some((_, tld)) = domain.rsplit_once('.')
+                    && !domain.starts_with('.')
+                    && !domain.ends_with('.')
+                    && tld.len() >= 2
+                    && tld.chars().all(|c| c.is_ascii_alphabetic())
+                {
+                    out.push_str("<redacted-email>");
+                    i = j;
+                    continue;
+                }
+            }
+            for &ch in &chars[start..i] {
+                out.push(ch);
+            }
+            continue;
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
+fn redact_handles(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < chars.len() {
+        let prev_ok = i == 0
+            || chars[i - 1].is_whitespace()
+            || (chars[i - 1].is_ascii_punctuation() && !matches!(chars[i - 1], '.' | '_' | '-' | '+'));
+        if chars[i] == '@' && prev_ok {
+            let mut j = i + 1;
+            while j < chars.len() && (chars[j].is_ascii_alphanumeric() || chars[j] == '_') {
+                j += 1;
+            }
+            if j - (i + 1) >= 3 {
+                out.push_str("@<redacted>");
+                i = j;
+                continue;
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
     out
 }
 
@@ -238,6 +310,19 @@ mod tests {
         );
         assert_eq!(redact_sensitive("code 1 at 12:34"), "code 1 at 12:34");
         assert_eq!(redact_sensitive("id 123456"), "id <redacted>");
+    }
+
+    #[test]
+    fn redacts_emails_and_handles() {
+        assert_eq!(
+            redact_sensitive("contact alice.smith@example.com or bob+1@sub.org"),
+            "contact <redacted-email> or <redacted-email>"
+        );
+        assert_eq!(
+            redact_sensitive("@alice_dev pinged @bob123!"),
+            "@<redacted> pinged @<redacted>!"
+        );
+        assert_eq!(redact_sensitive("short @ab stays"), "short @ab stays");
     }
 
     #[test]

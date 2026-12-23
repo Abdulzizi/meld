@@ -829,15 +829,24 @@ func waitSent(t *testing.T, eng *Engine, chatID, clientID string) StoredMessage 
 }
 
 func TestSendMediaUsesOriginalFilenameAndSavesMeta(t *testing.T) {
+	root := t.TempDir()
 	fake := &fakeSender{meta: []byte("wa-media-meta")}
-	eng, err := newTestEngine(t.TempDir(), fake, fake, func([]byte) {})
+	eng, err := newTestEngine(filepath.Join(root, "engine"), fake, fake, func([]byte) {})
 	if err != nil {
 		t.Fatalf("newTestEngine: %v", err)
 	}
 	defer eng.Stop()
 
+	staged := filepath.Join(root, "upload_tmp", "local_1_2_Report_final.pdf")
+	if err := os.MkdirAll(filepath.Dir(staged), 0o700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(staged, []byte("pdf"), 0o600); err != nil {
+		t.Fatalf("write staged: %v", err)
+	}
+
 	chatID := "wa:wa1:15551234567@s.whatsapp.net"
-	cmd := `{"cmd":"send_media","chat_id":"` + chatID + `","path":"/tmp/local_1_2_Report_final.pdf","filename":"Report final.pdf","mime":"application/pdf","client_id":"local_1_2"}`
+	cmd := `{"cmd":"send_media","chat_id":"` + chatID + `","path":` + strconv.Quote(staged) + `,"filename":"Report final.pdf","mime":"application/pdf","client_id":"local_1_2"}`
 	if err := eng.Command(cmd); err != nil {
 		t.Fatalf("send_media: %v", err)
 	}
@@ -903,13 +912,14 @@ func TestSendMediaRemovesStagedUploadOnly(t *testing.T) {
 	}
 
 	chatID := "tg:user:5"
-	for i, path := range []string{staged, original} {
-		clientID := fmt.Sprintf("up_%d", i)
-		cmd := `{"cmd":"send_media","chat_id":"` + chatID + `","path":` + strconv.Quote(path) + `,"mime":"image/png","client_id":"` + clientID + `"}`
-		if err := eng.Command(cmd); err != nil {
-			t.Fatalf("send_media: %v", err)
-		}
-		waitSent(t, eng, chatID, clientID)
+	cmd := `{"cmd":"send_media","chat_id":"` + chatID + `","path":` + strconv.Quote(staged) + `,"mime":"image/png","client_id":"up_0"}`
+	if err := eng.Command(cmd); err != nil {
+		t.Fatalf("send_media: %v", err)
+	}
+	waitSent(t, eng, chatID, "up_0")
+	badCmd := `{"cmd":"send_media","chat_id":"` + chatID + `","path":` + strconv.Quote(original) + `,"mime":"image/png","client_id":"up_1"}`
+	if err := eng.Command(badCmd); err == nil {
+		t.Fatal("expected send_media outside upload_tmp to be rejected")
 	}
 	waitFor(t, 2*time.Second, "staged upload removal", func() bool {
 		_, err := os.Stat(staged)
@@ -917,6 +927,37 @@ func TestSendMediaRemovesStagedUploadOnly(t *testing.T) {
 	})
 	if _, err := os.Stat(original); err != nil {
 		t.Fatalf("original file outside upload_tmp removed: %v", err)
+	}
+}
+
+func TestSendMediaRejectsOutsideUploadTmp(t *testing.T) {
+	root := t.TempDir()
+	fake := &fakeSender{}
+	eng, err := newTestEngine(filepath.Join(root, "engine"), fake, fake, func([]byte) {})
+	if err != nil {
+		t.Fatalf("newTestEngine: %v", err)
+	}
+	defer eng.Stop()
+
+	uploadDir := filepath.Join(root, "upload_tmp")
+	if err := os.MkdirAll(uploadDir, 0o700); err != nil {
+		t.Fatalf("mkdir upload_tmp: %v", err)
+	}
+	outside := filepath.Join(root, "secret.txt")
+	if err := os.WriteFile(outside, []byte("secret"), 0o600); err != nil {
+		t.Fatalf("write outside: %v", err)
+	}
+	link := filepath.Join(uploadDir, "escape.txt")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+	traversal := filepath.Join(uploadDir, "..", "secret.txt")
+
+	for i, path := range []string{outside, traversal, link} {
+		cmd := `{"cmd":"send_media","chat_id":"tg:user:5","path":` + strconv.Quote(path) + `,"mime":"text/plain","client_id":"bad_` + strconv.Itoa(i) + `"}`
+		if err := eng.Command(cmd); err == nil {
+			t.Fatalf("expected error for path %q", path)
+		}
 	}
 }
 

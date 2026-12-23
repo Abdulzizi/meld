@@ -283,7 +283,7 @@ pub fn migrate_legacy_data_dir(data_dir: &Path, legacy_identifier: &str) -> Resu
             std::fs::remove_dir(&target_engine)
                 .map_err(|e| format!("clear {}: {e}", target_engine.display()))?;
         }
-        std::fs::create_dir_all(data_dir).map_err(|e| format!("create {}: {e}", data_dir.display()))?;
+        ensure_private_dir(data_dir).map_err(|e| format!("create {}: {e}", data_dir.display()))?;
         std::fs::rename(&legacy_engine, &target_engine).map_err(|e| {
             format!(
                 "move {} to {}: {e}",
@@ -296,7 +296,7 @@ pub fn migrate_legacy_data_dir(data_dir: &Path, legacy_identifier: &str) -> Resu
     let legacy_folders = legacy.join("folders.json");
     let target_folders = data_dir.join("folders.json");
     if legacy_folders.is_file() && !target_folders.exists() {
-        std::fs::create_dir_all(data_dir).map_err(|e| format!("create {}: {e}", data_dir.display()))?;
+        ensure_private_dir(data_dir).map_err(|e| format!("create {}: {e}", data_dir.display()))?;
         std::fs::rename(&legacy_folders, &target_folders).map_err(|e| {
             format!(
                 "move {} to {}: {e}",
@@ -309,9 +309,37 @@ pub fn migrate_legacy_data_dir(data_dir: &Path, legacy_identifier: &str) -> Resu
     Ok(moved)
 }
 
+pub fn ensure_private_dir(path: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(path).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+pub fn set_private_file_perms(path: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+            .map_err(|e| e.to_string())?;
+    }
+    let _ = path;
+    Ok(())
+}
+
+pub fn write_private_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    std::fs::write(path, bytes).map_err(|e| e.to_string())?;
+    set_private_file_perms(path)?;
+    Ok(())
+}
+
 pub fn upload_tmp_dir(data_dir: &Path) -> Result<PathBuf, String> {
     let dir = data_dir.join("upload_tmp");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    ensure_private_dir(&dir)?;
     Ok(dir)
 }
 
@@ -372,11 +400,11 @@ fn scope_legacy_wa_room(room: &str) -> Option<String> {
 }
 
 pub fn persist_folders(data_dir: &Path, folders: &[Folder]) -> Result<(), String> {
-    std::fs::create_dir_all(data_dir).map_err(|e| e.to_string())?;
+    ensure_private_dir(data_dir)?;
     let path = folders_path(data_dir);
     let tmp = path.with_extension("json.tmp");
     let bytes = serde_json::to_vec(folders).map_err(|e| e.to_string())?;
-    std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
+    write_private_file(&tmp, &bytes)?;
     std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
     Ok(())
 }
