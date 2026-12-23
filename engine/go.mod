@@ -3,7 +3,8 @@ module meld/engine
 go 1.27.3
 
 require (
-	github.com/gotd/td v0.179.0
+	github.com/gotd/log v0.1.0
+	github.com/gotd/td v0.180.0
 	go.mau.fi/whatsmeow v0.0.0-20261209130540-c9d56b97bb4c
 	google.golang.org/protobuf v1.36.12
 	modernc.org/sqlite v1.64.0
@@ -27,7 +28,6 @@ require (
 	github.com/go-faster/yaml v0.4.6 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/gotd/ige v0.3.0 // indirect
-	github.com/gotd/log v0.1.0 // indirect
 	github.com/gotd/neo v0.1.5 // indirect
 	github.com/klauspost/compress v1.19.2 // indirect
 	github.com/mattn/go-colorable v0.1.15 // indirect
