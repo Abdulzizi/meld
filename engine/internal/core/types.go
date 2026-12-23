@@ -103,10 +103,12 @@ type WAAccount struct {
 }
 
 type SearchHit struct {
-	ChatID   string  `json:"chat_id"`
-	ChatName string  `json:"chat_name"`
-	Network  string  `json:"network"`
-	Message  Message `json:"message"`
+	ChatID       string  `json:"chat_id"`
+	ChatName     string  `json:"chat_name"`
+	Network      string  `json:"network"`
+	Account      string  `json:"account,omitempty"`
+	AccountLabel string  `json:"account_label,omitempty"`
+	Message      Message `json:"message"`
 }
 
 type MediaResult struct {
@@ -125,6 +127,7 @@ type Query struct {
 	ID        string   `json:"id,omitempty"`
 	BeforeID  string   `json:"before_id,omitempty"`
 	Limit     int      `json:"limit,omitempty"`
+	Offset    int      `json:"offset,omitempty"`
 	Text      string   `json:"text,omitempty"`
 	Network   string   `json:"network,omitempty"`
 	IDs       []string `json:"ids,omitempty"`
@@ -140,6 +143,7 @@ type QueryResponse struct {
 type Command struct {
 	Cmd        string `json:"cmd"`
 	Account    string `json:"account,omitempty"`
+	Label      string `json:"label,omitempty"`
 	Phone      string `json:"phone,omitempty"`
 	Code       string `json:"code,omitempty"`
 	Password   string `json:"password,omitempty"`
@@ -368,6 +372,14 @@ func ParseCommand(raw string) (Command, error) {
 			return Command{}, err
 		}
 		cmd.ChatID = parsed.Raw
+		return cmd, nil
+	case "set_wa_label":
+		if strings.TrimSpace(cmd.Account) == "" {
+			return Command{}, errors.New("set_wa_label requires account")
+		}
+		if !waAccountPattern.MatchString(cmd.Account) {
+			return Command{}, fmt.Errorf("invalid whatsapp account slug: %q", cmd.Account)
+		}
 		return cmd, nil
 	case "load_history":
 		parsed, err := ParseChatID(cmd.ChatID)

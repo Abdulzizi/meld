@@ -43,14 +43,21 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import {
+  filterRooms,
   formatTimestamp,
   networkIcon,
   networkLabel,
   parseNoticePresentation,
   type ViewFilter,
 } from "@/lib/format";
-import { useEngineAccounts } from "@/lib/engineAccounts";
-import type { Folder, Network, RoomSummary, SyncStateEvent } from "@/lib/ipc";
+import { engineStateMeta, useEngineAccounts } from "@/lib/engineAccounts";
+import {
+  engineCommand,
+  type Folder,
+  type Network,
+  type RoomSummary,
+  type SyncStateEvent,
+} from "@/lib/ipc";
 
 const props = defineProps<{
   rooms: RoomSummary[];
@@ -150,7 +157,7 @@ const networkTabs = computed<{ network: Network; label: string; count: number }[
   },
 );
 
-const { whatsappAccounts } = useEngineAccounts();
+const { whatsappAccounts, telegram } = useEngineAccounts();
 
 const accountTabs = computed<
   { account: string; label: string; count: number }[]
@@ -183,38 +190,15 @@ const accountTabs = computed<
   return [...map.values()];
 });
 
-const filteredRooms = computed(() => {
-  const filter = props.activeFilter;
-  let base: RoomSummary[];
+const hasMultipleWaAccounts = computed(() => accountTabs.value.length > 1);
 
-  if (filter.kind === "archived") {
-    base = props.rooms.filter((room) => room.is_archived);
-  } else if (filter.kind === "unread") {
-    base = activeRooms.value.filter((room) => room.unread_count > 0);
-  } else if (filter.kind === "network") {
-    base = activeRooms.value.filter((room) => room.network === filter.network);
-  } else if (filter.kind === "account") {
-    base = activeRooms.value.filter(
-      (room) => room.network === "whatsapp" && room.account === filter.account,
-    );
-  } else if (filter.kind === "folder") {
-    const folder = props.folders.find((item) => item.id === filter.folderId);
-    const idSet = new Set(folder?.rooms ?? []);
-    base = activeRooms.value.filter((room) => idSet.has(room.room_id));
-  } else {
-    base = activeRooms.value;
-  }
+const filteredRooms = computed(() =>
+  filterRooms(props.rooms, props.folders, props.activeFilter, props.searchQuery),
+);
 
-  const query = props.searchQuery.trim().toLowerCase();
-  if (!query) {
-    return base;
-  }
-  return base.filter(
-    (room) =>
-      room.name.toLowerCase().includes(query) ||
-      (room.last_preview?.toLowerCase().includes(query) ?? false),
-  );
-});
+function refreshStatus(): void {
+  void engineCommand({ cmd: "status" }).catch(() => {});
+}
 
 const roomVirtualizerOptions = computed(() => ({
   count: filteredRooms.value.length,
@@ -300,20 +284,69 @@ function resetFilters(): void {
         <h1 class="text-[1.125rem] font-semibold leading-none tracking-[-0.025em] text-foreground">
           Meld
         </h1>
-        <span
-          role="status"
-          aria-live="polite"
-          :title="syncState.detail || syncLabel"
-          class="inline-flex shrink-0 items-center gap-1.5 rounded-full px-1.5 py-0.5 text-[0.75rem] font-medium leading-none text-muted-foreground"
-          :class="syncState.state !== 'running' ? 'bg-row-hover px-2 py-1' : undefined"
-        >
-          <span
-            class="h-[7px] w-[7px] shrink-0 rounded-full"
-            :class="syncDotClass"
-            aria-hidden="true"
-          />
-          <span>{{ syncLabel }}</span>
-        </span>
+        <DropdownMenu>
+          <DropdownMenuTrigger as-child>
+            <button
+              type="button"
+              role="status"
+              aria-live="polite"
+              :title="syncState.detail || syncLabel"
+              class="inline-flex shrink-0 items-center gap-1.5 rounded-full px-1.5 py-0.5 text-[0.75rem] font-medium leading-none text-muted-foreground transition-colors duration-150 hover:bg-row-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+              :class="syncState.state !== 'running' ? 'bg-row-hover px-2 py-1' : undefined"
+            >
+              <span
+                class="h-[7px] w-[7px] shrink-0 rounded-full"
+                :class="syncDotClass"
+                aria-hidden="true"
+              />
+              <span>{{ syncLabel }}</span>
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" class="min-w-[220px]">
+            <DropdownMenuLabel>Connections</DropdownMenuLabel>
+            <DropdownMenuItem
+              v-for="entry in whatsappAccounts"
+              :key="entry.account"
+              disabled
+              class="flex items-center justify-between gap-2 opacity-100"
+            >
+              <span class="truncate text-[0.8125rem] text-foreground">
+                {{ entry.label || entry.name || entry.id || "WhatsApp" }}
+              </span>
+              <span class="inline-flex shrink-0 items-center gap-1 text-[0.75rem] text-muted-foreground">
+                <span
+                  class="h-1.5 w-1.5 rounded-full"
+                  :class="engineStateMeta(entry.state).dotClass"
+                  aria-hidden="true"
+                />
+                <span>{{ engineStateMeta(entry.state).label }}</span>
+              </span>
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              disabled
+              class="flex items-center justify-between gap-2 opacity-100"
+            >
+              <span class="truncate text-[0.8125rem] text-foreground">
+                Telegram
+              </span>
+              <span class="inline-flex shrink-0 items-center gap-1 text-[0.75rem] text-muted-foreground">
+                <span
+                  class="h-1.5 w-1.5 rounded-full"
+                  :class="engineStateMeta(telegram.state).dotClass"
+                  aria-hidden="true"
+                />
+                <span>{{ engineStateMeta(telegram.state).label }}</span>
+              </span>
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem @select="refreshStatus">
+              Refresh status
+            </DropdownMenuItem>
+            <DropdownMenuItem @select="emit('open-accounts')">
+              Manage accounts
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
 
       <div class="flex shrink-0 items-center gap-1">
@@ -466,36 +499,38 @@ function resetFilters(): void {
         <span class="font-normal tabular-nums">{{ tab.count }}</span>
       </button>
 
-      <button
-        v-for="tab in accountTabs"
-        :key="tab.account"
-        type="button"
-        :data-network="
-          isFilterActive({ kind: 'account', account: tab.account })
-            ? 'whatsapp'
-            : undefined
-        "
-        :aria-pressed="isFilterActive({ kind: 'account', account: tab.account })"
-        :class="[
-          pillBaseClass,
-          isFilterActive({ kind: 'account', account: tab.account })
-            ? pillActiveNetworkClass
-            : pillInactiveClass,
-        ]"
-        @click="
-          emit('update:activeFilter', { kind: 'account', account: tab.account })
-        "
-      >
-        <HugeiconsIcon
-          :icon="WhatsappIcon"
-          :size="13"
-          :stroke-width="1.85"
-          class="shrink-0"
-          aria-hidden="true"
-        />
-        <span class="max-w-[9rem] truncate">{{ tab.label }}</span>
-        <span class="font-normal tabular-nums">{{ tab.count }}</span>
-      </button>
+      <template v-if="hasMultipleWaAccounts">
+        <button
+          v-for="tab in accountTabs"
+          :key="tab.account"
+          type="button"
+          :data-network="
+            isFilterActive({ kind: 'account', account: tab.account })
+              ? 'whatsapp'
+              : undefined
+          "
+          :aria-pressed="isFilterActive({ kind: 'account', account: tab.account })"
+          :class="[
+            pillBaseClass,
+            isFilterActive({ kind: 'account', account: tab.account })
+              ? pillActiveNetworkClass
+              : pillInactiveClass,
+          ]"
+          @click="
+            emit('update:activeFilter', { kind: 'account', account: tab.account })
+          "
+        >
+          <HugeiconsIcon
+            :icon="WhatsappIcon"
+            :size="13"
+            :stroke-width="1.85"
+            class="shrink-0"
+            aria-hidden="true"
+          />
+          <span class="max-w-[9rem] truncate">{{ tab.label }}</span>
+          <span class="font-normal tabular-nums">{{ tab.count }}</span>
+        </button>
+      </template>
 
       <button
         type="button"
@@ -738,7 +773,7 @@ function resetFilters(): void {
                     </span>
                   </span>
                   <span
-                    v-if="room.network === 'whatsapp' && room.account_label"
+                    v-if="hasMultipleWaAccounts && room.network === 'whatsapp' && room.account_label"
                     :title="room.account_label"
                     class="inline-flex max-w-[8.5rem] shrink-0 items-center rounded-full border border-border px-1.5 py-0.5 text-[0.625rem] font-medium leading-none text-muted-foreground"
                   >

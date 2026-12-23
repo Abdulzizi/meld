@@ -9,7 +9,8 @@ import LockOpenIcon from "@hugeicons/core-free-icons/LockOpenIcon";
 import TelegramIcon from "@hugeicons/core-free-icons/TelegramIcon";
 import Video01Icon from "@hugeicons/core-free-icons/Video01Icon";
 import WhatsappIcon from "@hugeicons/core-free-icons/WhatsappIcon";
-import type { Network, TimelineItem } from "./ipc";
+import type { Folder, Network, RoomSummary, TimelineItem } from "./ipc";
+import { timeFormat } from "./prefs";
 
 export type NoticeTone = "default" | "warning" | "error" | "success";
 
@@ -57,6 +58,45 @@ export type ViewFilter =
   | { kind: "account"; account: string }
   | { kind: "archived" }
   | { kind: "folder"; folderId: string };
+
+export function filterRooms(
+  rooms: RoomSummary[],
+  folders: Folder[],
+  activeFilter: ViewFilter,
+  searchQuery: string,
+): RoomSummary[] {
+  const active = rooms.filter((room) => !room.is_archived);
+  let base: RoomSummary[];
+
+  if (activeFilter.kind === "archived") {
+    base = rooms.filter((room) => room.is_archived);
+  } else if (activeFilter.kind === "unread") {
+    base = active.filter((room) => room.unread_count > 0);
+  } else if (activeFilter.kind === "network") {
+    base = active.filter((room) => room.network === activeFilter.network);
+  } else if (activeFilter.kind === "account") {
+    base = active.filter(
+      (room) =>
+        room.network === "whatsapp" && room.account === activeFilter.account,
+    );
+  } else if (activeFilter.kind === "folder") {
+    const folder = folders.find((item) => item.id === activeFilter.folderId);
+    const idSet = new Set(folder?.rooms ?? []);
+    base = active.filter((room) => idSet.has(room.room_id));
+  } else {
+    base = active;
+  }
+
+  const query = searchQuery.trim().toLowerCase();
+  if (!query) {
+    return base;
+  }
+  return base.filter(
+    (room) =>
+      room.name.toLowerCase().includes(query) ||
+      (room.last_preview?.toLowerCase().includes(query) ?? false),
+  );
+}
 
 export function toEpochMs(ts: number): number {
   return ts < 1_000_000_000_000 ? ts * 1000 : ts;
@@ -111,11 +151,16 @@ export function formatTime(ts: number): string {
   if (Number.isNaN(date.getTime())) {
     return "";
   }
-  return date.toLocaleTimeString([], {
+  const options: Intl.DateTimeFormatOptions = {
     hour: "2-digit",
     minute: "2-digit",
-    hour12: false,
-  });
+  };
+  if (timeFormat.value === "12h") {
+    options.hour12 = true;
+  } else if (timeFormat.value === "24h") {
+    options.hour12 = false;
+  }
+  return date.toLocaleTimeString([], options);
 }
 
 export function dateKey(ts: number): string {
@@ -141,11 +186,15 @@ export function formatDateDivider(ts: number): string {
   if (key === dateKey(yesterday.getTime())) {
     return "Yesterday";
   }
-  return date.toLocaleDateString([], {
+  const options: Intl.DateTimeFormatOptions = {
     weekday: "short",
     month: "short",
     day: "numeric",
-  });
+  };
+  if (date.getFullYear() !== now.getFullYear()) {
+    options.year = "numeric";
+  }
+  return date.toLocaleDateString([], options);
 }
 
 export function formatTimestamp(ts?: number): string {
@@ -166,10 +215,14 @@ export function formatTimestamp(ts?: number): string {
   if (key === dateKey(yesterday.getTime())) {
     return "Yesterday";
   }
-  return date.toLocaleDateString([], {
+  const options: Intl.DateTimeFormatOptions = {
     month: "short",
     day: "numeric",
-  });
+  };
+  if (date.getFullYear() !== now.getFullYear()) {
+    options.year = "numeric";
+  }
+  return date.toLocaleDateString([], options);
 }
 
 export function avatarInitials(name: string): string {

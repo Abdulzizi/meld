@@ -1,6 +1,7 @@
-import { fetchMedia } from "./ipc";
+import { fetchMedia, revealInFinder, saveMedia } from "./ipc";
+import { showToast } from "./toast";
 
-export const MAX_UPLOAD_BYTES = 24 * 1024 * 1024;
+export const MAX_UPLOAD_BYTES = 64 * 1024 * 1024;
 const MAX_CACHE_ENTRIES = 200;
 const PREVIEW_MAX_DIM = 1280;
 
@@ -187,19 +188,51 @@ export function clearMediaCache(): void {
 export async function downloadMediaFile(
   source: string,
   filename: string,
+  _mime?: string,
+): Promise<string> {
+  const savedPath = await saveMedia(source, filename || "download");
+  const base = savedPath.split(/[/\\]/).pop() || filename || "file";
+  showToast(`Saved ${base}`, {
+    label: "Show in Finder",
+    onClick: () => {
+      void revealInFinder(savedPath).catch(() => {});
+    },
+  });
+  return savedPath;
+}
+
+export async function copyImageToClipboard(
+  source: string,
   mime?: string,
 ): Promise<void> {
   const buffer = await fetchMedia(source, { mode: "file" });
-  const blob = new Blob([buffer], { type: mime || "application/octet-stream" });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = filename || "download";
-  anchor.rel = "noopener";
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  const blob = new Blob([buffer], { type: mime || "image/png" });
+  const rawUrl = URL.createObjectURL(blob);
+  try {
+    const img = await decodeImage(rawUrl);
+    const canvas = document.createElement("canvas");
+    canvas.width = img.naturalWidth || img.width || 1;
+    canvas.height = img.naturalHeight || img.height || 1;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      throw new Error("canvas unavailable");
+    }
+    ctx.drawImage(img, 0, 0);
+    const pngBlob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob((b) => {
+        if (b && b.size > 0) {
+          resolve(b);
+        } else {
+          reject(new Error("png encode failed"));
+        }
+      }, "image/png");
+    });
+    await navigator.clipboard.write([
+      new ClipboardItem({ "image/png": pngBlob }),
+    ]);
+  } finally {
+    URL.revokeObjectURL(rawUrl);
+  }
 }
 
 export function formatFileSize(bytes?: number): string {

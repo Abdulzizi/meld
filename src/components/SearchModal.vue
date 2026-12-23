@@ -21,6 +21,7 @@ import {
 import {
   searchMessages,
   type Network,
+  type RoomSummary,
   type SearchHit,
 } from "@/lib/ipc";
 import { stripReplyFallback } from "@/lib/richtext";
@@ -28,11 +29,16 @@ import { stripReplyFallback } from "@/lib/richtext";
 const props = defineProps<{
   open: boolean;
   initialQuery?: string;
+  rooms?: RoomSummary[];
+  scopedRoom?: RoomSummary | null;
+  showAccountBadge?: boolean;
 }>();
 
 const emit = defineEmits<{
   (e: "update:open", value: boolean): void;
   (e: "select-hit", hit: SearchHit): void;
+  (e: "select-room", roomId: string): void;
+  (e: "clear-scope"): void;
 }>();
 
 const query = ref("");
@@ -71,6 +77,30 @@ const queryTerms = computed(() =>
     .filter((t) => t.length >= 2)
     .map((t) => t.toLowerCase()),
 );
+
+const matchingRooms = computed<RoomSummary[]>(() => {
+  if (props.scopedRoom || !props.rooms) {
+    return [];
+  }
+  const active = props.rooms.filter((r) => !r.is_archived);
+  const netFiltered =
+    networkFilter.value === "all"
+      ? active
+      : active.filter((r) => r.network === networkFilter.value);
+  const q = query.value.trim().toLowerCase();
+  if (!q) {
+    return netFiltered.slice(0, 6);
+  }
+  return netFiltered
+    .filter(
+      (r) =>
+        r.name.toLowerCase().includes(q) ||
+        (r.account_label?.toLowerCase().includes(q) ?? false),
+    )
+    .slice(0, 8);
+});
+
+const navCount = computed(() => matchingRooms.value.length + hits.value.length);
 
 function formatSender(hit: SearchHit): string {
   const named = hit.sender_name?.trim();
@@ -127,8 +157,14 @@ async function runSearch(append = false): Promise<void> {
   }
 
   try {
-    const net = networkFilter.value === "all" ? undefined : networkFilter.value;
-    const res = await searchMessages(q, net);
+    const net =
+      props.scopedRoom || networkFilter.value === "all"
+        ? undefined
+        : networkFilter.value;
+    const res = await searchMessages(q, net, {
+      roomId: props.scopedRoom?.room_id,
+      nextBatch: append ? nextBatch.value : undefined,
+    });
     if (token !== searchToken) {
       return;
     }
@@ -188,25 +224,38 @@ function openHit(hit: SearchHit): void {
   emit("update:open", false);
 }
 
+function openRoom(room: RoomSummary): void {
+  emit("select-room", room.room_id);
+  emit("update:open", false);
+}
+
 function handleInputKeydown(event: KeyboardEvent): void {
+  const total = navCount.value;
   if (event.key === "ArrowDown") {
-    if (hits.value.length > 0) {
+    if (total > 0) {
       event.preventDefault();
-      activeIndex.value = (activeIndex.value + 1) % hits.value.length;
+      activeIndex.value = (activeIndex.value + 1) % total;
     }
     return;
   }
   if (event.key === "ArrowUp") {
-    if (hits.value.length > 0) {
+    if (total > 0) {
       event.preventDefault();
-      activeIndex.value =
-        (activeIndex.value - 1 + hits.value.length) % hits.value.length;
+      activeIndex.value = (activeIndex.value - 1 + total) % total;
     }
     return;
   }
   if (event.key === "Enter") {
     event.preventDefault();
-    const chosen = hits.value[activeIndex.value];
+    const roomCount = matchingRooms.value.length;
+    if (activeIndex.value < roomCount) {
+      const chosenRoom = matchingRooms.value[activeIndex.value];
+      if (chosenRoom) {
+        openRoom(chosenRoom);
+        return;
+      }
+    }
+    const chosen = hits.value[activeIndex.value - roomCount];
     if (chosen && searched.value && !loading.value) {
       openHit(chosen);
     } else {
@@ -217,12 +266,21 @@ function handleInputKeydown(event: KeyboardEvent): void {
 }
 
 watch(
-  () => props.open,
-  (isOpen) => {
+  () => [props.open, props.scopedRoom?.room_id ?? ""] as const,
+  ([isOpen], prev) => {
     if (isOpen) {
-      if (props.initialQuery && props.initialQuery.trim().length > 0) {
-        query.value = props.initialQuery.trim();
+      if (!prev || !prev[0]) {
+        if (props.initialQuery && props.initialQuery.trim().length > 0) {
+          query.value = props.initialQuery.trim();
+        }
+        activeIndex.value = 0;
+      }
+      if (query.value.trim().length > 0) {
         void runSearch(false);
+      } else {
+        hits.value = [];
+        nextBatch.value = undefined;
+        searched.value = false;
       }
       void nextTick(() => {
         inputRef.value?.focus();
@@ -244,10 +302,14 @@ onUnmounted(() => {
     <DialogContent class="max-w-[560px] gap-3.5 p-4 sm:p-5">
       <DialogHeader class="pr-8">
         <DialogTitle class="text-[1.0625rem] font-semibold tracking-[-0.02em]">
-          Search messages
+          {{ scopedRoom ? `Search in ${scopedRoom.name}` : "Quick switcher & search" }}
         </DialogTitle>
         <DialogDescription class="text-[0.8125rem] text-muted-foreground">
-          Find messages across your WhatsApp and Telegram chats.
+          {{
+            scopedRoom
+              ? "Search messages in this chat."
+              : "Jump to a chat or search messages across WhatsApp and Telegram."
+          }}
         </DialogDescription>
       </DialogHeader>
 
@@ -270,7 +332,11 @@ onUnmounted(() => {
           v-model="query"
           type="search"
           autocomplete="off"
-          placeholder="Search messages across chats"
+          :placeholder="
+            scopedRoom
+              ? `Search in ${scopedRoom.name}`
+              : 'Jump to a chat or search messages'
+          "
           class="h-10 w-full bg-transparent pl-9 pr-9 text-[0.875rem] text-foreground placeholder:text-muted-foreground focus-visible:outline-none"
           @input="scheduleSearch"
           @keydown="handleInputKeydown"
@@ -292,6 +358,7 @@ onUnmounted(() => {
       </div>
 
       <nav
+        v-if="!scopedRoom"
         aria-label="Filter search by network"
         class="flex items-center gap-1.5 overflow-x-auto"
       >
@@ -321,6 +388,15 @@ onUnmounted(() => {
           <span>{{ tab.label }}</span>
         </button>
       </nav>
+      <div v-else class="flex items-center gap-2">
+        <button
+          type="button"
+          :class="[pillBaseClass, pillInactiveClass]"
+          @click="emit('clear-scope')"
+        >
+          All chats
+        </button>
+      </div>
 
       <div
         v-if="error"
@@ -338,16 +414,59 @@ onUnmounted(() => {
       </div>
 
       <div class="max-h-[380px] min-h-[160px] overflow-y-auto pr-0.5">
+        <div v-if="matchingRooms.length > 0" class="mb-2">
+          <p class="px-2.5 pb-1 text-[0.6875rem] font-semibold uppercase tracking-[0.04em] text-muted-foreground">
+            Chats
+          </p>
+          <ul class="flex flex-col gap-0.5">
+            <li v-for="(room, rIdx) in matchingRooms" :key="room.room_id">
+              <button
+                type="button"
+                class="flex w-full items-center gap-3 rounded-[10px] px-2.5 py-2 text-left transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
+                :class="rIdx === activeIndex ? 'bg-accent' : 'hover:bg-row-hover'"
+                @mouseenter="activeIndex = rIdx"
+                @click="openRoom(room)"
+              >
+                <RoomAvatar
+                  :name="room.name"
+                  :room-id="room.room_id"
+                  :network="room.network"
+                  :avatar-url="room.avatar_url"
+                  size="sm"
+                  cutout="canvas"
+                />
+                <span class="flex min-w-0 flex-1 items-center gap-2">
+                  <span class="truncate text-[0.8125rem] font-semibold text-foreground">
+                    {{ room.name }}
+                  </span>
+                  <span
+                    v-if="showAccountBadge && room.network === 'whatsapp' && room.account_label"
+                    class="shrink-0 rounded-full bg-row-hover px-1.5 py-0.5 text-[0.625rem] font-medium leading-none text-muted-foreground"
+                  >
+                    {{ room.account_label }}
+                  </span>
+                </span>
+                <time
+                  v-if="room.last_ts"
+                  class="shrink-0 text-[0.75rem] text-muted-foreground tabular-nums"
+                >
+                  {{ formatTimestamp(room.last_ts) }}
+                </time>
+              </button>
+            </li>
+          </ul>
+        </div>
+
         <div
           v-if="loading"
           role="status"
-          class="flex h-[160px] items-center justify-center text-[0.8125rem] text-muted-foreground"
+          class="flex h-[120px] items-center justify-center text-[0.8125rem] text-muted-foreground"
         >
           Searching messages…
         </div>
 
         <div
-          v-else-if="!searched"
+          v-else-if="!searched && matchingRooms.length === 0"
           class="flex h-[160px] flex-col items-center justify-center gap-1 px-4 text-center"
         >
           <p class="text-[0.875rem] font-medium text-foreground">
@@ -359,76 +478,92 @@ onUnmounted(() => {
         </div>
 
         <div
-          v-else-if="hits.length === 0"
-          class="flex h-[160px] flex-col items-center justify-center gap-1 px-4 text-center"
+          v-else-if="searched && hits.length === 0"
+          class="flex h-[120px] flex-col items-center justify-center gap-1 px-4 text-center"
         >
           <p class="text-[0.875rem] font-medium text-foreground">
             No matching messages
           </p>
           <p class="text-[0.75rem] text-muted-foreground">
-            Try another term or switch the network filter above.
+            Try another term{{ scopedRoom ? "." : " or switch the network filter above." }}
           </p>
         </div>
 
-        <ul v-else class="flex flex-col gap-1">
-          <li v-for="(hit, idx) in hits" :key="`${hit.room_id}:${hit.event_id}`">
-            <button
-              type="button"
-              class="flex w-full items-start gap-3 rounded-[10px] px-2.5 py-2 text-left transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
-              :class="
-                idx === activeIndex
-                  ? 'bg-accent'
-                  : 'hover:bg-row-hover'
-              "
-              @mouseenter="activeIndex = idx"
-              @click="openHit(hit)"
-            >
-              <RoomAvatar
-                :name="hit.room_name"
-                :room-id="hit.room_id"
-                :network="hit.network"
-                :avatar-url="hit.room_avatar_url"
-                size="sm"
-                cutout="canvas"
-              />
-              <span class="flex min-w-0 flex-1 flex-col gap-0.5">
-                <span class="flex items-center justify-between gap-2">
-                  <span class="truncate text-[0.8125rem] font-semibold text-foreground">
-                    {{ hit.room_name }}
+        <div v-else-if="hits.length > 0">
+          <p
+            v-if="matchingRooms.length > 0"
+            class="px-2.5 pb-1 text-[0.6875rem] font-semibold uppercase tracking-[0.04em] text-muted-foreground"
+          >
+            Messages
+          </p>
+          <ul class="flex flex-col gap-1">
+            <li v-for="(hit, idx) in hits" :key="`${hit.room_id}:${hit.event_id}`">
+              <button
+                type="button"
+                class="flex w-full items-start gap-3 rounded-[10px] px-2.5 py-2 text-left transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
+                :class="
+                  matchingRooms.length + idx === activeIndex
+                    ? 'bg-accent'
+                    : 'hover:bg-row-hover'
+                "
+                @mouseenter="activeIndex = matchingRooms.length + idx"
+                @click="openHit(hit)"
+              >
+                <RoomAvatar
+                  :name="hit.room_name"
+                  :room-id="hit.room_id"
+                  :network="hit.network"
+                  :avatar-url="hit.room_avatar_url"
+                  size="sm"
+                  cutout="canvas"
+                />
+                <span class="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span class="flex items-center justify-between gap-2">
+                    <span class="flex min-w-0 items-center gap-1.5">
+                      <span class="truncate text-[0.8125rem] font-semibold text-foreground">
+                        {{ hit.room_name }}
+                      </span>
+                      <span
+                        v-if="showAccountBadge && hit.network === 'whatsapp' && hit.account_label"
+                        class="shrink-0 rounded-full bg-row-hover px-1.5 py-0.5 text-[0.625rem] font-medium leading-none text-muted-foreground"
+                      >
+                        {{ hit.account_label }}
+                      </span>
+                    </span>
+                    <span class="sr-only">{{ networkLabel(hit.network) }}</span>
+                    <time class="shrink-0 text-[0.75rem] text-muted-foreground tabular-nums">
+                      {{ formatTimestamp(hit.ts) }}
+                    </time>
                   </span>
-                  <span class="sr-only">{{ networkLabel(hit.network) }}</span>
-                  <time class="shrink-0 text-[0.75rem] text-muted-foreground tabular-nums">
-                    {{ formatTimestamp(hit.ts) }}
-                  </time>
+                  <span class="truncate text-[0.75rem] font-medium text-muted-foreground">
+                    {{ formatSender(hit) }}
+                  </span>
+                  <span class="line-clamp-2 text-[0.8125rem] leading-[1.35] text-foreground [overflow-wrap:anywhere]">
+                    <template v-for="(part, pIdx) in snippetParts(hit.preview)" :key="pIdx">
+                      <mark
+                        v-if="part.match"
+                        class="rounded-[3px] bg-accent px-0.5 text-foreground font-semibold"
+                      >{{ part.text }}</mark>
+                      <template v-else>{{ part.text }}</template>
+                    </template>
+                  </span>
                 </span>
-                <span class="truncate text-[0.75rem] font-medium text-muted-foreground">
-                  {{ formatSender(hit) }}
-                </span>
-                <span class="line-clamp-2 text-[0.8125rem] leading-[1.35] text-foreground [overflow-wrap:anywhere]">
-                  <template v-for="(part, pIdx) in snippetParts(hit.preview)" :key="pIdx">
-                    <mark
-                      v-if="part.match"
-                      class="rounded-[3px] bg-accent px-0.5 text-foreground font-semibold"
-                    >{{ part.text }}</mark>
-                    <template v-else>{{ part.text }}</template>
-                  </template>
-                </span>
-              </span>
-            </button>
-          </li>
+              </button>
+            </li>
 
-          <li v-if="nextBatch" class="flex justify-center pt-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              :disabled="loadingMore"
-              @click="runSearch(true)"
-            >
-              {{ loadingMore ? "Loading more…" : "Load more results" }}
-            </Button>
-          </li>
-        </ul>
+            <li v-if="nextBatch" class="flex justify-center pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                :disabled="loadingMore"
+                @click="runSearch(true)"
+              >
+                {{ loadingMore ? "Loading more…" : "Load more results" }}
+              </Button>
+            </li>
+          </ul>
+        </div>
       </div>
     </DialogContent>
   </Dialog>

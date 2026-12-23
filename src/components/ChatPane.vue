@@ -66,6 +66,7 @@ import {
   toEpochMs,
 } from "@/lib/format";
 import {
+  copyImageToClipboard,
   formatDuration,
   formatFileSize,
   inferMimeFromFile,
@@ -146,6 +147,7 @@ const props = defineProps<{
   sending: boolean;
   error?: string | null;
   searchActive?: boolean;
+  showAccountBadge?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -193,9 +195,10 @@ const editTarget = ref<TimelineItem | null>(null);
 const deleteTarget = ref<TimelineItem | null>(null);
 const lightboxItem = ref<TimelineItem | null>(null);
 const activeVideoControls = ref<Record<string, boolean>>({});
-const pendingFile = ref<File | null>(null);
-const pendingPreviewUrl = ref<string | null>(null);
-const pendingMime = ref("");
+const pendingFiles = ref<
+  Array<{ id: string; file: File; mime: string; previewUrl: string | null }>
+>([]);
+let nextPendingFileId = 1;
 const attachmentError = ref<string | null>(null);
 const recordingState = ref<"idle" | "recording" | "paused">("idle");
 const recordingBusy = ref(false);
@@ -394,15 +397,15 @@ const roomSubtitle = computed(() => {
 
 const canSend = computed(
   () =>
-    !(props.sending && pendingFile.value !== null) &&
-    (draft.value.trim().length > 0 || pendingFile.value !== null),
+    !(props.sending && pendingFiles.value.length > 0) &&
+    (draft.value.trim().length > 0 || pendingFiles.value.length > 0),
 );
 
 const showMicButton = computed(
   () =>
     recordingState.value === "idle" &&
     !editTarget.value &&
-    !pendingFile.value &&
+    pendingFiles.value.length === 0 &&
     draft.value.trim().length === 0,
 );
 
@@ -1085,7 +1088,7 @@ const canMention = computed(
   () =>
     props.room?.is_dm === false &&
     !editTarget.value &&
-    !pendingFile.value,
+    pendingFiles.value.length === 0,
 );
 
 async function loadMentionMembers(): Promise<void> {
@@ -1199,14 +1202,28 @@ function startEdit(item: TimelineItem): void {
 }
 
 function clearPendingFile(): void {
-  if (pendingPreviewUrl.value) {
-    URL.revokeObjectURL(pendingPreviewUrl.value);
-    pendingPreviewUrl.value = null;
+  for (const item of pendingFiles.value) {
+    if (item.previewUrl) {
+      URL.revokeObjectURL(item.previewUrl);
+    }
   }
-  pendingFile.value = null;
-  pendingMime.value = "";
+  pendingFiles.value = [];
   attachmentError.value = null;
   if (fileInputRef.value) {
+    fileInputRef.value.value = "";
+  }
+}
+
+function removePendingFile(id: string): void {
+  const idx = pendingFiles.value.findIndex((item) => item.id === id);
+  if (idx === -1) {
+    return;
+  }
+  const [removed] = pendingFiles.value.splice(idx, 1);
+  if (removed?.previewUrl) {
+    URL.revokeObjectURL(removed.previewUrl);
+  }
+  if (pendingFiles.value.length === 0 && fileInputRef.value) {
     fileInputRef.value.value = "";
   }
 }
@@ -1218,23 +1235,24 @@ function stageFile(file: File): void {
     return;
   }
   if (file.size > MAX_UPLOAD_BYTES) {
-    attachmentError.value = "File exceeds the 24 MB limit.";
+    attachmentError.value = "File exceeds the 64 MB limit.";
     return;
   }
   if (editTarget.value !== null) {
     editTarget.value = null;
     draft.value = "";
   }
-  if (pendingPreviewUrl.value) {
-    URL.revokeObjectURL(pendingPreviewUrl.value);
-    pendingPreviewUrl.value = null;
-  }
   const mime = inferMimeFromFile(file);
-  pendingFile.value = file;
-  pendingMime.value = mime;
-  if (mime.startsWith("image/") || mime.startsWith("video/")) {
-    pendingPreviewUrl.value = URL.createObjectURL(file);
-  }
+  const previewUrl =
+    mime.startsWith("image/") || mime.startsWith("video/")
+      ? URL.createObjectURL(file)
+      : null;
+  pendingFiles.value.push({
+    id: `att-${nextPendingFileId++}`,
+    file,
+    mime,
+    previewUrl,
+  });
   focusComposer();
 }
 
@@ -1247,9 +1265,12 @@ function openFilePicker(): void {
 
 function onFileInputChange(event: Event): void {
   const input = event.target as HTMLInputElement;
-  const file = input.files?.[0];
-  if (file) {
+  const files = input.files ? Array.from(input.files) : [];
+  for (const file of files) {
     stageFile(file);
+  }
+  if (fileInputRef.value) {
+    fileInputRef.value.value = "";
   }
 }
 
@@ -1261,13 +1282,16 @@ function handlePaste(event: ClipboardEvent): void {
   if (!items) {
     return;
   }
+  let staged = false;
   for (const item of Array.from(items)) {
     if (item.kind === "file") {
       const file = item.getAsFile();
       if (file) {
-        event.preventDefault();
+        if (!staged) {
+          event.preventDefault();
+          staged = true;
+        }
         stageFile(file);
-        return;
       }
     }
   }
@@ -1306,21 +1330,25 @@ function onDrop(event: DragEvent): void {
   if (!props.room || props.sending) {
     return;
   }
-  const file = event.dataTransfer?.files?.[0];
-  if (file) {
+  const files = event.dataTransfer?.files
+    ? Array.from(event.dataTransfer.files)
+    : [];
+  if (files.length > 0) {
     event.preventDefault();
-    stageFile(file);
+    for (const file of files) {
+      stageFile(file);
+    }
   }
 }
 
-function pendingFileIcon(): IconSvgObject {
-  if (pendingMime.value.startsWith("image/")) {
+function pendingFileIcon(mime: string): IconSvgObject {
+  if (mime.startsWith("image/")) {
     return Image01Icon;
   }
-  if (pendingMime.value.startsWith("video/")) {
+  if (mime.startsWith("video/")) {
     return Video01Icon;
   }
-  if (pendingMime.value.startsWith("audio/")) {
+  if (mime.startsWith("audio/")) {
     return Mic01Icon;
   }
   return File01Icon;
@@ -1334,6 +1362,20 @@ function cancelComposerMode(): void {
     draft.value = "";
     resetComposerHeight();
   }
+}
+
+function canCopyImage(item: TimelineItem): boolean {
+  return item.kind === "image" && Boolean(item.media?.source);
+}
+
+function copyItemImage(item: TimelineItem): void {
+  const media = item.media;
+  if (!media?.source) {
+    return;
+  }
+  void copyImageToClipboard(media.source, media.mime)
+    .then(() => showToast("Image copied"))
+    .catch(() => showToast("Could not copy image"));
 }
 
 function copyItemText(item: TimelineItem): void {
@@ -1368,11 +1410,11 @@ function handleSend(): void {
     return;
   }
 
-  if (pendingFile.value) {
+  if (pendingFiles.value.length > 0) {
     if (props.sending) {
       return;
     }
-    const file = pendingFile.value;
+    const queue = pendingFiles.value.map((item) => item.file);
     const caption = draft.value.trim() ? draft.value : undefined;
     const replyId = replyTarget.value?.event_id;
     clearPendingFile();
@@ -1383,7 +1425,14 @@ function handleSend(): void {
     resetComposerHeight();
     pinnedToBottom = true;
     showJumpButton.value = false;
-    emit("send-media", file, caption, replyId);
+    queue.forEach((file, idx) => {
+      emit(
+        "send-media",
+        file,
+        idx === 0 ? caption : undefined,
+        idx === 0 ? replyId : undefined,
+      );
+    });
     void nextTick(() => scrollToBottom(false));
     return;
   }
@@ -1422,6 +1471,23 @@ function handleSend(): void {
   void nextTick(() => scrollToBottom(false));
 }
 
+function wrapSelection(marker: string): void {
+  const el = textareaRef.value;
+  if (!el) {
+    return;
+  }
+  const start = el.selectionStart ?? draft.value.length;
+  const end = el.selectionEnd ?? start;
+  const value = draft.value;
+  const selected = value.slice(start, end);
+  draft.value = `${value.slice(0, start)}${marker}${selected}${marker}${value.slice(end)}`;
+  void nextTick(() => {
+    const nextStart = start + marker.length;
+    const nextEnd = nextStart + selected.length;
+    el.setSelectionRange(nextStart, nextEnd);
+  });
+}
+
 function handleKeydown(event: KeyboardEvent): void {
   if (mentionOpen.value && mentionCandidates.value.length > 0) {
     if (event.key === "ArrowDown") {
@@ -1452,12 +1518,55 @@ function handleKeydown(event: KeyboardEvent): void {
       return;
     }
   }
+  if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.isComposing) {
+    const lower = event.key.toLowerCase();
+    if (!event.shiftKey && lower === "b") {
+      event.preventDefault();
+      wrapSelection("*");
+      return;
+    }
+    if (!event.shiftKey && lower === "i") {
+      event.preventDefault();
+      wrapSelection("_");
+      return;
+    }
+    if (!event.shiftKey && lower === "e") {
+      event.preventDefault();
+      wrapSelection("`");
+      return;
+    }
+    if (event.shiftKey && lower === "x") {
+      event.preventDefault();
+      wrapSelection("~");
+      return;
+    }
+  }
+  if (
+    event.key === "ArrowUp" &&
+    !event.metaKey &&
+    !event.ctrlKey &&
+    !event.altKey &&
+    !event.shiftKey &&
+    !draft.value &&
+    !replyTarget.value &&
+    !editTarget.value &&
+    pendingFiles.value.length === 0
+  ) {
+    for (let i = props.items.length - 1; i >= 0; i -= 1) {
+      const candidate = props.items[i];
+      if (candidate && canEdit(candidate)) {
+        event.preventDefault();
+        startEdit(candidate);
+        return;
+      }
+    }
+  }
   if (
     event.key === "Escape" &&
-    (replyTarget.value || editTarget.value || pendingFile.value)
+    (replyTarget.value || editTarget.value || pendingFiles.value.length > 0)
   ) {
     event.preventDefault();
-    if (pendingFile.value) {
+    if (pendingFiles.value.length > 0) {
       clearPendingFile();
     } else {
       cancelComposerMode();
@@ -1516,10 +1625,7 @@ onUnmounted(() => {
     window.clearTimeout(reactionMotionTimer);
     reactionMotionTimer = null;
   }
-  if (pendingPreviewUrl.value) {
-    URL.revokeObjectURL(pendingPreviewUrl.value);
-    pendingPreviewUrl.value = null;
-  }
+  clearPendingFile();
 });
 
 watch(
@@ -1781,7 +1887,7 @@ watch(
         Drop photo, video, or file to attach
       </p>
       <p class="text-[0.75rem] text-muted-foreground">
-        Up to 24 MB
+        Up to 64 MB
       </p>
     </div>
     <div
@@ -2302,6 +2408,18 @@ watch(
                                 <span>Copy text</span>
                               </DropdownMenuItem>
                               <DropdownMenuItem
+                                v-if="canCopyImage(entry.item)"
+                                @select="copyItemImage(entry.item)"
+                              >
+                                <HugeiconsIcon
+                                  :icon="Copy01Icon"
+                                  :size="16"
+                                  :stroke-width="1.75"
+                                  aria-hidden="true"
+                                />
+                                <span>Copy image</span>
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
                                 v-if="canEdit(entry.item)"
                                 @select="startEdit(entry.item)"
                               >
@@ -2368,6 +2486,18 @@ watch(
                                   aria-hidden="true"
                                 />
                                 <span>Copy text</span>
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                v-if="canCopyImage(entry.item)"
+                                @select="copyItemImage(entry.item)"
+                              >
+                                <HugeiconsIcon
+                                  :icon="Copy01Icon"
+                                  :size="15"
+                                  :stroke-width="1.75"
+                                  aria-hidden="true"
+                                />
+                                <span>Copy image</span>
                               </DropdownMenuItem>
                               <DropdownMenuItem
                                 v-if="canEdit(entry.item)"
@@ -2664,6 +2794,18 @@ watch(
                               aria-hidden="true"
                             />
                             <span>Copy text</span>
+                          </ContextMenuItem>
+                          <ContextMenuItem
+                            v-if="canCopyImage(entry.item)"
+                            @select="copyItemImage(entry.item)"
+                          >
+                            <HugeiconsIcon
+                              :icon="Copy01Icon"
+                              :size="16"
+                              :stroke-width="1.75"
+                              aria-hidden="true"
+                            />
+                            <span>Copy image</span>
                           </ContextMenuItem>
                           <ContextMenuItem
                             v-if="canEdit(entry.item)"
@@ -3092,66 +3234,73 @@ watch(
 
           <Transition name="meld-bar">
             <div
-              v-if="pendingFile"
-            class="mb-2 flex items-center justify-between gap-2.5 rounded-[12px] border border-border bg-sidebar px-3 py-2"
-          >
-            <img
-              v-if="pendingPreviewUrl && pendingMime.startsWith('image/')"
-              :src="pendingPreviewUrl"
-              alt=""
-              width="44"
-              height="44"
-              class="h-11 w-11 shrink-0 rounded-[8px] object-cover border border-border"
-            />
-            <video
-              v-else-if="pendingPreviewUrl && pendingMime.startsWith('video/')"
-              :src="pendingPreviewUrl"
-              width="44"
-              height="44"
-              muted
-              playsinline
-              preload="metadata"
-              class="h-11 w-11 shrink-0 rounded-[8px] object-cover border border-border bg-black"
-            />
-            <span
-              v-else
-              class="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] border border-border bg-background text-muted-foreground"
+              v-if="pendingFiles.length > 0"
+              class="mb-2 flex flex-wrap gap-2"
             >
-              <HugeiconsIcon
-                :icon="pendingFileIcon()"
-                :size="18"
-                :stroke-width="1.75"
-                aria-hidden="true"
-              />
-            </span>
-            <div class="min-w-0 flex-1 flex flex-col gap-0.5">
-              <span class="text-[0.8125rem] font-medium leading-tight text-foreground truncate">
-                {{ pendingFile.name }}
-              </span>
-              <span class="text-[0.75rem] leading-tight text-muted-foreground tabular-nums">
-                {{ sending ? "Uploading…" : formatFileSize(pendingFile.size) }}
-              </span>
-            </div>
-            <button
-              type="button"
-              aria-label="Remove attachment"
-              :disabled="sending"
-              class="relative inline-flex h-8 w-8 md:h-6 md:w-6 shrink-0 items-center justify-center rounded-[8px] text-muted-foreground hover:bg-row-hover hover:text-foreground before:content-[''] before:absolute before:-inset-1.5 md:before:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-              @click="clearPendingFile"
-            >
-              <HugeiconsIcon
-                :icon="Cancel01Icon"
-                :size="15"
-                :stroke-width="1.75"
-                aria-hidden="true"
-              />
-            </button>
+              <div
+                v-for="item in pendingFiles"
+                :key="item.id"
+                class="flex min-w-0 max-w-[260px] items-center gap-2 rounded-[12px] border border-border bg-sidebar px-2.5 py-1.5"
+              >
+                <img
+                  v-if="item.previewUrl && item.mime.startsWith('image/')"
+                  :src="item.previewUrl"
+                  alt=""
+                  width="36"
+                  height="36"
+                  class="h-9 w-9 shrink-0 rounded-[7px] object-cover border border-border"
+                />
+                <video
+                  v-else-if="item.previewUrl && item.mime.startsWith('video/')"
+                  :src="item.previewUrl"
+                  width="36"
+                  height="36"
+                  muted
+                  playsinline
+                  preload="metadata"
+                  class="h-9 w-9 shrink-0 rounded-[7px] object-cover border border-border bg-black"
+                />
+                <span
+                  v-else
+                  class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[7px] border border-border bg-background text-muted-foreground"
+                >
+                  <HugeiconsIcon
+                    :icon="pendingFileIcon(item.mime)"
+                    :size="16"
+                    :stroke-width="1.75"
+                    aria-hidden="true"
+                  />
+                </span>
+                <div class="min-w-0 flex-1 flex flex-col gap-0.5">
+                  <span class="text-[0.8125rem] font-medium leading-tight text-foreground truncate">
+                    {{ item.file.name }}
+                  </span>
+                  <span class="text-[0.75rem] leading-tight text-muted-foreground tabular-nums">
+                    {{ sending ? "Uploading…" : formatFileSize(item.file.size) }}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  :aria-label="`Remove ${item.file.name}`"
+                  :disabled="sending"
+                  class="relative inline-flex h-7 w-7 md:h-6 md:w-6 shrink-0 items-center justify-center rounded-[7px] text-muted-foreground hover:bg-row-hover hover:text-foreground before:content-[''] before:absolute before:-inset-1.5 md:before:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                  @click="removePendingFile(item.id)"
+                >
+                  <HugeiconsIcon
+                    :icon="Cancel01Icon"
+                    :size="14"
+                    :stroke-width="1.75"
+                    aria-hidden="true"
+                  />
+                </button>
+              </div>
             </div>
           </Transition>
 
           <input
             ref="fileInputRef"
             type="file"
+            multiple
             accept="image/*,video/*,audio/*,*/*"
             class="sr-only"
             tabindex="-1"
@@ -3162,13 +3311,13 @@ watch(
             {{
               editTarget
                 ? "Edit message"
-                : pendingFile
+                : pendingFiles.length > 0
                   ? "Add an optional caption"
                   : `Message ${roomTitle}`
             }}
           </label>
           <div
-            v-if="composerAccountLabel"
+            v-if="showAccountBadge && composerAccountLabel"
             class="mb-1.5 flex items-center gap-1.5 px-1"
           >
             <span
@@ -3280,11 +3429,11 @@ watch(
               :placeholder="
                 editTarget
                   ? 'Edit message'
-                  : pendingFile
+                  : pendingFiles.length > 0
                     ? 'Add a caption (optional)'
                     : 'Message'
               "
-              :disabled="sending && pendingFile !== null"
+              :disabled="sending && pendingFiles.length > 0"
               class="flex-1 min-w-0 min-h-[36px] md:min-h-[32px] max-h-[120px] resize-none bg-transparent py-[7px] md:py-[6px] text-[0.9375rem] md:text-[0.875rem] leading-[22px] md:leading-[20px] text-foreground placeholder:text-muted-foreground overflow-y-auto focus-visible:outline-none"
               :class="editTarget ? 'pl-2.5' : undefined"
               @input="resizeComposer(); handleComposerTyping(); updateMentionState()"
@@ -3320,7 +3469,7 @@ watch(
               :aria-label="
                 editTarget
                   ? 'Save edit'
-                  : pendingFile
+                  : pendingFiles.length > 0
                     ? 'Send attachment'
                     : 'Send message'
               "

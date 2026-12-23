@@ -6,6 +6,7 @@ import {
   sendNotification,
 } from "@tauri-apps/plugin-notification";
 import type { RoomSummary } from "@/lib/ipc";
+import { notificationPreview, notificationsEnabled } from "@/lib/prefs";
 
 const ROOM_COOLDOWN_MS = 5000;
 const SUMMARY_THRESHOLD = 3;
@@ -75,6 +76,7 @@ export async function startNotifications(
 export async function notifyNewMessages(
   rooms: RoomSummary[],
   selectedRoomId: string | null,
+  showAccountLabel = false,
 ): Promise<void> {
   const seen = previousUnread;
   previousUnread = new Map(rooms.map((r) => [r.room_id, r.unread_count]));
@@ -82,6 +84,9 @@ export async function notifyNewMessages(
     if (rooms.length === 0) {
       previousUnread = null;
     }
+    return;
+  }
+  if (!notificationsEnabled.value) {
     return;
   }
 
@@ -114,11 +119,13 @@ export async function notifyNewMessages(
       continue;
     }
     lastSentAt.set(room.room_id, now);
-    const text = room.last_preview?.trim() || "New message";
+    const text = notificationPreview.value
+      ? room.last_preview?.trim() || "New message"
+      : "New message";
     notify(
       room.name,
       truncate(
-        room.network === "whatsapp" && room.account_label
+        showAccountLabel && room.network === "whatsapp" && room.account_label
           ? `${room.account_label}: ${text}`
           : text,
       ),

@@ -308,6 +308,19 @@ func (e *Engine) Command(commandJSON string) error {
 			return err
 		}
 		e.batcher.markChat(cmd.ChatID)
+	case "set_wa_label":
+		if err := e.store.SetWAAccountLabel(cmd.Account, cmd.Label); err != nil {
+			return err
+		}
+		chats, _ := e.store.ListChats()
+		for _, c := range chats {
+			if c.Account == cmd.Account {
+				e.batcher.markChat(c.ID)
+			}
+		}
+		if e.wa != nil {
+			e.wa.emitStates()
+		}
 	case "load_history":
 		return e.dispatchAsync(cmd.ChatID, func(s NetworkSender) error {
 			return s.LoadHistory(cmd.ChatID, cmd.BeforeID)

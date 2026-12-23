@@ -32,10 +32,20 @@ import {
   cacheInfo,
   clearMediaCache as clearDiskMediaCache,
   exportDiagnostics,
+  revealInFinder,
   setAutostart as writeAutostart,
   type Folder,
   type SyncStateEvent,
 } from "@/lib/ipc";
+import {
+  notificationPreview,
+  notificationsEnabled,
+  setNotificationPreview,
+  setNotificationsEnabled,
+  setTimeFormat,
+  timeFormat,
+  type TimeFormatPreference,
+} from "@/lib/prefs";
 import type { ThemePreference } from "@/lib/theme";
 
 export type SettingsTab = "general" | "accounts" | "categories";
@@ -120,7 +130,13 @@ async function handleExportDiagnostics(): Promise<void> {
   exportingDiagnostics.value = true;
   try {
     const path = await exportDiagnostics();
-    showToast(`Saved ${path}`);
+    const base = path.split(/[/\\]/).pop() || path;
+    showToast(`Saved ${base}`, {
+      label: "Show in Finder",
+      onClick: () => {
+        void revealInFinder(path).catch(() => {});
+      },
+    });
   } catch {
     showToast("Could not export diagnostics");
   } finally {
@@ -173,10 +189,24 @@ async function confirmClearCache(): Promise<void> {
   }
 }
 
+const timeFormatOptions: ReadonlyArray<{
+  id: TimeFormatPreference;
+  label: string;
+}> = [
+  { id: "system", label: "System" },
+  { id: "12h", label: "12-hour" },
+  { id: "24h", label: "24-hour" },
+];
+
 const shortcuts: ReadonlyArray<{ keys: string; label: string }> = [
-  { keys: "Cmd / Ctrl + K", label: "Search messages across all chats" },
-  { keys: "Cmd / Ctrl + ,", label: "Open Settings" },
+  { keys: "Cmd / Ctrl + K", label: "Quick switcher & search all chats" },
+  { keys: "Cmd / Ctrl + F", label: "Search in current chat" },
+  { keys: "Cmd / Ctrl + Shift + U", label: "Jump to next unread chat" },
   { keys: "Alt + Up / Down", label: "Switch between visible chats" },
+  { keys: "Option + Click", label: "Peek a chat without switching" },
+  { keys: "Up Arrow", label: "Edit your last sent message" },
+  { keys: "Cmd / Ctrl + B / I / E", label: "Bold, italic, or inline code" },
+  { keys: "Cmd / Ctrl + ,", label: "Open Settings" },
   { keys: "Esc", label: "Close panel or cancel edit / reply" },
 ];
 
@@ -372,6 +402,101 @@ function confirmSignOut(): void {
                 />
                 <span>{{ opt.label }}</span>
               </button>
+            </div>
+          </section>
+
+          <section class="space-y-2.5">
+            <h4 class="text-[0.8125rem] font-semibold text-foreground">
+              Time format
+            </h4>
+            <div
+              role="radiogroup"
+              aria-label="Time format"
+              class="grid grid-cols-3 gap-1.5 rounded-[11px] bg-sidebar p-1 border border-border"
+            >
+              <button
+                v-for="opt in timeFormatOptions"
+                :key="opt.id"
+                type="button"
+                role="radio"
+                :aria-checked="timeFormat === opt.id"
+                class="inline-flex h-10 md:h-9 items-center justify-center rounded-[8px] text-[0.8125rem] transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+                :class="
+                  timeFormat === opt.id
+                    ? 'bg-background font-semibold text-foreground shadow-raised'
+                    : 'font-medium text-muted-foreground hover:text-foreground'
+                "
+                @click="setTimeFormat(opt.id)"
+              >
+                {{ opt.label }}
+              </button>
+            </div>
+          </section>
+
+          <section class="space-y-2.5">
+            <h4 class="text-[0.8125rem] font-semibold text-foreground">
+              Notifications
+            </h4>
+            <div class="rounded-[12px] border border-border bg-sidebar p-3.5 space-y-3">
+              <div class="flex items-start justify-between gap-4">
+                <div class="min-w-0 space-y-0.5">
+                  <p id="settings-notif-label" class="text-[0.8125rem] font-medium text-foreground">
+                    Desktop notifications
+                  </p>
+                  <p class="text-[0.75rem] leading-[1.45] text-muted-foreground">
+                    Show alerts for new messages in unmuted chats.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-labelledby="settings-notif-label"
+                  :aria-checked="notificationsEnabled"
+                  class="mt-0.5 inline-flex h-6 w-11 shrink-0 items-center rounded-full border p-0.5 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                  :class="
+                    notificationsEnabled
+                      ? 'border-primary bg-primary'
+                      : 'border-border bg-muted'
+                  "
+                  @click="setNotificationsEnabled(!notificationsEnabled)"
+                >
+                  <span
+                    class="h-4 w-4 rounded-full bg-background shadow-raised transition-transform duration-150"
+                    :class="notificationsEnabled ? 'translate-x-[22px]' : 'translate-x-0'"
+                    aria-hidden="true"
+                  />
+                </button>
+              </div>
+              <div class="flex items-start justify-between gap-4 border-t border-border pt-3">
+                <div class="min-w-0 space-y-0.5">
+                  <p id="settings-preview-label" class="text-[0.8125rem] font-medium text-foreground">
+                    Show message preview
+                  </p>
+                  <p class="text-[0.75rem] leading-[1.45] text-muted-foreground">
+                    Include message text inside desktop notifications.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-labelledby="settings-preview-label"
+                  :aria-checked="notificationPreview"
+                  :disabled="!notificationsEnabled"
+                  class="mt-0.5 inline-flex h-6 w-11 shrink-0 items-center rounded-full border p-0.5 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-60"
+                  :class="
+                    notificationPreview
+                      ? 'border-primary bg-primary'
+                      : 'border-border bg-muted'
+                  "
+                  @click="setNotificationPreview(!notificationPreview)"
+                >
+                  <span
+                    class="h-4 w-4 rounded-full bg-background shadow-raised transition-transform duration-150"
+                    :class="notificationPreview ? 'translate-x-[22px]' : 'translate-x-0'"
+                    aria-hidden="true"
+                  />
+                </button>
+              </div>
             </div>
           </section>
 
@@ -596,7 +721,7 @@ function confirmSignOut(): void {
                 <span class="text-muted-foreground">Version</span>
                 <div class="flex items-center gap-2">
                   <span class="font-medium tabular-nums text-foreground">
-                    {{ appVersion || "0.1.0-alpha.1" }}
+                    {{ appVersion || "Dev" }}
                   </span>
                   <span class="inline-flex items-center rounded-full border border-border bg-background px-2 py-0.5 text-[0.6875rem] font-semibold text-muted-foreground">
                     Alpha

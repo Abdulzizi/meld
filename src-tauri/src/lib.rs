@@ -20,6 +20,32 @@ fn show_main_window(app: &tauri::AppHandle) {
     }
 }
 
+pub fn update_unread_badge(app: &tauri::AppHandle, rooms: &[dto::RoomSummary]) {
+    let total: u64 = rooms
+        .iter()
+        .filter(|r| !r.is_muted && !r.is_archived)
+        .map(|r| r.unread_count)
+        .sum();
+    if let Some(window) = app.get_webview_window("main") {
+        let count = (total > 0).then_some(total.min(i64::MAX as u64) as i64);
+        let _ = window.set_badge_count(count);
+    }
+    if let Some(tray) = app.tray_by_id("main-tray") {
+        let title = if total > 0 {
+            Some(total.to_string())
+        } else {
+            None::<String>
+        };
+        let _ = tray.set_title(title);
+        let tooltip = if total > 0 {
+            format!("Meld: {total} unread")
+        } else {
+            "Meld".to_owned()
+        };
+        let _ = tray.set_tooltip(Some(tooltip));
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -49,7 +75,7 @@ pub fn run() {
             let show = MenuItemBuilder::with_id("show", "Show Meld").build(app)?;
             let quit = MenuItemBuilder::with_id("quit", "Quit Meld").build(app)?;
             let menu = MenuBuilder::new(app).item(&show).item(&quit).build()?;
-            TrayIconBuilder::new()
+            TrayIconBuilder::with_id("main-tray")
                 .icon(icon)
                 .menu(&menu)
                 .show_menu_on_left_click(false)
@@ -88,6 +114,8 @@ pub fn run() {
             commands::edit_message,
             commands::delete_message,
             commands::fetch_media,
+            commands::save_media,
+            commands::reveal_in_finder,
             commands::cache_info,
             commands::clear_media_cache,
             commands::send_media,
@@ -106,6 +134,7 @@ pub fn run() {
             commands::save_folders,
             engine::command_async,
             commands::engine_accounts,
+            commands::set_wa_account_label,
             commands::startup_error,
             commands::export_diagnostics,
             commands::autostart_enabled,

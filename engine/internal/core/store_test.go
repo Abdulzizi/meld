@@ -1245,3 +1245,103 @@ func TestStoreLocalChatFlagsSurviveSync(t *testing.T) {
 		t.Fatalf("unexpected chat state after sync: %+v", got)
 	}
 }
+
+func TestSearchMessagesPageAndSetWAAccountLabel(t *testing.T) {
+	st, err := OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+
+	slug, err := st.ReserveWAAccount()
+	if err != nil || slug != "wa1" {
+		t.Fatalf("reserve wa account: %q err=%v", slug, err)
+	}
+	if err := st.SetWAAccountJID(slug, "111@s.whatsapp.net", "Alice"); err != nil {
+		t.Fatalf("set wa jid: %v", err)
+	}
+	if err := st.SetWAAccountLabel("wa1", "  Personal Phone  "); err != nil {
+		t.Fatalf("set label: %v", err)
+	}
+	label, err := st.WAAccountLabel("wa1")
+	if err != nil || label != "Personal Phone" {
+		t.Fatalf("expected trimmed label, got %q err=%v", label, err)
+	}
+	longLabel := strings.Repeat("x", 60)
+	if err := st.SetWAAccountLabel("wa1", longLabel); err != nil {
+		t.Fatalf("set long label: %v", err)
+	}
+	label, err = st.WAAccountLabel("wa1")
+	if err != nil || len([]rune(label)) != 40 {
+		t.Fatalf("expected 40 rune label, got %d err=%v", len([]rune(label)), err)
+	}
+	if err := st.SetWAAccountLabel("wa99", "Nope"); err == nil {
+		t.Fatalf("expected error for missing account")
+	}
+	if err := st.SetWAAccountLabel("wa1", "Main"); err != nil {
+		t.Fatalf("reset label: %v", err)
+	}
+
+	chatA := "wa:wa1:100@s.whatsapp.net"
+	chatB := "wa:wa1:200@s.whatsapp.net"
+	for i := 1; i <= 3; i++ {
+		if _, err := st.UpsertMessage(StoredMessage{
+			Message: Message{
+				ID:     fmt.Sprintf("a%d", i),
+				ChatID: chatA,
+				TS:     int64(i * 100),
+				Kind:   "text",
+				Text:   fmt.Sprintf("needle alpha %d", i),
+			},
+		}, false, false); err != nil {
+			t.Fatalf("upsert A%d: %v", i, err)
+		}
+	}
+	if _, err := st.UpsertMessage(StoredMessage{
+		Message: Message{
+			ID:     "b1",
+			ChatID: chatB,
+			TS:     500,
+			Kind:   "file",
+			Text:   "",
+			Media:  &MediaInfo{Filename: "quarterly_needle_report.pdf", Mime: "application/pdf"},
+		},
+	}, false, false); err != nil {
+		t.Fatalf("upsert B1: %v", err)
+	}
+
+	page1, err := st.SearchMessagesPage("needle", "", "", 2, 0)
+	if err != nil {
+		t.Fatalf("page1: %v", err)
+	}
+	if len(page1) != 2 || page1[0].Message.ID != "b1" || page1[1].Message.ID != "a3" {
+		t.Fatalf("unexpected page1: %+v", page1)
+	}
+	if page1[0].Account != "wa1" || page1[0].AccountLabel != "Main" {
+		t.Fatalf("unexpected account metadata: %+v", page1[0])
+	}
+
+	page2, err := st.SearchMessagesPage("needle", "", "", 2, 2)
+	if err != nil {
+		t.Fatalf("page2: %v", err)
+	}
+	if len(page2) != 2 || page2[0].Message.ID != "a2" || page2[1].Message.ID != "a1" {
+		t.Fatalf("unexpected page2: %+v", page2)
+	}
+
+	scoped, err := st.SearchMessagesPage("needle", "", chatA, 10, 0)
+	if err != nil {
+		t.Fatalf("scoped: %v", err)
+	}
+	if len(scoped) != 3 {
+		t.Fatalf("expected 3 scoped hits, got %d", len(scoped))
+	}
+
+	byFile, err := st.SearchMessagesPage("quarterly", "", "", 10, 0)
+	if err != nil {
+		t.Fatalf("filename search: %v", err)
+	}
+	if len(byFile) != 1 || byFile[0].Message.ID != "b1" {
+		t.Fatalf("expected b1 from filename search, got %+v", byFile)
+	}
+}

@@ -13,15 +13,18 @@ import { HugeiconsIcon } from "@hugeicons/vue";
 import ArrowLeft01Icon from "@hugeicons/core-free-icons/ArrowLeft01Icon";
 import ArrowRight01Icon from "@hugeicons/core-free-icons/ArrowRight01Icon";
 import Cancel01Icon from "@hugeicons/core-free-icons/Cancel01Icon";
+import Copy01Icon from "@hugeicons/core-free-icons/Copy01Icon";
 import Download01Icon from "@hugeicons/core-free-icons/Download01Icon";
 import RefreshIcon from "@hugeicons/core-free-icons/RefreshIcon";
 import type { TimelineItem } from "@/lib/ipc";
 import {
+  copyImageToClipboard,
   downloadMediaFile,
   formatFileSize,
   loadMediaUrl,
   mediaTooLargeBytes,
 } from "@/lib/media";
+import { showToast } from "@/lib/toast";
 
 const GENERIC_IMAGE_NAME = /^(image|photo|img|picture|media)\.[a-z0-9]{2,5}$/i;
 
@@ -50,6 +53,7 @@ const fullUrl = ref<string | null>(null);
 const loading = ref(false);
 const error = ref<string | null>(null);
 const downloading = ref(false);
+const copying = ref(false);
 const zoomed = ref(false);
 
 let loadToken = 0;
@@ -180,6 +184,22 @@ async function handleDownload(): Promise<void> {
   }
 }
 
+async function handleCopyImage(): Promise<void> {
+  const media = props.item?.media;
+  if (!media?.source || copying.value) {
+    return;
+  }
+  copying.value = true;
+  try {
+    await copyImageToClipboard(media.source, media.mime);
+    showToast("Image copied");
+  } catch (err) {
+    error.value = mediaErrorMessage(err, "Could not copy image.");
+  } finally {
+    copying.value = false;
+  }
+}
+
 watch(
   () => props.item?.event_id,
   () => {
@@ -230,6 +250,21 @@ watch(
           <span v-else />
 
           <div class="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              :disabled="copying || !item?.media?.source"
+              aria-label="Copy image"
+              title="Copy image"
+              class="inline-flex h-11 w-11 md:h-9 md:w-9 items-center justify-center rounded-full bg-white/14 text-white transition-[color,background-color,opacity,transform] duration-150 motion-safe:active:scale-95 hover:bg-white/24 active:bg-white/30 disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+              @click="handleCopyImage"
+            >
+              <HugeiconsIcon
+                :icon="Copy01Icon"
+                :size="18"
+                :stroke-width="1.75"
+                aria-hidden="true"
+              />
+            </button>
             <button
               type="button"
               :disabled="downloading || !item?.media?.source"
