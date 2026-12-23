@@ -65,9 +65,13 @@ jobs:
           prerelease: true
           args: --target aarch64-apple-darwin
           releaseBody: |
-            Early alpha release of Meld for macOS (Apple Silicon).
+            Early alpha release of Meld for macOS 13+ (Apple Silicon).
 
-            **No API or server setup:** official builds include the Telegram API credentials, so you only scan the WhatsApp QR code and sign in to Telegram with your phone number.
+            **No API or server setup:** official builds include the Telegram API credentials, so you only scan QR or sign in with your phone number.
+
+            **Schema upgrade & data-path notes**
+            - First launch upgrades `meld.db` to `user_version = 1` and saves a backup under `engine/backups/`. Older builds cannot open the upgraded database.
+            - Pre-alpha dev builds migrate data once from `org.meld.android` to `org.meld.app`.
 
             **Warning: Alpha & Account Risk**
             - This build is fragile: expect bugs, missing features, and breaking changes. Local data and sessions may need to be reset between alpha releases.
@@ -77,3 +81,21 @@ jobs:
             This release is ad-hoc signed without a paid Apple Developer ID certificate. After dragging `Meld.app` into `/Applications`, open it using one of:
             - Right-click `Meld.app` -> **Open** -> **Open** (or **System Settings -> Privacy & Security -> Open Anyway**).
             - Or run in Terminal: `xattr -cr /Applications/Meld.app`
+
+      - name: Generate and upload SHA-256 checksums
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          TAG="v${VERSION}"
+          BUNDLE_DIR="src-tauri/target/aarch64-apple-darwin/release/bundle"
+          ARTIFACTS=()
+          for f in "$BUNDLE_DIR"/dmg/*.dmg "$BUNDLE_DIR"/macos/*.app.tar.gz; do
+            [ -f "$f" ] && ARTIFACTS+=("$f")
+          done
+          if [ "${#ARTIFACTS[@]}" -eq 0 ]; then
+            echo "No release artifacts found for checksum generation." >&2
+            exit 1
+          fi
+          shasum -a 256 "${ARTIFACTS[@]}" > SHA256SUMS.txt
+          gh release upload "$TAG" SHA256SUMS.txt --clobber

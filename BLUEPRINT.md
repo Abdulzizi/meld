@@ -24,7 +24,7 @@ Free, 0 USD-budget personal unified chat app for macOS (`WhatsApp` + `Telegram` 
 | **Phase 1 Networks** | WhatsApp and Telegram (direct on-device clients in a merged feed). Discord is on hold (no engine support in Phase 1) |
 | **Noisy Channels** | DMs and groups auto-synced; Telegram broadcast channels skipped in Phase 1 (per-channel opt-in deferred, see `docs/ROADMAP.md` F2); per-chat mute and hide/archive controls |
 | **UI Direction** | Minimal native-feeling 2-pane chat (Telegram / Apple Messages feel) |
-| **Chat Parity (Phase 1)** | Text, quote-replies, mentions with member suggestions, images/video/files, voice notes, reactions, edit/delete, read receipts, typing. Slide-over threads are shelled but not wired to thread data yet (`docs/ROADMAP.md` F1) |
+| **Chat Parity (Phase 1)** | Text, rich text formatting, quote-replies, mentions with member suggestions, images/video/files (multi-file uploads up to 64 MB), voice notes, reactions, edit/delete, read receipts, typing. Thread data is not implemented yet (`docs/ROADMAP.md` F1) |
 | **Deferred (Phase 2)** | Multi-account per network (WhatsApp done under the 2026-12-14 override, [plan](./docs/plans/done/multi-account-whatsapp.md)), calls, sticker packs, polls, WA Status, local app-lock / DB encryption |
 | **Power Tools (Phase 1)** | Local SQLite FTS5 universal search + network/unread filter pills + custom categories/folders |
 | **Power Tools (Phase 2)** | Incognito read, snooze/archive/send-later, merged contacts, local/free AI summaries & voice transcription, Obsidian/task capture |
@@ -58,8 +58,8 @@ Free, 0 USD-budget personal unified chat app for macOS (`WhatsApp` + `Telegram` 
 
 - [x] **On-device engine & macOS app (Batch 7: E0-E4):** Embedded Go engine (`whatsmeow` + `gotd/td` + SQLite), Rust FFI + local state mapper, direct WhatsApp QR + Telegram QR or phone/code/2FA onboarding, 2-pane UI with virtualized timeline, replies, reactions, edits/deletes, media, voice notes, FTS5 search, categories, and session restore.
   - *Verify:* Link WhatsApp and Telegram from a fresh install on macOS and confirm merged chat list, history, round-trip messaging, search, and restart recovery.
-- [ ] **Remaining Phase 1 parity:** Slide-over thread data (`F1`), Telegram broadcast-channel opt-in or removal of the Channels tab (`F2`), and search pagination (`F3`). Tracked in `docs/ROADMAP.md`.
-- [ ] **macOS alpha release (Batch 7: R1):** Automated `.github/workflows/release.yml` building an ad-hoc signed Apple Silicon `.dmg` prerelease on tag push (`v*`) or manual dispatch, with clear alpha, Gatekeeper, and unofficial-client warnings in the app and README. Workflow committed; no tagged release published yet.
+- [ ] **Remaining Phase 1 parity:** Slide-over thread data (`F1`) and Telegram broadcast-channel opt-in (`F2`). Tracked in `docs/ROADMAP.md`.
+- [x] **macOS alpha release (Batch 7: R1):** Automated `.github/workflows/release.yml` building an ad-hoc signed Apple Silicon `.dmg` prerelease on tag push (`v*`) or manual dispatch, with clear alpha, Gatekeeper, and unofficial-client warnings in the app and README. `v0.1.0-alpha.1` through `v0.1.0-alpha.3` tagged.
 - [ ] **Android app (post-alpha):** Add an Android foreground service so the embedded Go engine can maintain WhatsApp/Telegram connections reliably in the background, then re-enable Android builds.
 
 ## Phase 2: Optional Personal Power Tools

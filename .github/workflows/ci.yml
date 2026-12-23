@@ -24,9 +24,34 @@ jobs:
         working-directory: engine
         run: go test ./...
 
+      - name: Vet
+        working-directory: engine
+        run: go vet ./...
+
       - name: Check Go formatting
         working-directory: engine
         run: test -z "$(gofmt -l .)"
+
+  hygiene:
+    name: Version and secret hygiene
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Verify matching versions
+        run: |
+          PKG=$(node -p "require('./package.json').version")
+          TAURI=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          CARGO=$(awk -F'"' '/^version = / { print $2; exit }' src-tauri/Cargo.toml)
+          if [ "$PKG" != "$TAURI" ] || [ "$PKG" != "$CARGO" ]; then
+            echo "Version mismatch: package.json=$PKG tauri.conf.json=$TAURI Cargo.toml=$CARGO" >&2
+            exit 1
+          fi
+      - name: Scan tracked files for secrets and personal paths
+        run: |
+          if git grep -nEI '/Users/|MELD_TG_API_HASH[":= ]+[A-Za-z0-9]{16,}|MELD_TG_API_ID[":= ]+[0-9]{4,}|ghp_|gho_|github_pat_|AKIA|-----BEGIN' -- ':!.github/workflows/ci.yml' ':!AGENTS.md' ':!CONTRIBUTING.md' ':!README.md'; then
+            echo "Secret or personal path detected in tracked files." >&2
+            exit 1
+          fi
 
   app:
     name: Rust and Vue checks
@@ -55,12 +80,23 @@ jobs:
       - uses: dtolnay/rust-toolchain@v1
         with:
           toolchain: stable
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
 
       - name: Rust typecheck and C archive link
         run: cargo check --manifest-path src-tauri/Cargo.toml
+
+      - name: Rust clippy
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml
 
       - name: Rust tests
         run: cargo test --manifest-path src-tauri/Cargo.toml
 
       - name: TypeScript and Vue typecheck
         run: pnpm exec vue-tsc --noEmit
+
+      - name: Frontend build
+        run: pnpm build

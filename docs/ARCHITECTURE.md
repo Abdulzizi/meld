@@ -108,7 +108,7 @@ All persistent state lives inside Tauri's `app_data_dir()` (on macOS: `~/Library
 
 | Path (relative to `app_data_dir`) | Owner | Contents |
 | :--- | :--- | :--- |
-| `engine/meld.db` | Go engine (`modernc.org/sqlite`) | Chats, messages, reactions, read markers, WhatsApp accounts (`wa_accounts`), Telegram peers/access hashes, Telegram update state, SQLite FTS5 index (WAL mode) |
+| `engine/meld.db` | Go engine (`modernc.org/sqlite`) | Chats, messages, reactions, read markers, local pin/mute/archive overrides (`local_flags`), WhatsApp accounts (`wa_accounts`), Telegram peers/access hashes, Telegram update state, SQLite FTS5 index (WAL mode) |
 | `engine/whatsapp.db` | Go engine (`whatsmeow` sqlstore) | One linked-device session per WhatsApp number: keys, Signal sessions, contact/store state |
 | `engine/telegram.session` | Go engine (`gotd/td`) | Serialized Telegram MTProto auth key and session state |
 | `engine/media/` | Go engine (`downloadFlight`) | On-demand downloaded attachments and thumbnails (keyed by content hash) |
@@ -121,12 +121,14 @@ All persistent state lives inside Tauri's `app_data_dir()` (on macOS: `~/Library
 - **Stable IDs:**
   - WhatsApp chats: `wa:<account>:<jid>`, where `<account>` is the local slug (`wa1`, `wa2`, …) and the JID is `@s.whatsapp.net`, `@g.us`, or `@lid`, preferring phone-number JIDs when known.
   - Telegram chats: `tg:user:<id>`, `tg:chat:<id>`, `tg:channel:<id>`. Access hashes stay inside `meld.db`, never in IPC IDs.
-- **WhatsApp accounts:** one `sqlstore.Container` holds every paired device and the engine runs one client per device. `wa_accounts` maps slug → JID/label/push name; `accounts` is keyed by `(network, account)` with Telegram on `''`. A chat command is routed by the slug in its id, so send, react, edit, delete, media, members, and typing use that room's number. Logout keeps the account row and history, so a re-link resumes the same rooms. The UI shows the account label on every room and in the composer.
+- **WhatsApp accounts:** one `sqlstore.Container` holds every paired device and the engine runs one client per device. `wa_accounts` maps slug -> JID/label/push name; `accounts` is keyed by `(network, account)` with Telegram on `''`. A chat command is routed by the slug in its id, so send, react, edit, delete, media, members, and typing use that room's number. Unlinking WhatsApp or Telegram purges that account's local chats, messages, and cached media from disk and clears matching session state. Custom labels are editable via `set_wa_label` (`set_wa_account_label` in the engine) and shown on every room and in the composer.
+- **Local chat flags:** pin, mute, and archive overrides are stored in SQLite `local_flags` so user choices survive restarts and incoming syncs without writing upstream MTProto state.
+- **Dock & tray unread badge:** total unread count drives the macOS Dock icon badge and menu-bar tray indicator.
 - **Channel noise control:**
   - WhatsApp status broadcasts and newsletters are skipped.
   - Telegram broadcast channels are always skipped in Phase 1. Real per-channel opt-in is tracked as `F2` in the roadmap.
 - **Voice notes:** Recorded natively via `tauri-plugin-audio-recorder` (WAV on macOS), transcoded in Rust (`voice.rs`, `ogg`, `rusty-opus`, `symphonia`) to OGG/Opus before handing to the engine's `send_media` with `voice: true`.
-- **On-demand media:** Media and avatars are fetched lazily when `fetch_media` is called, deduplicated per key in Go, and cached under `engine/media/` and `engine/avatars/`. Photo bubbles build a 1280 px preview from the full media in the webview (`src/lib/media.ts`) and fall back to the network thumbnail when the original cannot be fetched. The cache is capped at 2 GiB by message age (`MELD_MEDIA_CACHE_MB` overrides it), pruned at engine start and every 24 hours; `fetch_media` refuses a full file above 64 MiB with `media_too_large: <bytes>` while thumbnails still load.
+- **On-demand media:** Media and avatars are fetched lazily when `fetch_media` is called, deduplicated per key in Go, and cached under `engine/media/` and `engine/avatars/`. Photo bubbles build a 1280 px preview from the full media in the webview (`src/lib/media.ts`) and fall back to the network thumbnail when the original cannot be fetched. The cache is capped at 2 GiB by message age (`MELD_MEDIA_CACHE_MB` overrides it), pruned at engine start and every 24 hours; uploads and full-file `fetch_media` downloads are capped at 64 MiB (`media_too_large: <bytes>` while thumbnails still load). Saved files are written natively via `save_media` and revealed with `reveal_in_finder`.
 
 ## Rust ↔ Vue IPC
 
@@ -147,6 +149,8 @@ peek_room(room_id, limit?) -> TimelineItem[]   // read-only snapshot; never call
 paginate_back(room_id) -> boolean
 send_text(room_id, body, reply_to?, mentions?)
 fetch_media(source, mode?, width?, height?, crop?) -> bytes
+save_media(source, suggested_name?) -> string
+reveal_in_finder(path)
 startup_error() -> StartupFailure | null     // { message, data_dir }
 export_diagnostics() -> string                // file path written to Downloads
 cache_info() -> CacheInfo                     // { media_bytes, avatar_bytes, files }
@@ -166,10 +170,11 @@ cancel_send(room_id, local_echo_id) -> boolean
 set_room_pinned(room_id, pinned)
 set_room_archived(room_id, archived)
 set_room_muted(room_id, muted)
-search_messages(query, network?, next_batch?) -> SearchResponse
+search_messages(query, network?, next_batch?, chat_id?) -> SearchResponse
 get_folders() -> Folder[]
 save_folders(folders)
 engine_accounts() -> EngineAccount[]          // { network, account, state, id, name, label }
+set_wa_label(account, label)
 command_async(command)                      // fire-and-forget engine command
 ```
 
@@ -178,18 +183,16 @@ Events (Rust → Vue, `listen`):
 ```text
 rooms_updated     RoomSummary[]              // each room carries account + account_label
 timeline_items    { room_id, items: TimelineItem[] }
-sync_state        { state: "running" | "offline" | "error", detail? }
+sync_state        { state: "running" | "degraded" | "offline" | "error", detail? }
 typing_update     { room_id, users: TypingUser[] }
 engine_event      { type: "wa_qr" | "tg_qr" | "wa_state" | "tg_state" | "message" | "error", ... }
                   // WhatsApp events carry the account slug; two pairings can show two QRs
 ```
 
-## Known gaps (verified 2026-12-14)
+## Known gaps (verified 2026-12-23)
 
-- **Multi-account WhatsApp:** implemented end to end, but only exercised with one number so far; the two-number run and the alpha-DB copy check are still manual steps in the plan.
 - **Threads:** not implemented; no thread commands, events, or UI exist (`F1`).
 - **Telegram channels:** broadcast channels are always skipped; there is no opt-in command or UI (`F2`).
-- **Search pagination:** `search_messages` ignores `next_batch` and returns up to 50 hits (`F3`).
 - **Media resizing:** `fetch_media` accepts `width`/`height`/`crop` but the engine ignores them; the UI downscales photo previews client-side.
 
 ## Security boundaries

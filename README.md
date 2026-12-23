@@ -5,6 +5,8 @@
 # Meld
 
 <p>
+  <img alt="Latest Release" src="https://img.shields.io/github/v/release/Abdulzizi/meld?include_prereleases" />
+  <img alt="Downloads" src="https://img.shields.io/github/downloads/Abdulzizi/meld/total" />
   <img alt="Platform: macOS Apple Silicon" src="https://img.shields.io/badge/platform-macOS%20Apple%20Silicon-1C1C1E?logo=apple&logoColor=white" />
   <img alt="Status: early alpha" src="https://img.shields.io/badge/status-early%20alpha-D97706" />
   <img alt="CI" src="https://github.com/Abdulzizi/meld/actions/workflows/ci.yml/badge.svg" />
@@ -25,18 +27,41 @@ Unlike webview wrappers, Meld talks to both networks directly through an embedde
 
 | Feature | What it does |
 | :--- | :--- |
-| One inbox | WhatsApp and Telegram chats merged in a single two-pane window, with network badges and filter pills. |
-| Chat parity | Text, quote-replies, mentions with `@` member suggestions, reactions, edits, deletes, images, video, files, voice notes, read receipts, and typing indicators. |
-| Local search | SQLite FTS5 across every message on both networks. |
+| One inbox | WhatsApp and Telegram chats merged in a single two-pane window, with network badges, filter pills, and custom local folders. |
+| Multi-account WhatsApp | Link multiple WhatsApp numbers with custom labels, per-account routing, and sidebar filtering. |
+| Chat parity & rich text | Rich text formatting, quote-replies, mentions with `@` member suggestions, reactions, edits, deletes, voice notes, read receipts, and typing indicators. |
+| Multi-file attachments & downloads | Attach multiple files (up to 64 MB), lazy on-demand media cache (2 GiB cap), native save to Downloads, and reveal in Finder. |
+| Quiet Chat Peek | Option+click any chat to read recent messages without sending read receipts. |
+| Search & navigation | Quick Switcher (`Cmd+K`), in-chat search (`Cmd+F`), and paginated SQLite FTS5 universal search across both networks. |
+| Menu-bar lifecycle | Close-to-tray menu-bar app, optional launch at login, and Dock/tray unread badges. |
+| Offline resilience | Local send queue with exponential retry backoff and stable network IDs. |
 | On-device by design | Messages, sessions, and media live in your app data directory. Nothing is sent to a Meld server. |
-| Custom categories | Local folders, pin/mute/archive, and unread filters. |
-| Native macOS feel | Apple Messages-style layout, with light and dark themes that follow the system. |
+| Diagnostics export | Redacted local diagnostics export under **Settings -> General -> Export diagnostics** for bug reports. |
+
+## Why Meld?
+
+| | Meld | Beeper | Ferdium / Rambox | Browser wrappers |
+| :--- | :--- | :--- | :--- | :--- |
+| Merged inbox | Yes | Yes | No (separate tabs) | No (separate tabs) |
+| Server / cloud relay | None (on-device) | Cloud relay | Local webviews | Browser tabs |
+| Cost | Free, MIT | Free tier / paid plans | Free / paid tiers | Free |
+| Memory footprint | Tauri + Go native core | Electron / cloud | High (multiple Electron tabs) | Browser tab overhead |
+| Offline search | Local SQLite FTS5 | Server/client sync | Per-tab web search | Per-tab web search |
+
+## Keyboard Shortcuts
+
+| Shortcut | Action |
+| :--- | :--- |
+| `Cmd+K` | Open Quick Switcher |
+| `Cmd+F` | Search inside the active chat |
+| `Option+Click` | Quiet Chat Peek (read without sending read receipts) |
+| `Escape` | Close active modal, lightbox, or peek card |
 
 Android is planned after the macOS alpha and needs a foreground service for background receive; see [docs/ROADMAP.md](./docs/ROADMAP.md).
 
-## Install (macOS, Apple Silicon)
+## Install (macOS 13+, Apple Silicon)
 
-1. Download the latest `.dmg` from [Releases](https://github.com/Abdulzizi/meld/releases). If no release is listed yet, [build from source](#build-from-source).
+1. Download the latest `.dmg` from [Releases](https://github.com/Abdulzizi/meld/releases) (verify against `SHA256SUMS.txt` if desired).
 2. Open the `.dmg` and drag **Meld.app** into **Applications**.
 3. **Bypass Gatekeeper (required for ad-hoc signed builds).** Meld is distributed without a paid Apple Developer ID certificate, so macOS warns on first launch:
    - Finder: right-click `Meld.app` → **Open** → **Open**. If macOS still blocks it, use **System Settings → Privacy & Security → Open Anyway**.
@@ -87,8 +112,8 @@ pnpm exec vue-tsc --noEmit
 | “Meld is damaged and can’t be opened” | Ad-hoc signing triggers Gatekeeper: right-click → **Open**, or run `xattr -cr /Applications/Meld.app` |
 | Telegram says API credentials are required | You are running a local build without `MELD_TG_API_ID` / `MELD_TG_API_HASH`; export them and rebuild (`touch src-tauri/src/engine.rs && pnpm tauri dev`), or install an official release |
 | Telegram linking fails after a rebuild | Confirm the variables are in the same shell (`echo "$MELD_TG_API_ID"`) and force a recompile as above |
-| No release is available | Releases are cut from `v*` tags; build from source until one is published |
 | Vite says another dev process holds port 1420 | Stop the old `pnpm tauri dev` session, or find the owner with `lsof -nP -iTCP:1420 -sTCP:LISTEN` |
+| Reporting a crash or sync glitch | Use **Settings -> General -> Export diagnostics** to generate a redacted report and attach it to a bug report |
 
 ## Privacy and security
 
@@ -107,11 +132,14 @@ pnpm exec vue-tsc --noEmit
 - [docs/RESEARCH.md](./docs/RESEARCH.md): pinned versions and platform notes.
 - [docs/RELEASING.md](./docs/RELEASING.md): how maintainers cut a plug-and-play release.
 - [DESIGN.md](./DESIGN.md): visual system and interaction spec (hero source: [design/meld-hero.figcraft](./design/meld-hero.figcraft)).
+- [CHANGELOG.md](./CHANGELOG.md): release history and upgrade notes.
+- [CONTRIBUTING.md](./CONTRIBUTING.md): dev setup, verification, and PR guidelines.
+- [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md): community standards.
 - [AGENTS.md](./AGENTS.md): coding-agent guide and repo rules.
 
 ## Contributing
 
-Issues and pull requests are welcome. Keep changes small and on scope, run the checks above, and never commit credentials, `.env` files, or local engine data. Commits follow Conventional Commits with no AI attribution; see [AGENTS.md](./AGENTS.md).
+Issues and pull requests are welcome. See [CONTRIBUTING.md](./CONTRIBUTING.md) for setup, checks, and commit rules, and [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md) for community expectations. Commits follow Conventional Commits with no AI attribution.
 
 ## License
 
