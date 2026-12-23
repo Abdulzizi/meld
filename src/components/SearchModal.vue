@@ -51,6 +51,7 @@ const searched = ref(false);
 const error = ref<string | null>(null);
 const activeIndex = ref(0);
 const inputRef = ref<HTMLInputElement | null>(null);
+const resultsEl = ref<HTMLElement | null>(null);
 
 let debounceTimer: number | null = null;
 let searchToken = 0;
@@ -82,22 +83,20 @@ const matchingRooms = computed<RoomSummary[]>(() => {
   if (props.scopedRoom || !props.rooms) {
     return [];
   }
-  const active = props.rooms.filter((r) => !r.is_archived);
-  const netFiltered =
+  const byNetwork =
     networkFilter.value === "all"
-      ? active
-      : active.filter((r) => r.network === networkFilter.value);
+      ? props.rooms
+      : props.rooms.filter((r) => r.network === networkFilter.value);
   const q = query.value.trim().toLowerCase();
   if (!q) {
-    return netFiltered.slice(0, 6);
+    return byNetwork.filter((r) => !r.is_archived).slice(0, 6);
   }
-  return netFiltered
-    .filter(
-      (r) =>
-        r.name.toLowerCase().includes(q) ||
-        (r.account_label?.toLowerCase().includes(q) ?? false),
-    )
-    .slice(0, 8);
+  const matches = (r: RoomSummary) =>
+    r.name.toLowerCase().includes(q) ||
+    (r.account_label?.toLowerCase().includes(q) ?? false);
+  const activeMatches = byNetwork.filter((r) => !r.is_archived && matches(r));
+  const archivedMatches = byNetwork.filter((r) => r.is_archived && matches(r));
+  return [...activeMatches, ...archivedMatches].slice(0, 8);
 });
 
 const navCount = computed(() => matchingRooms.value.length + hits.value.length);
@@ -270,9 +269,7 @@ watch(
   ([isOpen], prev) => {
     if (isOpen) {
       if (!prev || !prev[0]) {
-        if (props.initialQuery && props.initialQuery.trim().length > 0) {
-          query.value = props.initialQuery.trim();
-        }
+        query.value = props.initialQuery?.trim() ?? "";
         activeIndex.value = 0;
       }
       if (query.value.trim().length > 0) {
@@ -291,6 +288,14 @@ watch(
     }
   },
 );
+
+watch(activeIndex, () => {
+  void nextTick(() =>
+    resultsEl.value
+      ?.querySelector<HTMLElement>(`[data-search-idx="${activeIndex.value}"]`)
+      ?.scrollIntoView({ block: "nearest" }),
+  );
+});
 
 onUnmounted(() => {
   clearDebounce();
@@ -413,15 +418,16 @@ onUnmounted(() => {
         <span class="min-w-0 [overflow-wrap:anywhere]">{{ error }}</span>
       </div>
 
-      <div class="max-h-[380px] min-h-[160px] overflow-y-auto pr-0.5">
+      <div ref="resultsEl" class="max-h-[380px] min-h-[160px] overflow-y-auto pr-0.5">
         <div v-if="matchingRooms.length > 0" class="mb-2">
-          <p class="px-2.5 pb-1 text-[0.6875rem] font-semibold uppercase tracking-[0.04em] text-muted-foreground">
+          <p class="px-2.5 pb-1 text-[0.75rem] font-medium text-muted-foreground">
             Chats
           </p>
           <ul class="flex flex-col gap-0.5">
             <li v-for="(room, rIdx) in matchingRooms" :key="room.room_id">
               <button
                 type="button"
+                :data-search-idx="rIdx"
                 class="flex w-full items-center gap-3 rounded-[10px] px-2.5 py-2 text-left transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
                 :class="rIdx === activeIndex ? 'bg-accent' : 'hover:bg-row-hover'"
                 @mouseenter="activeIndex = rIdx"
@@ -438,6 +444,12 @@ onUnmounted(() => {
                 <span class="flex min-w-0 flex-1 items-center gap-2">
                   <span class="truncate text-[0.8125rem] font-semibold text-foreground">
                     {{ room.name }}
+                  </span>
+                  <span
+                    v-if="room.is_archived"
+                    class="shrink-0 rounded-full bg-row-hover px-1.5 py-0.5 text-[0.625rem] font-medium text-muted-foreground"
+                  >
+                    Archived
                   </span>
                   <span
                     v-if="showAccountBadge && room.network === 'whatsapp' && room.account_label"
@@ -492,7 +504,7 @@ onUnmounted(() => {
         <div v-else-if="hits.length > 0">
           <p
             v-if="matchingRooms.length > 0"
-            class="px-2.5 pb-1 text-[0.6875rem] font-semibold uppercase tracking-[0.04em] text-muted-foreground"
+            class="px-2.5 pb-1 text-[0.75rem] font-medium text-muted-foreground"
           >
             Messages
           </p>
@@ -500,6 +512,7 @@ onUnmounted(() => {
             <li v-for="(hit, idx) in hits" :key="`${hit.room_id}:${hit.event_id}`">
               <button
                 type="button"
+                :data-search-idx="matchingRooms.length + idx"
                 class="flex w-full items-start gap-3 rounded-[10px] px-2.5 py-2 text-left transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
                 :class="
                   matchingRooms.length + idx === activeIndex
@@ -564,6 +577,23 @@ onUnmounted(() => {
             </li>
           </ul>
         </div>
+      </div>
+
+      <div class="flex items-center justify-between border-t border-border pt-2.5 text-[0.75rem] text-muted-foreground">
+        <div class="flex items-center gap-3">
+          <span class="inline-flex items-center gap-1">
+            <kbd class="rounded-[4px] border border-border bg-sidebar px-1.5 py-0.5 font-mono text-[0.6875rem] leading-none">↑↓</kbd>
+            Navigate
+          </span>
+          <span class="inline-flex items-center gap-1">
+            <kbd class="rounded-[4px] border border-border bg-sidebar px-1.5 py-0.5 font-mono text-[0.6875rem] leading-none">↵</kbd>
+            Open
+          </span>
+        </div>
+        <span class="inline-flex items-center gap-1">
+          <kbd class="rounded-[4px] border border-border bg-sidebar px-1.5 py-0.5 font-mono text-[0.6875rem] leading-none">Esc</kbd>
+          Close
+        </span>
       </div>
     </DialogContent>
   </Dialog>

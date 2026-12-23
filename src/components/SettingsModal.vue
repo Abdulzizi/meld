@@ -83,6 +83,7 @@ const autostartBusy = ref(false);
 const newCategoryName = ref("");
 const editingFolderId = ref<string | null>(null);
 const editFolderValue = ref("");
+const confirmingDeleteFolderId = ref<string | null>(null);
 
 const navItems: ReadonlyArray<{
   id: SettingsTab;
@@ -203,7 +204,9 @@ const shortcuts: ReadonlyArray<{ keys: string; label: string }> = [
   { keys: "Cmd / Ctrl + F", label: "Search in current chat" },
   { keys: "Cmd / Ctrl + Shift + U", label: "Jump to next unread chat" },
   { keys: "Alt + Up / Down", label: "Switch between visible chats" },
+  { keys: "Cmd / Ctrl + 1-5", label: "Switch sidebar filter" },
   { keys: "Option + Click", label: "Peek a chat without switching" },
+  { keys: "Double-click message", label: "Reply to message" },
   { keys: "Up Arrow", label: "Edit your last sent message" },
   { keys: "Cmd / Ctrl + B / I / E", label: "Bold, italic, or inline code" },
   { keys: "Cmd / Ctrl + ,", label: "Open Settings" },
@@ -219,7 +222,7 @@ const syncStatusText = computed(() => {
 
 const syncDotClass = computed(() => {
   if (props.syncState.state === "running") return "bg-status-ok";
-  if (props.syncState.state === "degraded") return "bg-amber-500";
+  if (props.syncState.state === "degraded") return "bg-status-warn";
   if (props.syncState.state === "error") return "bg-destructive";
   return "bg-status-idle";
 });
@@ -233,12 +236,14 @@ watch(
       confirmingClearCache.value = false;
       editingFolderId.value = null;
       editFolderValue.value = "";
+      confirmingDeleteFolderId.value = null;
       void refreshCacheInfo();
       void refreshAutostart();
     } else {
       confirmingSignOut.value = false;
       editingFolderId.value = null;
       editFolderValue.value = "";
+      confirmingDeleteFolderId.value = null;
     }
   },
 );
@@ -265,9 +270,19 @@ function toText(value: string | number | undefined): string {
 }
 
 function handleDialogEscape(event: KeyboardEvent): void {
+  if (activeTab.value === "accounts" && accountsRef.value?.isEditingWa) {
+    event.preventDefault();
+    accountsRef.value.cancelRenameWa();
+    return;
+  }
   if (activeTab.value === "accounts" && accountsRef.value?.isPairing) {
     event.preventDefault();
     accountsRef.value.exitPairing();
+    return;
+  }
+  if (confirmingDeleteFolderId.value !== null) {
+    event.preventDefault();
+    confirmingDeleteFolderId.value = null;
     return;
   }
   if (editingFolderId.value !== null) {
@@ -876,34 +891,56 @@ function confirmSignOut(): void {
                   </div>
                 </div>
                 <div class="flex items-center gap-1 shrink-0">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    :aria-label="`Rename ${folder.name}`"
-                    @click="startEditFolder(folder)"
-                  >
-                    <HugeiconsIcon
-                      :icon="PencilEdit01Icon"
-                      :size="16"
-                      :stroke-width="1.75"
-                      aria-hidden="true"
-                    />
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="destructive"
-                    size="icon-sm"
-                    :aria-label="`Delete ${folder.name}`"
-                    @click="emit('delete-folder', folder.id)"
-                  >
-                    <HugeiconsIcon
-                      :icon="Delete02Icon"
-                      :size="16"
-                      :stroke-width="1.75"
-                      aria-hidden="true"
-                    />
-                  </Button>
+                  <template v-if="confirmingDeleteFolderId === folder.id">
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      size="sm"
+                      class="h-8 px-2.5 text-[0.75rem]"
+                      @click="emit('delete-folder', folder.id); confirmingDeleteFolderId = null"
+                    >
+                      Confirm
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      class="h-8 px-2 text-[0.75rem]"
+                      @click="confirmingDeleteFolderId = null"
+                    >
+                      Cancel
+                    </Button>
+                  </template>
+                  <template v-else>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      :aria-label="`Rename ${folder.name}`"
+                      @click="startEditFolder(folder)"
+                    >
+                      <HugeiconsIcon
+                        :icon="PencilEdit01Icon"
+                        :size="16"
+                        :stroke-width="1.75"
+                        aria-hidden="true"
+                      />
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      size="icon-sm"
+                      :aria-label="`Delete ${folder.name}`"
+                      @click="confirmingDeleteFolderId = folder.id"
+                    >
+                      <HugeiconsIcon
+                        :icon="Delete02Icon"
+                        :size="16"
+                        :stroke-width="1.75"
+                        aria-hidden="true"
+                      />
+                    </Button>
+                  </template>
                 </div>
               </template>
             </li>

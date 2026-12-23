@@ -12,7 +12,7 @@ export const buttonVariants = cva(
         secondary: "bg-secondary text-secondary-foreground hover:brightness-95 active:brightness-90",
         outline: "border border-input bg-transparent text-foreground hover:bg-row-hover active:opacity-85",
         ghost: "bg-transparent text-foreground hover:bg-row-hover active:opacity-80",
-        destructive: "bg-transparent text-destructive hover:bg-destructive-subtle active:opacity-85",
+        destructive: "bg-destructive-subtle text-destructive hover:brightness-95 active:brightness-90",
       },
       size: {
         default: "h-10 px-4",

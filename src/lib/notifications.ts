@@ -20,13 +20,21 @@ const lastSentAt = new Map<string, number>();
 const roomByNotificationId = new Map<number, string>();
 
 async function canNotify(): Promise<boolean> {
+  if (permission === "granted") {
+    return true;
+  }
   if (permission === "unknown") {
     const granted =
       (await isPermissionGranted()) ||
       (await requestPermission()) === "granted";
     permission = granted ? "granted" : "denied";
+    return granted;
   }
-  return permission === "granted";
+  if (await isPermissionGranted()) {
+    permission = "granted";
+    return true;
+  }
+  return false;
 }
 
 function truncate(text: string): string {
