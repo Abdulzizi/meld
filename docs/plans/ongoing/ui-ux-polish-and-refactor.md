@@ -34,12 +34,12 @@ Scope: Implement items 1 through 16 from the Wave 2 UI/UX audit across three dis
 - Decompose `src/components/ChatPane.vue` into `ChatHeader.vue`, `InChatSearchBar.vue`, `MessageRow.vue`, `MessageComposer.vue`, `VoiceRecorderBar.vue`, and `EmojiPickerPopover.vue`.
 - Add incoming image copy action, double-click quick-reply, hover tooltips, inline match stepper and highlighting, emoji picker, selection formatting mini-bar, multi-file caption hint and add button, and enriched empty state.
 
-## Automated exit checks
-- `pnpm test`
-- `pnpm exec vue-tsc --noEmit && pnpm build`
-- `cd engine && go test ./... && go vet ./... && test -z "$(gofmt -l .)"`
-- `cargo check --manifest-path src-tauri/Cargo.toml && cargo test --manifest-path src-tauri/Cargo.toml`
-- Secret/path grep and code comment check across all modified/added files
+## Automated exit checks (passed 2026-12-23)
+- [x] `pnpm test` (4 files, 19 tests passed)
+- [x] `pnpm exec vue-tsc --noEmit && pnpm build`
+- [x] `cd engine && go test ./... && go vet ./... && test -z "$(gofmt -l .)"`
+- [x] `cargo check --manifest-path src-tauri/Cargo.toml && cargo test --manifest-path src-tauri/Cargo.toml` (19 tests passed)
+- [x] Secret/path grep, em-dash grep, and code comment check across all modified/added files
 
 ## Manual GUI checks remaining
 - Visual inspection of light and dark modes in `pnpm tauri dev` (degraded status dot, peek card, toasts above composer, inline search bar, emoji picker, selection formatting bar, destructive buttons).
