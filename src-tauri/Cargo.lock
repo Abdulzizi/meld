@@ -3954,13 +3954,15 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-audio-recorder"
-version = "0.1.2"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "809595ac59bc214a7fcc4fd22efda0d1b12530012bcb4985f4d3613f2004fccf"
+checksum = "2a2328b08134cb553760886c399c7ff89bb690a20c4cf20e80d4c2697326df30"
 dependencies = [
+ "block2",
  "cpal",
  "hound",
  "log",
+ "objc2",
  "serde",
  "serde_json",
  "tauri",
