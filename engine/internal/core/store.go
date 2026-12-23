@@ -786,6 +786,27 @@ func (s *Store) WAAccountLabel(slug string) (string, error) {
 	return waAccountLabel(label, jid), nil
 }
 
+func (s *Store) SetWAAccountLabel(slug, label string) error {
+	trimmed := strings.TrimSpace(label)
+	if runes := []rune(trimmed); len(runes) > 40 {
+		trimmed = string(runes[:40])
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	res, err := s.db.Exec(`UPDATE wa_accounts SET label = ? WHERE slug = ?`, trimmed, slug)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return fmt.Errorf("whatsapp account not found: %s", slug)
+	}
+	return nil
+}
+
 func (s *Store) waAccountLabels() (map[string]string, error) {
 	rows, err := s.db.Query(`SELECT slug, label, jid FROM wa_accounts`)
 	if err != nil {
@@ -1192,12 +1213,35 @@ func (s *Store) MergeWAChat(oldLIDChatID, newPNChatID string) (bool, error) {
 	if _, err = tx.Exec(`DELETE FROM messages_fts WHERE chat_id IN (?, ?)`, oldLIDChatID, newPNChatID); err != nil {
 		return false, err
 	}
-	if _, err = tx.Exec(
-		`INSERT INTO messages_fts (chat_id, message_id, text)
-		 SELECT chat_id, id, text FROM messages WHERE chat_id = ? AND text != '' AND kind != 'deleted'`,
+	type ftsRow struct {
+		id        string
+		kind      string
+		text      string
+		mediaJSON string
+	}
+	frows, err := tx.Query(
+		`SELECT id, kind, text, media_json FROM messages WHERE chat_id = ? AND kind != 'deleted'`,
 		newPNChatID,
-	); err != nil {
+	)
+	if err != nil {
 		return false, err
+	}
+	var toIndex []ftsRow
+	for frows.Next() {
+		var r ftsRow
+		if err := frows.Scan(&r.id, &r.kind, &r.text, &r.mediaJSON); err != nil {
+			_ = frows.Close()
+			return false, err
+		}
+		toIndex = append(toIndex, r)
+	}
+	if err := frows.Close(); err != nil {
+		return false, err
+	}
+	for _, r := range toIndex {
+		if err := upsertFTSTx(tx, newPNChatID, r.id, r.kind, ftsIndexText(r.text, mediaFilenameFromJSON(r.mediaJSON))); err != nil {
+			return false, err
+		}
 	}
 
 	if _, err = tx.Exec(`DELETE FROM chats WHERE id = ?`, oldLIDChatID); err != nil {
@@ -1236,6 +1280,36 @@ func marshalReplyToJSON(r *ReplyTo) string {
 		return ""
 	}
 	return string(b)
+}
+
+func mediaFilename(m *MediaInfo) string {
+	if m == nil {
+		return ""
+	}
+	return m.Filename
+}
+
+func mediaFilenameFromJSON(mediaJSON string) string {
+	if mediaJSON == "" {
+		return ""
+	}
+	var mi MediaInfo
+	if json.Unmarshal([]byte(mediaJSON), &mi) != nil {
+		return ""
+	}
+	return mi.Filename
+}
+
+func ftsIndexText(text, filename string) string {
+	t := strings.TrimSpace(text)
+	f := strings.TrimSpace(filename)
+	if t == "" {
+		return f
+	}
+	if f == "" || strings.Contains(strings.ToLower(t), strings.ToLower(f)) {
+		return t
+	}
+	return t + " " + f
 }
 
 func upsertFTSTx(tx *sql.Tx, chatID, msgID, kind, text string) error {
@@ -1375,7 +1449,7 @@ func (s *Store) UpsertMessage(m StoredMessage, isLiveIncoming, isMentioned bool)
 		return false, err
 	}
 
-	if err = upsertFTSTx(tx, m.ChatID, m.ID, m.Kind, m.Text); err != nil {
+	if err = upsertFTSTx(tx, m.ChatID, m.ID, m.Kind, ftsIndexText(m.Text, mediaFilename(m.Media))); err != nil {
 		return false, err
 	}
 	if err = s.refreshChatSummaryTx(tx, m.ChatID); err != nil {
@@ -1468,7 +1542,7 @@ func (s *Store) InsertPendingMessage(m StoredMessage) error {
 	if err != nil {
 		return err
 	}
-	if err = upsertFTSTx(tx, m.ChatID, m.ID, m.Kind, m.Text); err != nil {
+	if err = upsertFTSTx(tx, m.ChatID, m.ID, m.Kind, ftsIndexText(m.Text, mediaFilename(m.Media))); err != nil {
 		return err
 	}
 	if err = s.refreshChatSummaryTx(tx, m.ChatID); err != nil {
@@ -1488,12 +1562,12 @@ func (s *Store) PromotePendingMessage(chatID, clientID, realID string, realTS, s
 	defer func() { _ = tx.Rollback() }()
 
 	pendingID := "pending:" + clientID
-	var curID, kind, text string
+	var curID, kind, text, mediaJSON string
 	var curTS, curSort int64
 	err = tx.QueryRow(
-		`SELECT id, kind, text, ts, sort_order FROM messages WHERE chat_id = ? AND client_id = ? LIMIT 1`,
+		`SELECT id, kind, text, media_json, ts, sort_order FROM messages WHERE chat_id = ? AND client_id = ? LIMIT 1`,
 		chatID, clientID,
-	).Scan(&curID, &kind, &text, &curTS, &curSort)
+	).Scan(&curID, &kind, &text, &mediaJSON, &curTS, &curSort)
 	if errors.Is(err, sql.ErrNoRows) {
 		curID = pendingID
 	} else if err != nil {
@@ -1543,7 +1617,7 @@ func (s *Store) PromotePendingMessage(chatID, clientID, realID string, realTS, s
 		if _, err = tx.Exec(`DELETE FROM messages_fts WHERE chat_id=? AND message_id=?`, chatID, curID); err != nil {
 			return "", err
 		}
-		if err = upsertFTSTx(tx, chatID, realID, kind, text); err != nil {
+		if err = upsertFTSTx(tx, chatID, realID, kind, ftsIndexText(text, mediaFilenameFromJSON(mediaJSON))); err != nil {
 			return "", err
 		}
 	}
@@ -2619,16 +2693,25 @@ func buildFTSQuery(text string) string {
 }
 
 func (s *Store) SearchMessages(text, network string, limit int) ([]SearchHit, error) {
+	return s.SearchMessagesPage(text, network, "", limit, 0)
+}
+
+func (s *Store) SearchMessagesPage(text, network, chatID string, limit, offset int) ([]SearchHit, error) {
 	if limit <= 0 {
 		limit = 50
 	}
 	if limit > 200 {
 		limit = 200
 	}
+	if offset < 0 {
+		offset = 0
+	}
 	ftsQ := buildFTSQuery(text)
 	if ftsQ == "" {
 		return []SearchHit{}, nil
 	}
+
+	labels, _ := s.waAccountLabels()
 
 	rows, err := s.db.Query(
 		`SELECT m.id, m.chat_id, m.sender_id, m.sender_name, m.from_me, m.ts, m.kind, m.text,
@@ -2637,10 +2720,10 @@ func (s *Store) SearchMessages(text, network string, limit int) ([]SearchHit, er
 		 FROM messages_fts f
 		 JOIN messages m ON m.chat_id = f.chat_id AND m.id = f.message_id
 		 LEFT JOIN chats c ON c.id = m.chat_id
-		 WHERE messages_fts MATCH ? AND (? = '' OR c.network = ?)
+		 WHERE messages_fts MATCH ? AND (? = '' OR c.network = ?) AND (? = '' OR m.chat_id = ?)
 		 ORDER BY m.ts DESC, m.sort_order DESC, m.id DESC
-		 LIMIT ?`,
-		ftsQ, network, network, limit,
+		 LIMIT ? OFFSET ?`,
+		ftsQ, network, network, chatID, chatID, limit, offset,
 	)
 	if err != nil {
 		return nil, err
@@ -2652,11 +2735,11 @@ func (s *Store) SearchMessages(text, network string, limit int) ([]SearchHit, er
 	for rows.Next() {
 		var m Message
 		var fromMe, edited int
-		var mediaJSON, replyJSON, chatName, network string
+		var mediaJSON, replyJSON, chatName, rowNetwork string
 		if err := rows.Scan(
 			&m.ID, &m.ChatID, &m.SenderID, &m.SenderName, &fromMe, &m.TS, &m.Kind, &m.Text,
 			&mediaJSON, &replyJSON, &edited, &m.Status, &m.Error, &m.ClientID,
-			&chatName, &network,
+			&chatName, &rowNetwork,
 		); err != nil {
 			return nil, err
 		}
@@ -2674,14 +2757,28 @@ func (s *Store) SearchMessages(text, network string, limit int) ([]SearchHit, er
 				m.ReplyTo = &rt
 			}
 		}
-		if network == "" {
-			network = networkFromChatID(m.ChatID)
+		if rowNetwork == "" {
+			rowNetwork = networkFromChatID(m.ChatID)
+		}
+		var account, accountLabel string
+		if parsed, perr := ParseChatID(m.ChatID); perr == nil {
+			if parsed.Network == NetworkTelegram {
+				accountLabel = "Telegram"
+			} else {
+				account = parsed.WAAccount
+				accountLabel = labels[account]
+				if accountLabel == "" {
+					accountLabel = waAccountLabel("", "")
+				}
+			}
 		}
 		hits = append(hits, SearchHit{
-			ChatID:   m.ChatID,
-			ChatName: chatName,
-			Network:  network,
-			Message:  m,
+			ChatID:       m.ChatID,
+			ChatName:     chatName,
+			Network:      rowNetwork,
+			Account:      account,
+			AccountLabel: accountLabel,
+			Message:      m,
 		})
 		byChat[m.ChatID] = append(byChat[m.ChatID], m.ID)
 	}

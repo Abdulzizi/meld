@@ -16,9 +16,17 @@ import { toasts } from "@/lib/toast";
       <div
         v-for="toast in toasts"
         :key="toast.id"
-        class="rounded-[10px] bg-foreground px-3.5 py-2 text-[0.8125rem] font-medium text-background shadow-float"
+        class="pointer-events-auto flex items-center gap-3 rounded-[10px] bg-foreground px-3.5 py-2 text-[0.8125rem] font-medium text-background shadow-float"
       >
-        {{ toast.message }}
+        <span>{{ toast.message }}</span>
+        <button
+          v-if="toast.action"
+          type="button"
+          class="shrink-0 rounded-[6px] bg-background/18 px-2 py-0.5 text-[0.75rem] font-semibold text-background hover:bg-background/28 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-background"
+          @click="toast.action.onClick()"
+        >
+          {{ toast.action.label }}
+        </button>
       </div>
     </TransitionGroup>
   </div>

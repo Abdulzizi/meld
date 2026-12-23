@@ -33,7 +33,7 @@ use crate::{
     voice::encode_voice_file,
 };
 
-const MAX_UPLOAD_BYTES: usize = 24 * 1024 * 1024;
+const MAX_UPLOAD_BYTES: usize = 64 * 1024 * 1024;
 const MAX_INLINE_MEDIA_BYTES: u64 = 64 * 1024 * 1024;
 
 #[tauri::command]
@@ -150,12 +150,18 @@ pub async fn logout(app: AppHandle, state: State<'_, LocalState>) -> Result<(), 
     }
     let sync_ev = state.sync_state_event().await;
     let _ = app.emit("sync_state", sync_ev);
+    crate::update_unread_badge(&app, &[]);
     Ok(())
 }
 
 #[tauri::command]
-pub async fn rooms_snapshot(state: State<'_, LocalState>) -> Result<Vec<RoomSummary>, String> {
-    query_chats(&state).await
+pub async fn rooms_snapshot(
+    app: AppHandle,
+    state: State<'_, LocalState>,
+) -> Result<Vec<RoomSummary>, String> {
+    let summaries = query_chats(&state).await?;
+    crate::update_unread_badge(&app, &summaries);
+    Ok(summaries)
 }
 
 #[tauri::command]
@@ -477,18 +483,14 @@ async fn query_media_file(
     Ok(bytes)
 }
 
-#[tauri::command]
-pub async fn fetch_media(
-    source: String,
-    mode: Option<String>,
-) -> Result<Response, String> {
-    let bytes = match decode_media_source(&source)? {
+async fn fetch_media_bytes(source: &str, mode: Option<&str>) -> Result<Vec<u8>, String> {
+    match decode_media_source(source)? {
         MediaSourceTarget::Avatar { chat_id } => {
             query_media_file(json!({
                 "q": "avatar",
                 "chat_id": chat_id,
             }), None)
-            .await?
+            .await
         }
         MediaSourceTarget::Thumb { chat_id, msg_id } => {
             query_media_file(json!({
@@ -497,10 +499,10 @@ pub async fn fetch_media(
                 "id": msg_id,
                 "thumbnail": true,
             }), None)
-            .await?
+            .await
         }
         MediaSourceTarget::Media { chat_id, msg_id } => {
-            if mode.as_deref() == Some("thumbnail") {
+            if mode == Some("thumbnail") {
                 match query_media_file(json!({
                     "q": "media",
                     "chat_id": chat_id,
@@ -509,7 +511,7 @@ pub async fn fetch_media(
                 }), None)
                 .await
                 {
-                    Ok(data) => data,
+                    Ok(data) => Ok(data),
                     Err(_) => {
                         query_media_file(
                             json!({
@@ -520,7 +522,7 @@ pub async fn fetch_media(
                             }),
                             Some(MAX_INLINE_MEDIA_BYTES),
                         )
-                        .await?
+                        .await
                     }
                 }
             } else {
@@ -533,11 +535,100 @@ pub async fn fetch_media(
                     }),
                     Some(MAX_INLINE_MEDIA_BYTES),
                 )
-                .await?
+                .await
             }
         }
-    };
+    }
+}
+
+#[tauri::command]
+pub async fn fetch_media(
+    source: String,
+    mode: Option<String>,
+) -> Result<Response, String> {
+    let bytes = fetch_media_bytes(&source, mode.as_deref()).await?;
     Ok(Response::new(bytes))
+}
+
+fn unique_download_path(dir: &Path, filename: &str) -> PathBuf {
+    let candidate = dir.join(filename);
+    if !candidate.exists() {
+        return candidate;
+    }
+    let path = Path::new(filename);
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("attachment");
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .filter(|e| !e.is_empty());
+    let mut index = 1usize;
+    loop {
+        let next_name = match ext {
+            Some(ext) => format!("{stem} ({index}).{ext}"),
+            None => format!("{stem} ({index})"),
+        };
+        let next = dir.join(next_name);
+        if !next.exists() {
+            return next;
+        }
+        index += 1;
+    }
+}
+
+#[tauri::command]
+pub async fn save_media(
+    app: AppHandle,
+    source: String,
+    filename: String,
+) -> Result<String, String> {
+    let bytes = fetch_media_bytes(&source, None).await?;
+    let downloads = app
+        .path()
+        .download_dir()
+        .map_err(|e| format!("download directory unavailable: {e}"))?;
+    std::fs::create_dir_all(&downloads).map_err(|e| e.to_string())?;
+    let clean = sanitize_filename(&filename);
+    let dest = unique_download_path(&downloads, &clean);
+    tokio::fs::write(&dest, bytes)
+        .await
+        .map_err(|e| format!("write media: {e}"))?;
+    Ok(dest.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+pub async fn reveal_in_finder(app: AppHandle, path: String) -> Result<(), String> {
+    let canonical = std::fs::canonicalize(&path).map_err(|e| format!("invalid path: {e}"))?;
+    let mut allowed = Vec::new();
+    if let Ok(dir) = app.path().download_dir()
+        && let Ok(c) = std::fs::canonicalize(dir)
+    {
+        allowed.push(c);
+    }
+    if let Ok(dir) = app.path().app_data_dir()
+        && let Ok(c) = std::fs::canonicalize(dir)
+    {
+        allowed.push(c);
+    }
+    if !allowed.iter().any(|root| canonical.starts_with(root)) {
+        return Err("path outside allowed directories".to_owned());
+    }
+    tokio::task::spawn_blocking(move || {
+        let status = std::process::Command::new("/usr/bin/open")
+            .arg("-R")
+            .arg(&canonical)
+            .status()
+            .map_err(|e| format!("open failed: {e}"))?;
+        if !status.success() {
+            return Err("open exited with non-zero status".to_owned());
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("reveal task failed: {e}"))?
 }
 
 fn header_str(request: &Request<'_>, name: &str) -> Option<String> {
@@ -863,6 +954,8 @@ pub async fn search_messages(
     state: State<'_, LocalState>,
     query: String,
     network: Option<Network>,
+    room_id: Option<String>,
+    next_batch: Option<String>,
 ) -> Result<SearchResponse, String> {
     let trimmed = query.trim();
     if trimmed.is_empty() {
@@ -872,21 +965,34 @@ pub async fn search_messages(
         });
     }
 
+    let offset = next_batch
+        .as_deref()
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(0);
     let mut payload = json!({
         "q": "search",
         "text": trimmed,
-        "limit": 50,
+        "limit": 51,
+        "offset": offset,
     });
     if let Some(target) = network {
         payload["network"] = json!(target);
     }
+    if let Some(room) = room_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        payload["chat_id"] = json!(room);
+    }
     let data = core_engine::query_async(payload).await?;
 
-    let raw_hits: Vec<EngineSearchHit> = if data.is_null() {
+    let mut raw_hits: Vec<EngineSearchHit> = if data.is_null() {
         Vec::new()
     } else {
         serde_json::from_value(data).map_err(|e| format!("invalid search payload: {e}"))?
     };
+
+    let has_more = raw_hits.len() > 50;
+    if has_more {
+        raw_hits.truncate(50);
+    }
 
     let avatar_cache = state.avatar_cache.read().await;
     let hits = raw_hits
@@ -900,7 +1006,7 @@ pub async fn search_messages(
 
     Ok(SearchResponse {
         hits,
-        next_batch: None,
+        next_batch: has_more.then(|| (offset + 50).to_string()),
     })
 }
 
@@ -1050,7 +1156,27 @@ pub fn set_autostart(app: AppHandle, enabled: bool) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_openable_url, peek_limit};
+    use super::{is_openable_url, peek_limit, unique_download_path};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn unique_download_path_appends_counter() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("time")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("meld-dl-test-{nanos}"));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let first = unique_download_path(&dir, "report.pdf");
+        assert_eq!(first, dir.join("report.pdf"));
+        std::fs::write(&first, b"a").expect("write");
+        let second = unique_download_path(&dir, "report.pdf");
+        assert_eq!(second, dir.join("report (1).pdf"));
+        std::fs::write(&second, b"b").expect("write");
+        let third = unique_download_path(&dir, "report.pdf");
+        assert_eq!(third, dir.join("report (2).pdf"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn open_external_scheme_allow_list() {

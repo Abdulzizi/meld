@@ -306,7 +306,7 @@ func (e *Engine) Query(queryJSON string) (res string) {
 		return encodeQueryOK(msgs)
 
 	case "search":
-		hits, err := e.store.SearchMessages(q.Text, q.Network, q.Limit)
+		hits, err := e.store.SearchMessagesPage(q.Text, q.Network, q.ChatID, q.Limit, q.Offset)
 		if err != nil {
 			return encodeQueryError(err.Error())
 		}

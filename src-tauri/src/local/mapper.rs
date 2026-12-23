@@ -91,6 +91,8 @@ pub struct EngineSearchHit {
     pub chat_id: String,
     pub chat_name: String,
     pub network: String,
+    pub account: String,
+    pub account_label: String,
     pub message: EngineMessage,
 }
 
@@ -451,6 +453,8 @@ pub fn map_search_hit(hit: EngineSearchHit, has_avatar: Option<bool>) -> SearchH
         room_avatar_url,
         event_id: hit.message.id,
         network,
+        account: hit.account,
+        account_label: hit.account_label,
         sender: hit.message.sender_id,
         sender_name: non_empty(hit.message.sender_name),
         ts: hit.message.ts,

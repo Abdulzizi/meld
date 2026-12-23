@@ -2,8 +2,11 @@
 import { computed, reactive, ref, watch } from "vue";
 import { HugeiconsIcon } from "@hugeicons/vue";
 import Alert02Icon from "@hugeicons/core-free-icons/Alert02Icon";
+import Cancel01Icon from "@hugeicons/core-free-icons/Cancel01Icon";
+import PencilEdit01Icon from "@hugeicons/core-free-icons/PencilEdit01Icon";
 import RefreshIcon from "@hugeicons/core-free-icons/RefreshIcon";
 import TelegramIcon from "@hugeicons/core-free-icons/TelegramIcon";
+import Tick02Icon from "@hugeicons/core-free-icons/Tick02Icon";
 import WhatsappIcon from "@hugeicons/core-free-icons/WhatsappIcon";
 import LinkTelegram from "@/components/LinkTelegram.vue";
 import LinkWhatsApp from "@/components/LinkWhatsApp.vue";
@@ -14,12 +17,15 @@ import {
   DialogDescription,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import {
   engineStateMeta,
   isMidLinkState,
   useEngineAccounts,
   type WhatsAppAccountState,
 } from "@/lib/engineAccounts";
+import { setWaAccountLabel } from "@/lib/ipc";
+import { showToast } from "@/lib/toast";
 
 const props = defineProps<{
   open: boolean;
@@ -49,6 +55,9 @@ const linkingTelegram = ref(false);
 const linkingWaAccounts = reactive(new Set<string>());
 const confirmingUnlink = ref<string | null>(null);
 const unlinkingKey = ref<string | null>(null);
+const editingWaAccount = ref<string | null>(null);
+const editingWaLabel = ref("");
+const savingWaLabel = ref(false);
 
 const tgMeta = computed(() => engineStateMeta(telegram.state));
 
@@ -104,6 +113,35 @@ function waTitle(entry: WhatsAppAccountState): string {
     entry.id.trim() ||
     "New WhatsApp number"
   );
+}
+
+function startRenameWa(entry: WhatsAppAccountState): void {
+  editingWaAccount.value = entry.account;
+  editingWaLabel.value = entry.label.trim() || entry.name.trim() || "";
+}
+
+function cancelRenameWa(): void {
+  editingWaAccount.value = null;
+  editingWaLabel.value = "";
+}
+
+async function saveRenameWa(entry: WhatsAppAccountState): Promise<void> {
+  if (savingWaLabel.value) {
+    return;
+  }
+  savingWaLabel.value = true;
+  try {
+    await setWaAccountLabel(entry.account, editingWaLabel.value.trim());
+    editingWaAccount.value = null;
+    editingWaLabel.value = "";
+    await refresh();
+  } catch (err) {
+    showToast(
+      err instanceof Error ? err.message : "Could not rename account",
+    );
+  } finally {
+    savingWaLabel.value = false;
+  }
 }
 
 function startAdd(): void {
@@ -377,11 +415,70 @@ defineExpose({
             class="space-y-2"
           >
             <div class="flex items-center justify-between gap-3">
-              <div class="min-w-0">
-                <div class="flex items-center gap-2">
+              <div class="min-w-0 flex-1">
+                <form
+                  v-if="editingWaAccount === entry.account"
+                  class="flex items-center gap-1.5"
+                  @submit.prevent="saveRenameWa(entry)"
+                >
+                  <Input
+                    v-model="editingWaLabel"
+                    type="text"
+                    maxlength="40"
+                    placeholder="Account label"
+                    aria-label="WhatsApp account label"
+                    class="h-8 max-w-[14rem] text-[0.8125rem]"
+                    :disabled="savingWaLabel"
+                    @keydown.escape.prevent="cancelRenameWa"
+                  />
+                  <Button
+                    type="submit"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label="Save account label"
+                    :disabled="savingWaLabel"
+                  >
+                    <HugeiconsIcon
+                      :icon="Tick02Icon"
+                      :size="15"
+                      :stroke-width="2"
+                      aria-hidden="true"
+                    />
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label="Cancel rename"
+                    :disabled="savingWaLabel"
+                    @click="cancelRenameWa"
+                  >
+                    <HugeiconsIcon
+                      :icon="Cancel01Icon"
+                      :size="15"
+                      :stroke-width="1.85"
+                      aria-hidden="true"
+                    />
+                  </Button>
+                </form>
+                <div v-else class="flex items-center gap-2">
                   <p class="min-w-0 truncate text-[0.8125rem] font-medium text-foreground">
                     {{ waTitle(entry) }}
                   </p>
+                  <button
+                    type="button"
+                    aria-label="Rename WhatsApp account"
+                    title="Rename label"
+                    class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[6px] text-muted-foreground hover:bg-row-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+                    @click="startRenameWa(entry)"
+                  >
+                    <HugeiconsIcon
+                      :icon="PencilEdit01Icon"
+                      :size="13"
+                      :stroke-width="1.75"
+                      aria-hidden="true"
+                    />
+                  </button>
                   <span
                     class="inline-flex shrink-0 items-center gap-1 rounded-full bg-background px-2 py-0.5 text-[0.6875rem] font-medium text-muted-foreground border border-border"
                   >

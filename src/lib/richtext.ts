@@ -57,38 +57,6 @@ function splitUrlTrailing(rawUrl: string): { url: string; trailing: string } {
   return { url, trailing };
 }
 
-function linkifyEscapedText(raw: string): string {
-  URL_PATTERN.lastIndex = 0;
-  let output = "";
-  let cursor = 0;
-  let match = URL_PATTERN.exec(raw);
-
-  while (match !== null) {
-    const start = match.index;
-    const matched = match[0];
-    if (start > cursor) {
-      output += escapeHtml(raw.slice(cursor, start));
-    }
-    const { url, trailing } = splitUrlTrailing(matched);
-    if (isSafeHref(url)) {
-      const escapedUrl = escapeHtml(url);
-      output += `<a href="${escapedUrl}" target="_blank" rel="noopener noreferrer">${escapedUrl}</a>`;
-    } else {
-      output += escapeHtml(url);
-    }
-    if (trailing) {
-      output += escapeHtml(trailing);
-    }
-    cursor = start + matched.length;
-    match = URL_PATTERN.exec(raw);
-  }
-
-  if (cursor < raw.length) {
-    output += escapeHtml(raw.slice(cursor));
-  }
-  return output;
-}
-
 export function stripReplyFallback(body: string): string {
   const normalized = body.replaceAll("\r\n", "\n");
   if (!normalized.startsWith(">")) {
@@ -116,5 +84,74 @@ export function stripReplyFallback(body: string): string {
 export function renderRichMessage(body?: string, hasReply = false): string {
   const raw = body ?? "";
   const effective = hasReply ? stripReplyFallback(raw) : raw;
-  return linkifyEscapedText(effective);
+  const tokens: string[] = [];
+  const stash = (html: string): string => {
+    const id = tokens.length;
+    tokens.push(html);
+    return `\u0000${id}\u0000`;
+  };
+
+  let text = effective.replace(/```(?:[^\n`]*\n)?([\s\S]*?)```/g, (_, code: string) =>
+    stash(`<pre><code>${escapeHtml(code.replace(/\n$/, ""))}</code></pre>`),
+  );
+
+  text = text.replace(/`([^`\n]+)`/g, (_, code: string) =>
+    stash(`<code>${escapeHtml(code)}</code>`),
+  );
+
+  URL_PATTERN.lastIndex = 0;
+  let linkified = "";
+  let cursor = 0;
+  let match = URL_PATTERN.exec(text);
+  while (match !== null) {
+    const start = match.index;
+    const matched = match[0];
+    if (start > cursor) {
+      linkified += escapeHtml(text.slice(cursor, start));
+    }
+    const { url, trailing } = splitUrlTrailing(matched);
+    if (isSafeHref(url)) {
+      const escapedUrl = escapeHtml(url);
+      linkified += stash(
+        `<a href="${escapedUrl}" target="_blank" rel="noopener noreferrer">${escapedUrl}</a>`,
+      );
+    } else {
+      linkified += escapeHtml(url);
+    }
+    if (trailing) {
+      linkified += escapeHtml(trailing);
+    }
+    cursor = start + matched.length;
+    match = URL_PATTERN.exec(text);
+  }
+  if (cursor < text.length) {
+    linkified += escapeHtml(text.slice(cursor));
+  }
+
+  let formatted = linkified;
+  formatted = formatted.replace(
+    /\*\*([^\n*][\s\S]*?[^\n*]|[^\n*])\*\*/g,
+    "<strong>$1</strong>",
+  );
+  formatted = formatted.replace(
+    /(?<![\p{L}\p{N}*])\*([^\s*](?:[^*\n]*[^\s*])?)\*(?![\p{L}\p{N}*])/gu,
+    "<strong>$1</strong>",
+  );
+  formatted = formatted.replace(
+    /(?<![\p{L}\p{N}_])_([^\s_](?:[^_\n]*[^\s_])?)_(?![\p{L}\p{N}_])/gu,
+    "<em>$1</em>",
+  );
+  formatted = formatted.replace(
+    /~~([^\n~][\s\S]*?[^\n~]|[^\n~])~~/g,
+    "<del>$1</del>",
+  );
+  formatted = formatted.replace(
+    /(?<![\p{L}\p{N}~])~([^\s~](?:[^~\n]*[^\s~])?)~(?![\p{L}\p{N}~])/gu,
+    "<del>$1</del>",
+  );
+
+  for (let i = tokens.length - 1; i >= 0; i -= 1) {
+    formatted = formatted.replaceAll(`\u0000${i}\u0000`, tokens[i] ?? "");
+  }
+  return formatted;
 }

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import ChatPane from "@/components/ChatPane.vue";
 import LoginView from "@/components/LoginView.vue";
 import RoomList from "@/components/RoomList.vue";
@@ -9,7 +9,7 @@ import SettingsModal, { type SettingsTab } from "@/components/SettingsModal.vue"
 import ToastHost from "@/components/ToastHost.vue";
 import { Button } from "@/components/ui/button";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import type { ViewFilter } from "@/lib/format";
+import { filterRooms, type ViewFilter } from "@/lib/format";
 import { exportDiagnostics, openExternal, type RoomSummary, type SearchHit } from "@/lib/ipc";
 import {
   notifyNewMessages,
@@ -74,6 +74,17 @@ const settingsTab = ref<SettingsTab>("general");
 const peekedRoom = ref<RoomSummary | null>(null);
 const showSearchModal = ref(false);
 const searchInitialQuery = ref("");
+const searchScopedRoom = ref<RoomSummary | null>(null);
+
+const multiWhatsApp = computed(() => {
+  const accounts = new Set<string>();
+  for (const room of rooms.value) {
+    if (room.network === "whatsapp" && room.account) {
+      accounts.add(room.account);
+    }
+  }
+  return accounts.size > 1;
+});
 const exportingDiagnostics = ref(false);
 const diagnosticsPath = ref("");
 const diagnosticsError = ref("");
@@ -85,7 +96,7 @@ let stopNotifications: (() => void) | null = null;
 let unmounted = false;
 
 watch(rooms, (next) => {
-  void notifyNewMessages(next, selectedRoomId.value).catch(() => {});
+  void notifyNewMessages(next, selectedRoomId.value, multiWhatsApp.value).catch(() => {});
 });
 
 watch(session, (next) => {
@@ -111,8 +122,9 @@ function openSettings(tab: SettingsTab = "general"): void {
   showSettingsModal.value = true;
 }
 
-function openUniversalSearch(initial?: string): void {
+function openUniversalSearch(initial?: string, scoped: RoomSummary | null = null): void {
   searchInitialQuery.value = initial ?? "";
+  searchScopedRoom.value = scoped;
   showSearchModal.value = true;
 }
 
@@ -120,8 +132,31 @@ function handleSelectSearchHit(hit: SearchHit): void {
   void selectRoom(hit.room_id, hit.event_id);
 }
 
+function handleSelectSearchRoom(roomId: string): void {
+  void selectRoom(roomId);
+}
+
+function jumpToNextUnread(): void {
+  const unread = rooms.value.filter((r) => !r.is_archived && r.unread_count > 0);
+  if (unread.length === 0) {
+    return;
+  }
+  const currentIdx = selectedRoomId.value
+    ? unread.findIndex((r) => r.room_id === selectedRoomId.value)
+    : -1;
+  const target = unread[(currentIdx + 1) % unread.length];
+  if (target) {
+    void selectRoom(target.room_id);
+  }
+}
+
 function stepVisibleRoom(delta: -1 | 1): void {
-  const visible = rooms.value.filter((r) => !r.is_archived);
+  const visible = filterRooms(
+    rooms.value,
+    folders.value,
+    activeFilter.value,
+    searchQuery.value,
+  );
   if (visible.length === 0) {
     return;
   }
@@ -146,13 +181,56 @@ function onGlobalKeydown(event: KeyboardEvent): void {
   }
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
     event.preventDefault();
-    openUniversalSearch(searchQuery.value);
+    openUniversalSearch(searchQuery.value, null);
+    return;
+  }
+  if (
+    (event.metaKey || event.ctrlKey) &&
+    !event.shiftKey &&
+    event.key.toLowerCase() === "f"
+  ) {
+    event.preventDefault();
+    if (selectedRoom.value) {
+      openUniversalSearch("", selectedRoom.value);
+    } else {
+      document.getElementById("room-search")?.focus();
+    }
+    return;
+  }
+  if (
+    (event.metaKey || event.ctrlKey) &&
+    event.shiftKey &&
+    event.key.toLowerCase() === "u"
+  ) {
+    event.preventDefault();
+    jumpToNextUnread();
     return;
   }
   if ((event.metaKey || event.ctrlKey) && event.key === ",") {
     event.preventDefault();
     openSettings("general");
     return;
+  }
+  if (
+    (event.metaKey || event.ctrlKey) &&
+    !event.shiftKey &&
+    !event.altKey &&
+    !showSettingsModal.value &&
+    !showSearchModal.value
+  ) {
+    const filterMap: Record<string, ViewFilter> = {
+      "1": { kind: "all" },
+      "2": { kind: "unread" },
+      "3": { kind: "network", network: "whatsapp" },
+      "4": { kind: "network", network: "telegram" },
+      "5": { kind: "archived" },
+    };
+    const nextFilter = filterMap[event.key];
+    if (nextFilter) {
+      event.preventDefault();
+      activeFilter.value = nextFilter;
+      return;
+    }
   }
   if (
     event.altKey &&
@@ -382,6 +460,7 @@ async function handleDeleteFolder(folderId: string): Promise<void> {
           :items="timelineItems"
           :highlight-event-id="highlightEventId"
           :search-active="searchAnchor?.roomId === selectedRoomId"
+          :show-account-badge="multiWhatsApp"
           :typing-users="typingUsers"
           :sync-state="syncState"
           :folders="folders"
@@ -437,7 +516,12 @@ async function handleDeleteFolder(folderId: string): Promise<void> {
       <SearchModal
         v-model:open="showSearchModal"
         :initial-query="searchInitialQuery"
+        :rooms="rooms"
+        :scoped-room="searchScopedRoom"
+        :show-account-badge="multiWhatsApp"
         @select-hit="handleSelectSearchHit"
+        @select-room="handleSelectSearchRoom"
+        @clear-scope="searchScopedRoom = null"
       />
     </div>
     <ToastHost />

@@ -450,6 +450,7 @@ pub fn spawn_event_worker(app: &AppHandle) {
             }
 
             if refresh_chats && let Ok(summaries) = query_chats(&state).await {
+                crate::update_unread_badge(&app, &summaries);
                 let _ = app.emit("rooms_updated", summaries);
             }
 

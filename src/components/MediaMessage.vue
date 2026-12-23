@@ -929,6 +929,23 @@ watch(
           </button>
         </template>
 
+        <button
+          v-if="media?.source"
+          type="button"
+          :disabled="downloading"
+          :aria-label="`Download ${displayFilename}`"
+          :title="downloading ? 'Saving video' : 'Download video'"
+          class="absolute right-2 top-2 z-10 inline-flex h-8 w-8 items-center justify-center rounded-full bg-black/65 text-white transition-colors duration-150 hover:bg-black/80 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+          @click.stop="handleFileDownload"
+        >
+          <HugeiconsIcon
+            :icon="downloadError ? RefreshIcon : Download01Icon"
+            :size="15"
+            :stroke-width="1.75"
+            aria-hidden="true"
+          />
+        </button>
+
         <span
           v-if="videoBadgeLine && !hasNativeVideoControls"
           class="pointer-events-none absolute bottom-2 left-2 max-w-[calc(100%-5.25rem)] truncate rounded-full bg-black/65 px-2 py-1 text-[0.6875rem] font-medium leading-none text-white tabular-nums"

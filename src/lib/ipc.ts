@@ -30,6 +30,8 @@ export interface SearchHit {
   room_avatar_url?: string;
   event_id: string;
   network: Network;
+  account: string;
+  account_label: string;
   sender: string;
   sender_name?: string;
   ts: number;
@@ -239,6 +241,14 @@ export function fetchMedia(
   });
 }
 
+export function saveMedia(source: string, filename: string): Promise<string> {
+  return invoke<string>("save_media", { source, filename });
+}
+
+export function revealInFinder(path: string): Promise<void> {
+  return invoke<void>("reveal_in_finder", { path });
+}
+
 export interface StartupFailure {
   message: string;
   data_dir: string;
@@ -353,10 +363,13 @@ export function setRoomMuted(roomId: string, muted: boolean): Promise<void> {
 export function searchMessages(
   query: string,
   network?: Network,
+  options?: { roomId?: string; nextBatch?: string },
 ): Promise<SearchResponse> {
   return invoke<SearchResponse>("search_messages", {
     query,
     network: network ?? null,
+    roomId: options?.roomId ?? null,
+    nextBatch: options?.nextBatch ?? null,
   });
 }
 
@@ -438,6 +451,10 @@ export interface EngineAccount {
 
 export function engineAccounts(): Promise<EngineAccount[]> {
   return invoke<EngineAccount[]>("engine_accounts");
+}
+
+export function setWaAccountLabel(account: string, label: string): Promise<void> {
+  return invoke<void>("set_wa_account_label", { account, label });
 }
 
 export function engineCommand(command: EngineCommand): Promise<void> {

@@ -41,6 +41,8 @@ pub struct SearchHit {
     pub room_avatar_url: Option<String>,
     pub event_id: String,
     pub network: Network,
+    pub account: String,
+    pub account_label: String,
     pub sender: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sender_name: Option<String>,
