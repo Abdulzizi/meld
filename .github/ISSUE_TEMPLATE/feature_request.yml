@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Check [BLUEPRINT.md](https://github.com/Abdulzizi/meld/blob/main/BLUEPRINT.md) and [docs/ROADMAP.md](https://github.com/Abdulzizi/meld/blob/main/docs/ROADMAP.md) first. Phase 2 items (multi-account, calls, stickers, polls, AI features, Discord) are intentionally deferred.
+        Check [BLUEPRINT.md](https://github.com/Abdulzizi/meld/blob/main/BLUEPRINT.md) and [docs/ROADMAP.md](https://github.com/Abdulzizi/meld/blob/main/docs/ROADMAP.md) first. Phase 2 items (calls, stickers, polls, AI features, Discord) are intentionally deferred.
   - type: textarea
     id: problem
     attributes:

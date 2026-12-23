@@ -4,14 +4,14 @@ Work is organized into packages sized for **one clean commit / one session**. Ch
 
 Rules for every package: minimal surgical diff · no code comments · Conventional Commits, no AI attribution · secret/path grep before commit (AGENTS.md) · verify exit check before checking the box. Multi-session work needs a plan in `plans/ongoing/` before the first commit.
 
-## Current status (verified 2026-12-14)
+## Current status (verified 2026-12-23)
 
 - **On-device engine shipped** (Batch 7, E0-E4): WhatsApp QR + Telegram QR/phone/code/2FA linking, merged chat list, history, text/replies/reactions/edits/deletes, mentions, media, voice notes, FTS5 search, categories, and session restore. **Gate E passed 2026-12-11.**
+- **Alpha usability & repo polish:** active; plan: [alpha-usability-and-repo-polish.md](./plans/ongoing/alpha-usability-and-repo-polish.md).
 - **Remaining Phase 1 gaps:**
   - Slide-over threads: not implemented; the dead stubs and drawer were removed.
   - Telegram broadcast-channel opt-in: not implemented; broadcast channels are always skipped and the dead stubs and Channels tab were removed.
-  - Search pagination: `search_messages` ignores `next_batch` and returns a single page of up to 50 hits.
-- **macOS alpha release:** shipped. `v0.1.0-alpha.1` was tagged and the prerelease with the Apple Silicon `.dmg` was published on 2026-12-14; that build predates foundation hardening and the quiet peek. **`v0.1.0-alpha.2` was tagged and pushed on 2026-12-15**; `v0.1.0-alpha.3` is the next release.
+- **macOS alpha release:** shipped. `v0.1.0-alpha.1` (2026-12-14), `v0.1.0-alpha.2` (2026-12-15), and `v0.1.0-alpha.3` (2026-12-17) are tagged. `v0.1.0-alpha.3` added local chat/message/media purge on account unlink (`da1ed4a`).
 - **Android:** deferred past the macOS alpha (needs a foreground service for background receive). The generated scaffold was removed from the repo and is regenerable with `tauri android init`.
 - **Multi-account WhatsApp:** done (2026-12-15); implemented in the engine, Rust, and UI (W1-W5); two-number and alpha-DB copy manual checks passed; plan: [multi-account-whatsapp.md](./plans/done/multi-account-whatsapp.md).
 - **Foundation hardening:** done (2026-12-14); versioned schema with backups, 2 GiB media cap with Clear cache, offline send queue with stable network ids, rotating logs + diagnostics export, blocking startup-error screen, anchored search jump, hidden dead thread/channel UI; manual alpha-DB, data-path, oversized-media, offline, diagnostics-export, forced bad-database start, search-jump, and visual checks passed 2026-12-15; plan: [foundation-hardening.md](./plans/done/foundation-hardening.md).
@@ -35,11 +35,10 @@ Rules for every package: minimal surgical diff · no code comments · Convention
 - [x] **4.4 Universal search**
   - Files: `src/components/SearchModal.vue`, `search_messages` command (SQLite FTS5).
   - Done when: one query returns hits across WA/TG rooms; selecting a hit opens the message context.
-  - Note: single page only; `next_batch` is ignored.
 - [x] **4.5 Mute / archive / categories**
-  - Files: `SettingsModal.vue`, `CategoryModal.vue`, per-room pin/mute/archive controls.
+  - Files: `SettingsModal.vue`, per-room pin/mute/archive controls.
   - Done when: muting stops notifications, archived chats leave the main list, categories persist.
-  - Note: the Channels tab is informational; TG broadcast channels stay hidden with no opt-in yet.
+  - Note: TG broadcast channels stay hidden with no opt-in yet.
 
 **GATE M4:** covered by Gate E (2026-12-11).
 
@@ -94,7 +93,7 @@ Decided 2026-12-11: no server, the app embeds the Go engine (`engine/`, contract
 
 - [ ] **F1 Thread data:** build thread commands and UI on top of engine thread storage (Telegram forum topics / reply chains where available).
 - [ ] **F2 Telegram broadcast-channel opt-in:** add real per-channel opt-in (commands and Settings tab).
-- [ ] **F3 Search pagination:** honor `next_batch` in `search_messages`.
+- [x] **F3 Search pagination:** honor `next_batch` in `search_messages` (scoped `chat_id` and `offset` pagination via `alpha-usability-and-repo-polish.md`).
 
 ## Superseded history (kept for reference, details in git history)
 

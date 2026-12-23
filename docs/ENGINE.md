@@ -82,7 +82,7 @@ Optional fields are omitted when empty. `text` is the caption for media.
 | `{"q":"message","chat_id","id"}` | `Message` |
 | `{"q":"messages_by_ids","chat_id","ids":[...]}` | `[Message]` oldest to newest for the ids that still exist; unknown ids are skipped |
 | `{"q":"around","chat_id","id","limit"}` | `[Message]` oldest to newest: the target plus about half of `limit` before and after it. Unknown ids fail; used for search jumps instead of growing the newest-message window |
-| `{"q":"search","text","network"?,"limit"}` | `[{"chat_id","chat_name","network","message":Message}]`, SQLite FTS5 over message text, newest first. `network` limits hits to one network before `limit` applies |
+| `{"q":"search","text","network"?,"chat_id"?,"offset"?,"limit"}` | `[{"chat_id","chat_name","network","account","account_label","message":Message}]`, SQLite FTS5 over message text, newest first. `network` and `chat_id` narrow hits before `offset`/`limit` pagination applies |
 | `{"q":"media","chat_id","id","thumbnail"?}` | `{"path","mime"}`: downloads on first call (network, may block), then cached under `data_dir/media/` |
 | `{"q":"avatar","chat_id"}` | `{"path","mime"}` or `{"path":""}` when there is none: downloads on first call, cached under `data_dir/avatars/` |
 | `{"q":"cache_info"}` | `{"media_bytes","avatar_bytes","files"}` for the media and avatar directories |
@@ -92,15 +92,15 @@ Optional fields are omitted when empty. `text` is the caption for media.
 
 | Command | Effect |
 | :--- | :--- |
-| `wa_login{account?}`, `wa_logout{account?}`, `tg_qr_login`, `tg_login{phone}`, `tg_code{code}`, `tg_password{password}`, `tg_logout`, `status` | WhatsApp QR pairing (code arrives as `wa_qr`). An absent `wa_login` account reuses an unlinked number or reserves the next slug; a slug re-links that number. `wa_logout` with an account unlinks only it, without an account unlinks every number. Telegram linking by QR (URL arrives as `tg_qr`) or by phone/code/2FA; `status` re-emits every state |
+| `wa_login{account?}`, `wa_logout{account?}`, `set_wa_account_label{account,label}`, `tg_qr_login`, `tg_login{phone}`, `tg_code{code}`, `tg_password{password}`, `tg_logout`, `status` | WhatsApp QR pairing (code arrives as `wa_qr`). An absent `wa_login` account reuses an unlinked number or reserves the next slug; a slug re-links that number. `set_wa_account_label` updates the custom display label for that slug. `wa_logout` with an account unlinks only it; without an account unlinks every number. Unlinking WhatsApp or Telegram purges that account's local chats, messages, and cached media. Telegram linking by QR (URL arrives as `tg_qr`) or by phone/code/2FA; `status` re-emits every state |
 | `send{chat_id,text,reply_to?,client_id,mentions?}` | stores a pending message (with `client_id`) at once, then sends it. The status moves to sent or failed. Transient failures (not connected, timeouts, `net.Error`, Telegram `FLOOD_WAIT`) keep the row pending and retry with a 2s → 30s backoff under a stable network id; older pending rows resume at startup and expire after seven days. `mentions` is `[{id,offset,length}]`: Telegram user ids or WhatsApp JIDs with UTF-16 offsets into `text` |
-| `send_media{chat_id,path,filename?,mime,caption?,voice?,duration_ms?,client_id}` | same, for a file on disk. `voice:true` sends a voice note (ogg/opus). A file staged in the app's `upload_tmp/` is deleted once it is sent, canceled, or its account is unlinked; other paths are never touched |
+| `send_media{chat_id,path,filename?,mime,caption?,voice?,duration_ms?,client_id}` | same, for a file on disk (64 MiB upload limit). `voice:true` sends a voice note (ogg/opus). A file staged in the app's `upload_tmp/` is deleted once it is sent, canceled, or its account is unlinked; other paths are never touched |
 | `react{chat_id,id,key}` | an empty `key` removes own reaction |
 | `edit{chat_id,id,text}` | own messages only |
 | `delete{chat_id,id}` | delete for everyone where allowed |
 | `mark_read{chat_id,id}` | sends read receipts, sets unread to 0 |
 | `typing{chat_id,active}` | chat presence/typing |
-| `set_chat{chat_id,pinned?,archived?,muted?}` | local flags in the engine store |
+| `set_chat{chat_id,pinned?,archived?,muted?}` | persists local overrides in `local_flags` in the engine store; never writes upstream MTProto flags |
 | `load_history{chat_id,before_id?}` | fetches older messages from the network (TG `messages.getHistory`; WA on-demand history sync request), stores them, then emits `messages_changed` |
 | `retry{chat_id,client_id}` / `cancel{chat_id,client_id}` | resend a failed message or drop any pending one; cancel also stops its retry loop |
 | `clear_media_cache` | deletes cached media and avatars, clears their store columns; the Rust command reports the freed bytes |
@@ -126,7 +126,8 @@ Optional fields are omitted when empty. `text` is the caption for media.
 ## Sync and storage rules
 
 - One SQLite database (`data_dir/meld.db`, modernc driver, WAL) holds chats, messages, reactions, Telegram peers (access hashes), Telegram update state, and FTS5. whatsmeow keeps its own device store in `data_dir/whatsapp.db`.
-- WhatsApp accounts: `wa_accounts` maps a slug (`wa1`, `wa2`, …) to its JID, label, and push name. `accounts` is keyed by `(network, account)` with Telegram on `account = ''`. One `sqlstore.Container` holds every paired device; the engine runs one client per device and routes each chat command by the slug in the chat id. Logout keeps the row, so the slug, label, and history survive a re-link. A pre-multi-account `meld.db` migrates its `accounts` table and rewrites `wa:<jid>` ids to `wa:wa1:<jid>` in chats, messages, reactions, FTS, and send payloads in one transaction.
+- WhatsApp accounts: `wa_accounts` maps a slug (`wa1`, `wa2`, …) to its JID, label, and push name. `accounts` is keyed by `(network, account)` with Telegram on `account = ''`. One `sqlstore.Container` holds every paired device; the engine runs one client per device and routes each chat command by the slug in the chat id. Unlinking WhatsApp or Telegram purges that account's local chats, messages, and cached media from disk. A pre-multi-account `meld.db` migrates its `accounts` table and rewrites `wa:<jid>` ids to `wa:wa1:<jid>` in chats, messages, reactions, FTS, and send payloads in one transaction.
+- Local flag overrides: `local_flags` stores per-chat `pinned`, `archived`, and `muted` values locally so incoming syncs do not overwrite user choices.
 - WhatsApp: ingest `HistorySync` on linking, capped to 90 days. Ingest live messages, receipts, reactions, edits, revokes, and push names. Skip status broadcasts and newsletters.
 - Telegram: on connect, fetch dialogs (up to 300) and store the last 30 messages of each. Persist update state so messages received while the app was closed are recovered on the next start. Skip broadcast channels; keep groups and supergroups.
 - Unread: Telegram uses the server dialog count, kept current through read updates. WhatsApp counts incoming messages after the chat's last read marker.

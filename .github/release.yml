@@ -1,0 +1,23 @@
+changelog:
+  categories:
+    - title: Bug Fixes
+      labels:
+        - bug
+    - title: Features & Enhancements
+      labels:
+        - enhancement
+    - title: UI & UX
+      labels:
+        - ui/ux
+    - title: Engine
+      labels:
+        - engine
+    - title: WhatsApp
+      labels:
+        - whatsapp
+    - title: Telegram
+      labels:
+        - telegram
+    - title: Documentation
+      labels:
+        - documentation
