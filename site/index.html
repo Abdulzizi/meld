@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Meld: WhatsApp and Telegram in one private inbox</title>
+    <meta name="description" content="Free, open-source macOS app that puts WhatsApp and Telegram in one merged inbox. Runs entirely on-device with no server, no cloud relay, and no subscription." />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Meld: WhatsApp and Telegram in one private inbox" />
+    <meta property="og:description" content="Free, open-source macOS app with an embedded Go engine and local SQLite FTS5 search. Zero server, zero subscription." />
+    <meta property="og:url" content="https://abdulzizi.github.io/meld/" />
+    <meta property="og:image" content="https://abdulzizi.github.io/meld/assets/social-preview.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Meld: WhatsApp and Telegram in one private inbox" />
+    <meta name="twitter:description" content="Free, open-source macOS app with an embedded Go engine and local SQLite FTS5 search." />
+    <meta name="twitter:image" content="https://abdulzizi.github.io/meld/assets/social-preview.png" />
+    <link rel="icon" type="image/svg+xml" href="./assets/icon.svg" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="container header-inner">
+        <a class="brand" href="#top">
+          <img src="./assets/icon.svg" alt="" width="28" height="28" />
+          <span>Meld</span>
+        </a>
+        <nav class="nav-links" aria-label="Primary">
+          <a href="#showcase">Showcase</a>
+          <a href="#features">Features</a>
+          <a href="#architecture">Architecture</a>
+          <a href="#shortcuts">Shortcuts</a>
+          <a href="#privacy">Privacy</a>
+        </nav>
+        <div class="header-actions">
+          <a class="ghost-link" href="https://github.com/Abdulzizi/meld" target="_blank" rel="noreferrer">GitHub</a>
+          <button id="theme-toggle" class="icon-btn" type="button" aria-label="Switch color theme" title="Switch color theme">
+            <span class="theme-dot" aria-hidden="true"></span>
+            <span id="theme-label">Theme</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main id="top">
+      <section class="hero container">
+        <div class="hero-copy">
+          <img class="hero-icon" src="./assets/icon.svg" alt="Meld app icon" width="72" height="72" />
+          <h1>WhatsApp and Telegram in one private inbox.</h1>
+          <p class="hero-lead">A free, open-source macOS app with an embedded Go engine and local SQLite FTS5 search. No server, no relay, no cloud account, no subscription.</p>
+          <div class="cta-row">
+            <a id="download-btn" class="btn btn-primary" href="https://github.com/Abdulzizi/meld/releases" target="_blank" rel="noreferrer">Download for macOS</a>
+            <a class="btn btn-secondary" href="https://github.com/Abdulzizi/meld" target="_blank" rel="noreferrer">View on GitHub</a>
+          </div>
+          <p class="alpha-note">macOS 13+ Apple Silicon · Early alpha (ad-hoc signed, Gatekeeper bypass required) · Unofficial clients carry account risk · MIT License</p>
+        </div>
+      </section>
+
+      <section id="showcase" class="showcase container">
+        <div class="tab-bar" role="tablist" aria-label="App showcase views">
+          <button class="tab-btn is-active" type="button" role="tab" aria-selected="true" data-tab="video">Walkthrough</button>
+          <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="inbox">Unified Inbox</button>
+          <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="search-peek">Search &amp; Quiet Peek</button>
+          <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="drawer-forward">Chat Info &amp; Forward</button>
+        </div>
+
+        <div class="stage">
+          <div class="stage-panel is-active" data-panel="video" role="tabpanel">
+            <div class="video-frame">
+              <video autoplay loop muted playsinline controls preload="metadata" src="./assets/demo.mp4" aria-label="Meld interactive walkthrough"></video>
+            </div>
+          </div>
+          <div class="stage-panel" data-panel="inbox" role="tabpanel">
+            <img class="stage-img" data-dark="./assets/inbox-dark.png" data-light="./assets/inbox-light.png" src="./assets/inbox-dark.png" alt="Meld unified WhatsApp and Telegram inbox" />
+          </div>
+          <div class="stage-panel" data-panel="search-peek" role="tabpanel">
+            <img class="stage-img" data-dark="./assets/search-peek-dark.png" data-light="./assets/search-peek-light.png" src="./assets/search-peek-dark.png" alt="Quick Switcher FTS5 search and Quiet Chat Peek" />
+          </div>
+          <div class="stage-panel" data-panel="drawer-forward" role="tabpanel">
+            <img class="stage-img" data-dark="./assets/drawer-forward-dark.png" data-light="./assets/drawer-forward-light.png" src="./assets/drawer-forward-dark.png" alt="Chat Info drawer with shared media and cross-network forward modal" />
+          </div>
+        </div>
+        <p class="caption">All screenshots and walkthrough clips use synthetic demo data.</p>
+      </section>
+
+      <section id="features" class="section container">
+        <div class="section-head">
+          <h2>Built for daily focus</h2>
+          <p>Native speed, keyboard-first navigation, and full parity across both networks without a browser tab farm.</p>
+        </div>
+        <div class="feature-grid">
+          <article class="card">
+            <h3>Merged inbox &amp; multi-account</h3>
+            <p>WhatsApp (including multiple labeled numbers) and Telegram live in one resizable sidebar with filter pills, draft indicators, and custom local folders.</p>
+          </article>
+          <article class="card">
+            <h3>Quiet Chat Peek</h3>
+            <p>Hold <kbd>⌥</kbd> and click any chat to read recent messages in a floating card without sending read receipts.</p>
+          </article>
+          <article class="card">
+            <h3>Local FTS5 search</h3>
+            <p>Press <kbd>⌘</kbd> <kbd>K</kbd> for Quick Switcher across both networks and archived chats, or <kbd>⌘</kbd> <kbd>F</kbd> for inline match stepping.</p>
+          </article>
+          <article class="card">
+            <h3>Chat Info &amp; forwarding</h3>
+            <p>Inspect shared Media, Files, Links, and group Members from local SQLite, and forward messages across WhatsApp and Telegram.</p>
+          </article>
+          <article class="card">
+            <h3>Rich chat &amp; media</h3>
+            <p>Selection formatting toolbar, emoji picker, replies, reactions, edits, deletes, mentions, voice notes, zoom-pan lightbox, and 2 GiB media cache.</p>
+          </article>
+          <article class="card">
+            <h3>Menu-bar &amp; offline queue</h3>
+            <p>Close-to-tray lifecycle, Dock and tray unread badges, optional launch at login, and exponential retry backoff when offline.</p>
+          </article>
+        </div>
+      </section>
+
+      <section id="architecture" class="section container">
+        <div class="section-head">
+          <h2>Zero server architecture</h2>
+          <p>Meld links a pure-Go protocol engine directly into Tauri and Rust. Traffic goes straight from your Mac to WhatsApp and Telegram.</p>
+        </div>
+        <div class="arch-card">
+          <svg class="arch-svg" viewBox="0 0 920 200" role="img" aria-label="On-device architecture from Vue UI to Tauri Rust IPC, embedded Go engine, local SQLite, WhatsApp, and Telegram">
+            <defs>
+              <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M0 1 L10 5 L0 9 z" class="arch-arrow-fill" />
+              </marker>
+            </defs>
+            <rect x="16" y="56" width="160" height="88" rx="14" class="arch-node" />
+            <text x="96" y="94" text-anchor="middle" class="arch-title">Vue 3 + TS UI</text>
+            <text x="96" y="116" text-anchor="middle" class="arch-sub">Tailwind · reka-ui</text>
+
+            <rect x="228" y="56" width="168" height="88" rx="14" class="arch-node" />
+            <text x="312" y="94" text-anchor="middle" class="arch-title">Tauri v2 / Rust</text>
+            <text x="312" y="116" text-anchor="middle" class="arch-sub">Allowlisted IPC · Audio</text>
+
+            <rect x="448" y="56" width="184" height="88" rx="14" class="arch-node arch-node-accent" />
+            <text x="540" y="94" text-anchor="middle" class="arch-title">Go Engine (cgo)</text>
+            <text x="540" y="116" text-anchor="middle" class="arch-sub">whatsmeow · gotd/td</text>
+
+            <rect x="692" y="14" width="212" height="50" rx="12" class="arch-node" />
+            <text x="798" y="44" text-anchor="middle" class="arch-title">Local SQLite (FTS5)</text>
+
+            <rect x="692" y="75" width="212" height="50" rx="12" class="arch-node" />
+            <text x="798" y="105" text-anchor="middle" class="arch-title">WhatsApp Web</text>
+
+            <rect x="692" y="136" width="212" height="50" rx="12" class="arch-node" />
+            <text x="798" y="166" text-anchor="middle" class="arch-title">Telegram MTProto</text>
+
+            <line x1="176" y1="100" x2="224" y2="100" class="arch-line" marker-start="url(#arrow)" marker-end="url(#arrow)" />
+            <line x1="396" y1="100" x2="444" y2="100" class="arch-line" marker-start="url(#arrow)" marker-end="url(#arrow)" />
+            <line x1="632" y1="80" x2="688" y2="41" class="arch-line" marker-end="url(#arrow)" />
+            <line x1="632" y1="100" x2="688" y2="100" class="arch-line" marker-end="url(#arrow)" />
+            <line x1="632" y1="120" x2="688" y2="159" class="arch-line" marker-end="url(#arrow)" />
+          </svg>
+        </div>
+      </section>
+
+      <section id="shortcuts" class="section container">
+        <div class="section-head">
+          <h2>Keyboard shortcuts</h2>
+        </div>
+        <div class="shortcut-grid">
+          <div class="shortcut-row"><span>Quick Switcher &amp; search</span><span><kbd>⌘</kbd> <kbd>K</kbd></span></div>
+          <div class="shortcut-row"><span>Inline chat search</span><span><kbd>⌘</kbd> <kbd>F</kbd></span></div>
+          <div class="shortcut-row"><span>Next unread chat</span><span><kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>U</kbd></span></div>
+          <div class="shortcut-row"><span>Switch sidebar filter</span><span><kbd>⌘</kbd> <kbd>1</kbd>..<kbd>5</kbd></span></div>
+          <div class="shortcut-row"><span>Step visible chats</span><span><kbd>⌥</kbd> <kbd>↑</kbd>/<kbd>↓</kbd></span></div>
+          <div class="shortcut-row"><span>Quiet Chat Peek</span><span><kbd>⌥</kbd> + Click</span></div>
+          <div class="shortcut-row"><span>Edit last message</span><span><kbd>↑</kbd></span></div>
+          <div class="shortcut-row"><span>Format selection</span><span><kbd>⌘</kbd> <kbd>B</kbd> <kbd>I</kbd> <kbd>E</kbd></span></div>
+        </div>
+      </section>
+
+      <section id="privacy" class="section container two-col">
+        <div class="card">
+          <h3>Install on macOS</h3>
+          <ol class="steps">
+            <li>Download the latest Apple Silicon <code>.dmg</code> from GitHub Releases.</li>
+            <li>Drag <strong>Meld.app</strong> into <strong>Applications</strong>.</li>
+            <li>Bypass Gatekeeper (ad-hoc signed): right-click <strong>Meld.app → Open</strong>, or run <code>xattr -cr /Applications/Meld.app</code>.</li>
+            <li>Scan QR codes to link WhatsApp and Telegram. Official releases need no API setup.</li>
+          </ol>
+        </div>
+        <div class="card">
+          <h3>Privacy &amp; hardening</h3>
+          <ul class="checks">
+            <li>Strict production CSP and allowlisted IPC commands.</li>
+            <li>No telemetry, analytics, or crash-reporting backend.</li>
+            <li>Canonical path containment for uploads and cached media.</li>
+            <li><code>0700</code>/<code>0600</code> local permissions on app data, DBs, and sessions.</li>
+            <li>Drafts and recent emoji clear automatically on Sign Out.</li>
+          </ul>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer container">
+      <p>Meld is open source under the <a href="https://github.com/Abdulzizi/meld/blob/main/LICENSE">MIT License</a>.</p>
+      <div class="footer-links">
+        <a href="https://github.com/Abdulzizi/meld/releases">Releases</a>
+        <a href="https://github.com/Abdulzizi/meld/blob/main/CHANGELOG.md">Changelog</a>
+        <a href="https://github.com/Abdulzizi/meld/blob/main/.github/SECURITY.md">Security</a>
+        <a href="https://github.com/Abdulzizi/meld/blob/main/.github/CONTRIBUTING.md">Contributing</a>
+      </div>
+    </footer>
+
+    <script src="./app.js"></script>
+  </body>
+</html>
