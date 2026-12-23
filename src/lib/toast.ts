@@ -19,6 +19,13 @@ export const toasts = reactive<Toast[]>([]);
 
 let nextId = 1;
 
+export function dismissToast(id: number): void {
+  const idx = toasts.findIndex((t) => t.id === id);
+  if (idx !== -1) {
+    toasts.splice(idx, 1);
+  }
+}
+
 export function showToast(message: string, action?: ToastAction): void {
   const id = nextId++;
   toasts.push({ id, message, action });
@@ -26,10 +33,7 @@ export function showToast(message: string, action?: ToastAction): void {
     toasts.splice(0, toasts.length - MAX_VISIBLE);
   }
   setTimeout(() => {
-    const idx = toasts.findIndex((t) => t.id === id);
-    if (idx !== -1) {
-      toasts.splice(idx, 1);
-    }
+    dismissToast(id);
   }, action ? ACTION_DISMISS_MS : DISMISS_MS);
 }
 

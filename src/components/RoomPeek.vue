@@ -16,7 +16,8 @@ import Mic01Icon from "@hugeicons/core-free-icons/Mic01Icon";
 import PlayIcon from "@hugeicons/core-free-icons/PlayIcon";
 import { peekRoom, type RoomSummary, type TimelineItem } from "@/lib/ipc";
 import { networkLabel, formatTime, toEpochMs } from "@/lib/format";
-import { stripReplyFallback } from "@/lib/richtext";
+import { sidebarWidth } from "@/lib/prefs";
+import { renderRichMessage } from "@/lib/richtext";
 import {
   formatDuration,
   formatFileSize,
@@ -74,6 +75,20 @@ async function loadPreview(room: RoomSummary | null): Promise<void> {
   }
 }
 
+function scrollToBottomIfNear(): void {
+  const el = scroller.value;
+  if (!el) {
+    return;
+  }
+  if (el.scrollHeight - el.scrollTop - el.clientHeight <= 48) {
+    void nextTick(() => {
+      if (scroller.value) {
+        scroller.value.scrollTop = scroller.value.scrollHeight;
+      }
+    });
+  }
+}
+
 function loadThumbs(list: TimelineItem[]): void {
   for (const item of list) {
     if (item.kind !== "image" && item.kind !== "sticker") {
@@ -92,7 +107,17 @@ function loadThumbs(list: TimelineItem[]): void {
       mode: "file",
     })
       .then((url) => {
+        const el = scroller.value;
+        const nearBottom =
+          !el || el.scrollHeight - el.scrollTop - el.clientHeight <= 48;
         thumbs.value = { ...thumbs.value, [item.event_id]: url };
+        if (nearBottom) {
+          void nextTick(() => {
+            if (scroller.value) {
+              scroller.value.scrollTop = scroller.value.scrollHeight;
+            }
+          });
+        }
       })
       .catch(() => {});
   }
@@ -146,7 +171,8 @@ watch(
     <DialogPortal>
       <DialogOverlay class="fixed inset-0 z-40 bg-transparent" />
       <DialogContent
-        class="fixed bottom-4 left-4 top-4 z-50 flex w-[min(360px,calc(100vw-2rem))] flex-col overflow-hidden rounded-[14px] border border-border bg-background shadow-2xl outline-none md:left-[292px] lg:left-[340px]"
+        :style="{ '--peek-left': `${sidebarWidth + 12}px` }"
+        class="fixed bottom-4 left-4 top-4 z-50 flex w-[min(360px,calc(100vw-2rem))] flex-col overflow-hidden rounded-[14px] border border-border bg-background shadow-float outline-none md:left-[var(--peek-left)]"
       >
         <DialogTitle class="sr-only">
           Preview of {{ room?.name || room?.room_id || "chat" }}
@@ -166,6 +192,7 @@ watch(
             :avatar-url="room.avatar_url"
             :is-dm="room.is_dm"
             size="sm"
+            cutout="canvas"
           />
           <div class="min-w-0 flex-1">
             <p class="truncate text-[0.875rem] font-semibold leading-tight text-foreground">
@@ -212,26 +239,44 @@ watch(
               <div
                 class="max-w-[85%] rounded-[12px] px-2.5 py-1.5 text-[0.8125rem] leading-[1.35]"
                 :class="
-                  item.is_own
-                    ? 'bg-primary/15 text-foreground'
-                    : 'bg-sidebar text-foreground'
+                  item.kind === 'redacted'
+                    ? 'bg-sidebar border border-border text-muted-foreground'
+                    : item.is_own
+                      ? 'bg-primary text-primary-foreground'
+                      : 'bg-bubble-in text-bubble-in-foreground'
                 "
               >
                 <template v-if="thumbs[item.event_id]">
-                  <img
-                    :src="thumbs[item.event_id]"
-                    alt=""
-                    class="max-h-40 w-auto rounded-[8px]"
+                  <div
+                    :style="
+                      item.media?.width && item.media?.height
+                        ? { aspectRatio: `${item.media.width} / ${item.media.height}` }
+                        : undefined
+                    "
+                    class="max-h-40 max-w-[240px] overflow-hidden rounded-[8px]"
+                  >
+                    <img
+                      :src="thumbs[item.event_id]"
+                      :width="item.media?.width || 240"
+                      :height="item.media?.height || 180"
+                      alt=""
+                      class="max-h-40 max-w-[240px] w-auto rounded-[8px] object-cover"
+                      @load="scrollToBottomIfNear"
+                    />
+                  </div>
+                  <div
+                    v-if="item.body"
+                    class="mt-1 rich-body [overflow-wrap:anywhere]"
+                    :class="item.is_own ? 'rich-body-own' : undefined"
+                    v-html="renderRichMessage(item.body, Boolean(item.reply_to))"
                   />
-                  <p v-if="item.body" class="mt-1 [overflow-wrap:anywhere]">
-                    {{ stripReplyFallback(item.body) }}
-                  </p>
                 </template>
                 <template
                   v-else-if="item.kind === 'video' || item.kind === 'audio' || item.kind === 'file'"
                 >
                   <span
-                    class="flex items-center gap-1.5 text-[0.75rem] text-muted-foreground"
+                    class="flex items-center gap-1.5 text-[0.75rem]"
+                    :class="item.is_own ? 'text-bubble-out-meta' : 'text-muted-foreground'"
                   >
                     <HugeiconsIcon
                       :icon="mediaIcon(item)"
@@ -241,24 +286,36 @@ watch(
                     />
                     <span class="truncate">{{ mediaLabel(item) }}</span>
                   </span>
-                  <p v-if="item.body" class="mt-1 [overflow-wrap:anywhere]">
-                    {{ stripReplyFallback(item.body) }}
-                  </p>
+                  <div
+                    v-if="item.body"
+                    class="mt-1 rich-body [overflow-wrap:anywhere]"
+                    :class="item.is_own ? 'rich-body-own' : undefined"
+                    v-html="renderRichMessage(item.body, Boolean(item.reply_to))"
+                  />
                 </template>
                 <template v-else-if="item.kind === 'image' || item.kind === 'sticker'">
-                  <span class="text-[0.75rem] text-muted-foreground">
+                  <span
+                    class="text-[0.75rem]"
+                    :class="item.is_own ? 'text-bubble-out-meta' : 'text-muted-foreground'"
+                  >
                     Image
                   </span>
-                  <p v-if="item.body" class="mt-1 [overflow-wrap:anywhere]">
-                    {{ stripReplyFallback(item.body) }}
-                  </p>
+                  <div
+                    v-if="item.body"
+                    class="mt-1 rich-body [overflow-wrap:anywhere]"
+                    :class="item.is_own ? 'rich-body-own' : undefined"
+                    v-html="renderRichMessage(item.body, Boolean(item.reply_to))"
+                  />
                 </template>
-                <span v-else-if="item.kind === 'redacted'" class="italic text-muted-foreground">
+                <span v-else-if="item.kind === 'redacted'" class="italic">
                   Message deleted
                 </span>
-                <span v-else class="[overflow-wrap:anywhere]">
-                  {{ stripReplyFallback(item.body || item.kind) }}
-                </span>
+                <div
+                  v-else
+                  class="rich-body [overflow-wrap:anywhere]"
+                  :class="item.is_own ? 'rich-body-own' : undefined"
+                  v-html="renderRichMessage(item.body || item.kind, Boolean(item.reply_to))"
+                />
               </div>
               <time class="px-1 text-[0.625rem] tabular-nums text-muted-foreground" :datetime="new Date(toEpochMs(item.ts)).toISOString()">
                 {{ formatTime(item.ts) }}

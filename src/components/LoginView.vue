@@ -30,6 +30,11 @@ const props = defineProps<{
   theme: ThemePreference;
 }>();
 
+const isMacDesktop =
+  typeof navigator !== "undefined" &&
+  /Mac/i.test(navigator.platform || navigator.userAgent) &&
+  !/iPhone|iPad|Android/i.test(navigator.userAgent);
+
 const emit = defineEmits<{
   (e: "complete"): void;
   (e: "cycle-theme"): void;
@@ -140,7 +145,8 @@ function handleContinue(): void {
   <main
     class="min-h-[100dvh] bg-sidebar flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]"
   >
-    <div class="flex items-center justify-end px-4 pt-3 pb-2 shrink-0">
+    <div v-if="isMacDesktop" data-tauri-drag-region class="h-7 shrink-0" />
+    <div data-tauri-drag-region class="flex items-center justify-end px-4 pt-3 pb-2 shrink-0">
       <Tooltip>
         <TooltipTrigger as-child>
           <Button

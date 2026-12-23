@@ -98,5 +98,8 @@ jobs:
       - name: TypeScript and Vue typecheck
         run: pnpm exec vue-tsc --noEmit
 
+      - name: Frontend unit tests
+        run: pnpm test
+
       - name: Frontend build
         run: pnpm build

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from "vue";
+import { computed, nextTick, reactive, ref, watch } from "vue";
 import { HugeiconsIcon } from "@hugeicons/vue";
 import Alert02Icon from "@hugeicons/core-free-icons/Alert02Icon";
 import Cancel01Icon from "@hugeicons/core-free-icons/Cancel01Icon";
@@ -85,6 +85,8 @@ const showTgLinkFlow = computed(
     (telegram.state === "connecting" && !telegram.id),
 );
 
+const isEditingWa = computed(() => editingWaAccount.value !== null);
+
 const isPairing = computed(
   () =>
     whatsappAdd.busy ||
@@ -118,6 +120,13 @@ function waTitle(entry: WhatsAppAccountState): string {
 function startRenameWa(entry: WhatsAppAccountState): void {
   editingWaAccount.value = entry.account;
   editingWaLabel.value = entry.label.trim() || entry.name.trim() || "";
+  void nextTick(() => {
+    const input = document.getElementById(`wa-rename-${entry.account}`);
+    if (input instanceof HTMLInputElement) {
+      input.focus();
+      input.select();
+    }
+  });
 }
 
 function cancelRenameWa(): void {
@@ -217,6 +226,11 @@ function handleOpenChange(nextOpen: boolean): void {
 }
 
 function handleDialogEscape(event: KeyboardEvent): void {
+  if (editingWaAccount.value !== null) {
+    event.preventDefault();
+    cancelRenameWa();
+    return;
+  }
   if (isPairing.value) {
     event.preventDefault();
     exitPairing();
@@ -269,6 +283,8 @@ watch(
 defineExpose({
   isPairing,
   exitPairing,
+  isEditingWa,
+  cancelRenameWa,
 });
 </script>
 
@@ -422,6 +438,7 @@ defineExpose({
                   @submit.prevent="saveRenameWa(entry)"
                 >
                   <Input
+                    :id="`wa-rename-${entry.account}`"
                     v-model="editingWaLabel"
                     type="text"
                     maxlength="40"
