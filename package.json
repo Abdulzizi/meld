@@ -11,7 +11,7 @@
   },
   "dependencies": {
     "@hugeicons/core-free-icons": "^4.4.0",
-    "@hugeicons/vue": "^1.0.8",
+    "@hugeicons/vue": "^1.0.9",
     "@tanstack/vue-virtual": "3.13.58",
     "@tauri-apps/api": "2.13.0",
     "@tauri-apps/plugin-notification": "2.8.1",

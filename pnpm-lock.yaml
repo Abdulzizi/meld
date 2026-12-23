@@ -12,8 +12,8 @@ importers:
         specifier: ^4.4.0
         version: 4.4.0
       '@hugeicons/vue':
-        specifier: ^1.0.8
-        version: 1.0.8(vue@3.5.47(typescript@6.0.3))
+        specifier: ^1.0.9
+        version: 1.0.9(vue@3.5.47(typescript@6.0.3))
       '@tanstack/vue-virtual':
         specifier: 3.13.58
         version: 3.13.58(vue@3.5.47(typescript@6.0.3))
@@ -106,8 +106,8 @@ packages:
   '@hugeicons/core-free-icons@4.4.0':
     resolution: {integrity: sha512-7Mz8bmGoY6tZ6l3C2TXwNMLVSr0I8HPwjjFIERAuJFj3rWwLxdF2ZLkDqdrVuEE1dx5b/VXyIsP4WoSU6Q40KQ==}
 
-  '@hugeicons/vue@1.0.8':
-    resolution: {integrity: sha512-T1fNH9/+0QntvNsWJRpWj9AlSXpHkHPNdf35/UWcVWQpPzm2BbH1heW2pSIKRka6NoXSte2vzNRJmmriRPfxIQ==}
+  '@hugeicons/vue@1.0.9':
+    resolution: {integrity: sha512-D/fFaBgMEinyLpugTXXPMrtbVWxAjwCSKmAusxSGIg1Cc/JTgewTV+UdqJuRm3PBIm6QOOKfobgLQxDQAe5V8g==}
     peerDependencies:
       vue: ^2.6.0 || ^3.0.0
 
@@ -820,7 +820,7 @@ snapshots:
 
   '@hugeicons/core-free-icons@4.4.0': {}
 
-  '@hugeicons/vue@1.0.8(vue@3.5.47(typescript@6.0.3))':
+  '@hugeicons/vue@1.0.9(vue@3.5.47(typescript@6.0.3))':
     dependencies:
       vue: 3.5.47(typescript@6.0.3)
 
