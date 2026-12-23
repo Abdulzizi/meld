@@ -5,6 +5,7 @@ import Archive01Icon from "@hugeicons/core-free-icons/Archive01Icon";
 import ArrowLeft01Icon from "@hugeicons/core-free-icons/ArrowLeft01Icon";
 import Folder01Icon from "@hugeicons/core-free-icons/Folder01Icon";
 import FolderAddIcon from "@hugeicons/core-free-icons/FolderAddIcon";
+import InformationCircleIcon from "@hugeicons/core-free-icons/InformationCircleIcon";
 import MoreHorizontalIcon from "@hugeicons/core-free-icons/MoreHorizontalIcon";
 import Notification01Icon from "@hugeicons/core-free-icons/Notification01Icon";
 import NotificationOff01Icon from "@hugeicons/core-free-icons/NotificationOff01Icon";
@@ -31,11 +32,13 @@ const props = defineProps<{
   roomSubtitle: string;
   folders: Folder[];
   searchOpen: boolean;
+  infoOpen: boolean;
 }>();
 
 const emit = defineEmits<{
   (e: "back"): void;
   (e: "toggle-search"): void;
+  (e: "toggle-info"): void;
   (e: "toggle-pin"): void;
   (e: "toggle-mute"): void;
   (e: "toggle-archive"): void;
@@ -81,27 +84,34 @@ function isRoomInFolder(folder: Folder): boolean {
           />
         </button>
 
-        <RoomAvatar
-          :name="roomTitle"
-          :room-id="room.room_id"
-          :network="room.network"
-          :avatar-url="room.avatar_url"
-          :is-dm="room.is_dm"
-          size="sm"
-          cutout="canvas"
-        />
+        <button
+          type="button"
+          title="Chat info & shared media"
+          class="flex items-center gap-2.5 md:gap-3 min-w-0 rounded-[10px] py-1 pr-2 text-left transition-colors hover:bg-row-hover focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+          @click="emit('toggle-info')"
+        >
+          <RoomAvatar
+            :name="roomTitle"
+            :room-id="room.room_id"
+            :network="room.network"
+            :avatar-url="room.avatar_url"
+            :is-dm="room.is_dm"
+            size="sm"
+            cutout="canvas"
+          />
 
-        <div class="min-w-0 flex flex-col gap-0.5">
-          <h2 class="text-[0.9375rem] font-semibold tracking-[-0.01em] text-foreground truncate leading-tight">
-            {{ roomTitle }}
-          </h2>
-          <span
-            class="text-[0.75rem] truncate leading-tight"
-            :class="typingSubtitle ? 'text-accent-text font-medium' : 'text-muted-foreground'"
-          >
-            {{ typingSubtitle || roomSubtitle }}
-          </span>
-        </div>
+          <div class="min-w-0 flex flex-col gap-0.5">
+            <h2 class="text-[0.9375rem] font-semibold tracking-[-0.01em] text-foreground truncate leading-tight">
+              {{ roomTitle }}
+            </h2>
+            <span
+              class="text-[0.75rem] truncate leading-tight"
+              :class="typingSubtitle ? 'text-accent-text font-medium' : 'text-muted-foreground'"
+            >
+              {{ typingSubtitle || roomSubtitle }}
+            </span>
+          </div>
+        </button>
       </div>
 
       <div class="flex items-center gap-1 shrink-0">
@@ -127,6 +137,30 @@ function isRoomInFolder(folder: Folder): boolean {
             </TooltipTrigger>
             <TooltipContent side="bottom">
               Search in chat (Cmd+F)
+            </TooltipContent>
+          </Tooltip>
+
+          <Tooltip>
+            <TooltipTrigger as-child>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Chat info"
+                :aria-pressed="infoOpen"
+                :class="infoOpen ? 'bg-accent text-accent-text' : undefined"
+                @click="emit('toggle-info')"
+              >
+                <HugeiconsIcon
+                  :icon="InformationCircleIcon"
+                  :size="18"
+                  :stroke-width="1.75"
+                  aria-hidden="true"
+                />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom">
+              Chat info
             </TooltipContent>
           </Tooltip>
 
@@ -285,6 +319,15 @@ function isRoomInFolder(folder: Folder): boolean {
             </Tooltip>
 
             <DropdownMenuContent align="end" class="w-56">
+              <DropdownMenuItem @select="emit('toggle-info')">
+                <HugeiconsIcon
+                  :icon="InformationCircleIcon"
+                  :size="16"
+                  :stroke-width="1.75"
+                  aria-hidden="true"
+                />
+                <span>Chat info</span>
+              </DropdownMenuItem>
               <DropdownMenuItem class="md:hidden" @select="emit('toggle-search')">
                 <HugeiconsIcon
                   :icon="Search01Icon"

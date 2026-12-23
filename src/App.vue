@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from "vue";
 import ChatPane from "@/components/ChatPane.vue";
 import LoginView from "@/components/LoginView.vue";
 import RoomList from "@/components/RoomList.vue";
-import RoomPeek from "@/components/RoomPeek.vue";
-import SearchModal from "@/components/SearchModal.vue";
-import SettingsModal, { type SettingsTab } from "@/components/SettingsModal.vue";
+import type { SettingsTab } from "@/components/SettingsModal.vue";
 import ToastHost from "@/components/ToastHost.vue";
+
+const RoomPeek = defineAsyncComponent(() => import("@/components/RoomPeek.vue"));
+const SearchModal = defineAsyncComponent(() => import("@/components/SearchModal.vue"));
+const SettingsModal = defineAsyncComponent(() => import("@/components/SettingsModal.vue"));
 import { Button } from "@/components/ui/button";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useEngineAccounts } from "@/lib/engineAccounts";
@@ -460,6 +462,7 @@ async function handleDeleteFolder(folderId: string): Promise<void> {
         @toggle-pin="togglePin"
         @toggle-mute="toggleMute"
         @toggle-archive="toggleArchive"
+        @mark-read="markRoomRead"
         @toggle-folder="toggleRoomInFolder"
         @open-categories="openSettings('categories')"
         @open-accounts="openSettings('accounts')"
@@ -483,6 +486,7 @@ async function handleDeleteFolder(folderId: string): Promise<void> {
       >
         <ChatPane
           :room="selectedRoom"
+          :rooms="rooms"
           :items="timelineItems"
           :highlight-event-id="highlightEventId"
           :search-active="searchAnchor?.roomId === selectedRoomId"

@@ -2,6 +2,7 @@
 import { HugeiconsIcon } from "@hugeicons/vue";
 import AlertCircleIcon from "@hugeicons/core-free-icons/AlertCircleIcon";
 import ArrowTurnBackwardIcon from "@hugeicons/core-free-icons/ArrowTurnBackwardIcon";
+import ArrowTurnForwardIcon from "@hugeicons/core-free-icons/ArrowTurnForwardIcon";
 import Clock01Icon from "@hugeicons/core-free-icons/Clock01Icon";
 import Copy01Icon from "@hugeicons/core-free-icons/Copy01Icon";
 import Delete02Icon from "@hugeicons/core-free-icons/Delete02Icon";
@@ -66,6 +67,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: "react", eventId: string, key: string): void;
   (e: "reply", item: TimelineItem): void;
+  (e: "forward", item: TimelineItem): void;
   (e: "edit", item: TimelineItem): void;
   (e: "delete", item: TimelineItem): void;
   (e: "retry-send", localEchoId: string): void;
@@ -102,12 +104,21 @@ function canDelete(item: TimelineItem): boolean {
   return item.is_own && item.kind !== "redacted" && isRemoteEvent(item);
 }
 
+function canForward(item: TimelineItem): boolean {
+  return (
+    item.kind !== "redacted" &&
+    item.kind !== "notice" &&
+    item.kind !== "sticker" &&
+    isRemoteTimelineItem(item)
+  );
+}
+
 function hasAnyMenuAction(item: TimelineItem): boolean {
-  return canActOn(item) || canCopy(item) || canCopyImage(item);
+  return canActOn(item) || canForward(item) || canCopy(item) || canCopyImage(item);
 }
 
 function hasMoreMenuAction(item: TimelineItem): boolean {
-  return canCopy(item) || canCopyImage(item) || canEdit(item) || canDelete(item);
+  return canForward(item) || canCopy(item) || canCopyImage(item) || canEdit(item) || canDelete(item);
 }
 
 function hasReacted(item: TimelineItem, key: string): boolean {
@@ -252,14 +263,15 @@ function copyItemText(item: TimelineItem): void {
     .catch(() => showToast("Could not copy"));
 }
 
-function onBubbleDblClick(): void {
+function onBubbleDblClick(event: MouseEvent): void {
   if (!canActOn(props.entry.item)) {
     return;
   }
-  const selection = window.getSelection?.()?.toString() ?? "";
-  if (selection.length > 0) {
+  const target = event.target as Element | null;
+  if (target?.closest("a, button, input, textarea, video, audio, [role='slider']")) {
     return;
   }
+  window.getSelection?.()?.removeAllRanges();
   emit("reply", props.entry.item);
 }
 </script>
@@ -380,6 +392,18 @@ function onBubbleDblClick(): void {
                   <span>Reply</span>
                 </DropdownMenuItem>
                 <DropdownMenuItem
+                  v-if="canForward(entry.item)"
+                  @select="emit('forward', entry.item)"
+                >
+                  <HugeiconsIcon
+                    :icon="ArrowTurnForwardIcon"
+                    :size="16"
+                    :stroke-width="1.75"
+                    aria-hidden="true"
+                  />
+                  <span>Forward</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem
                   v-if="canCopy(entry.item)"
                   @select="copyItemText(entry.item)"
                 >
@@ -464,6 +488,18 @@ function onBubbleDblClick(): void {
                 <TooltipContent side="top">More actions</TooltipContent>
               </Tooltip>
               <DropdownMenuContent align="end" class="w-44">
+                <DropdownMenuItem
+                  v-if="canForward(entry.item)"
+                  @select="emit('forward', entry.item)"
+                >
+                  <HugeiconsIcon
+                    :icon="ArrowTurnForwardIcon"
+                    :size="15"
+                    :stroke-width="1.75"
+                    aria-hidden="true"
+                  />
+                  <span>Forward</span>
+                </DropdownMenuItem>
                 <DropdownMenuItem
                   v-if="canCopy(entry.item)"
                   @select="copyItemText(entry.item)"
@@ -692,7 +728,8 @@ function onBubbleDblClick(): void {
                   "
                   type="button"
                   :title="entry.item.send_error"
-                  class="meld-fade-in pointer-events-auto inline-flex items-center gap-0.5 rounded-md px-1 py-0.5 font-medium hover:bg-row-hover focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+                  class="meld-fade-in pointer-events-auto inline-flex items-center gap-0.5 rounded-md px-1 py-0.5 font-medium focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+                  :class="isStandaloneVisual(entry.item) ? 'hover:bg-white/20' : 'hover:bg-primary-foreground/20'"
                   @click="emit('retry-send', entry.item.local_echo_id)"
                 >
                   <HugeiconsIcon
@@ -771,6 +808,18 @@ function onBubbleDblClick(): void {
                 aria-hidden="true"
               />
               <span>Reply</span>
+            </ContextMenuItem>
+            <ContextMenuItem
+              v-if="canForward(entry.item)"
+              @select="emit('forward', entry.item)"
+            >
+              <HugeiconsIcon
+                :icon="ArrowTurnForwardIcon"
+                :size="16"
+                :stroke-width="1.75"
+                aria-hidden="true"
+              />
+              <span>Forward</span>
             </ContextMenuItem>
             <ContextMenuItem
               v-if="canCopy(entry.item)"
@@ -869,6 +918,18 @@ function onBubbleDblClick(): void {
                     aria-hidden="true"
                   />
                   <span>Reply</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  v-if="canForward(entry.item)"
+                  @select="emit('forward', entry.item)"
+                >
+                  <HugeiconsIcon
+                    :icon="ArrowTurnForwardIcon"
+                    :size="16"
+                    :stroke-width="1.75"
+                    aria-hidden="true"
+                  />
+                  <span>Forward</span>
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   v-if="canCopy(entry.item)"
@@ -981,6 +1042,18 @@ function onBubbleDblClick(): void {
                 <TooltipContent side="top">More actions</TooltipContent>
               </Tooltip>
               <DropdownMenuContent align="start" class="w-40">
+                <DropdownMenuItem
+                  v-if="canForward(entry.item)"
+                  @select="emit('forward', entry.item)"
+                >
+                  <HugeiconsIcon
+                    :icon="ArrowTurnForwardIcon"
+                    :size="15"
+                    :stroke-width="1.75"
+                    aria-hidden="true"
+                  />
+                  <span>Forward</span>
+                </DropdownMenuItem>
                 <DropdownMenuItem
                   v-if="canCopy(entry.item)"
                   @select="copyItemText(entry.item)"

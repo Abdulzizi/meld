@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch, type ComponentPublicInstance } from "vue";
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch, type ComponentPublicInstance } from "vue";
 import { useVirtualizer } from "@tanstack/vue-virtual";
 import appIcon from "../../src-tauri/icons/icon.svg";
 import { HugeiconsIcon } from "@hugeicons/vue";
@@ -22,7 +22,9 @@ import {
   toEpochMs,
 } from "@/lib/format";
 import { stripReplyFallback } from "@/lib/richtext";
-import MediaLightbox from "./MediaLightbox.vue";
+const MediaLightbox = defineAsyncComponent(() => import("./MediaLightbox.vue"));
+const ChatInfoDrawer = defineAsyncComponent(() => import("./chat/ChatInfoDrawer.vue"));
+const ForwardModal = defineAsyncComponent(() => import("./chat/ForwardModal.vue"));
 import { Button } from "./ui/button";
 import {
   Dialog,
@@ -47,6 +49,7 @@ const CLUSTER_WINDOW_MS = 3 * 60 * 1000;
 
 const props = defineProps<{
   room: RoomSummary | null;
+  rooms: RoomSummary[];
   items: TimelineItem[];
   highlightEventId?: string | null;
   typingUsers: TypingUser[];
@@ -97,7 +100,9 @@ const unreadDividerEventId = ref<string | null>(null);
 const freshMessageIds = ref<Set<string>>(new Set());
 const swipeOffsetX = ref(0);
 const deleteTarget = ref<TimelineItem | null>(null);
+const forwardTarget = ref<TimelineItem | null>(null);
 const lightboxItem = ref<TimelineItem | null>(null);
+const infoOpen = ref(false);
 const activeVideoControls = ref<Record<string, boolean>>({});
 const dragActive = ref(false);
 const flashedEventId = ref<string | null>(null);
@@ -641,6 +646,8 @@ watch(
     dragDepth = 0;
     dragActive.value = false;
     deleteTarget.value = null;
+    forwardTarget.value = null;
+    infoOpen.value = false;
     flashedEventId.value = null;
     searchHighlightQuery.value = "";
     autoPaginateBlockedUntil = Date.now() + 600;
@@ -920,6 +927,8 @@ onUnmounted(() => {
     </div>
 
     <template v-else>
+      <div class="relative flex-1 min-w-0 min-h-0 flex flex-row overflow-hidden">
+        <div class="relative flex-1 min-w-0 min-h-0 flex flex-col">
       <div class="relative flex-1 min-h-0 flex flex-col">
         <div class="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-col">
           <ChatHeader
@@ -928,8 +937,10 @@ onUnmounted(() => {
             :room-subtitle="roomSubtitle"
             :folders="folders"
             :search-open="Boolean(inChatSearchOpen)"
+            :info-open="infoOpen"
             @back="emit('back')"
             @toggle-search="emit('update:inChatSearchOpen', !inChatSearchOpen)"
+            @toggle-info="infoOpen = !infoOpen"
             @toggle-pin="emit('toggle-pin', room.room_id)"
             @toggle-mute="emit('toggle-mute', room.room_id)"
             @toggle-archive="emit('toggle-archive', room.room_id)"
@@ -1000,7 +1011,7 @@ onUnmounted(() => {
 
             <div v-else class="mx-auto flex w-full max-w-[820px] flex-1 flex-col">
               <div
-                v-if="searchActive"
+                v-if="searchActive && !inChatSearchOpen"
                 role="status"
                 class="mb-3 flex shrink-0 items-center justify-between gap-3 rounded-[10px] border border-border bg-sidebar px-3 py-2 text-[0.75rem]"
               >
@@ -1057,6 +1068,7 @@ onUnmounted(() => {
                       :reaction-motion="reactionMotion"
                       @react="(eventId, key) => emit('react', eventId, key)"
                       @reply="(item) => composerRef?.startReply(item)"
+                      @forward="(item) => { forwardTarget = item; }"
                       @edit="(item) => composerRef?.startEdit(item)"
                       @delete="(item) => { deleteTarget = item; }"
                       @retry-send="(id) => emit('retry-send', id)"
@@ -1074,15 +1086,21 @@ onUnmounted(() => {
 
         <Transition name="meld-pop">
           <button
-            v-if="showJumpButton"
+            v-if="showJumpButton || searchActive"
             type="button"
-            aria-label="Scroll to latest messages"
+            :aria-label="searchActive ? 'Jump to latest messages' : 'Scroll to latest messages'"
             class="absolute bottom-3 right-3 md:right-6 z-10 inline-flex h-11 min-w-11 md:h-9 md:min-w-9 items-center justify-center gap-1.5 rounded-full surface-glass border border-border text-foreground shadow-float hover:bg-row-hover transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-            :class="unseenWhileScrolled > 0 ? 'px-3' : 'w-11 md:w-9'"
-            @click="scrollToBottom(true)"
+            :class="searchActive || unseenWhileScrolled > 0 ? 'px-3' : 'w-11 md:w-9'"
+            @click="searchActive ? emit('jump-to-latest') : scrollToBottom(true)"
           >
             <span
-              v-if="unseenWhileScrolled > 0"
+              v-if="searchActive"
+              class="text-[0.75rem] font-medium leading-none"
+            >
+              Latest
+            </span>
+            <span
+              v-else-if="unseenWhileScrolled > 0"
               class="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1.5 text-[0.6875rem] font-semibold leading-none text-primary-foreground tabular-nums"
             >
               {{ unseenWhileScrolled }}
@@ -1111,6 +1129,21 @@ onUnmounted(() => {
         @typing="(roomId, typing) => emit('typing', roomId, typing)"
         @scrolled-send="onScrolledSend"
       />
+        </div>
+
+        <ChatInfoDrawer
+          :open="infoOpen"
+          :room="room"
+          :show-account-badge="showAccountBadge"
+          @close="infoOpen = false"
+          @toggle-pin="emit('toggle-pin', room.room_id)"
+          @toggle-mute="emit('toggle-mute', room.room_id)"
+          @toggle-archive="emit('toggle-archive', room.room_id)"
+          @open-search="infoOpen = false; emit('update:inChatSearchOpen', true)"
+          @open-lightbox="(item) => { lightboxItem = item; }"
+          @jump-to-event="jumpToEvent"
+        />
+      </div>
     </template>
 
     <MediaLightbox
@@ -1118,6 +1151,14 @@ onUnmounted(() => {
       :gallery="lightboxGallery"
       @select="lightboxItem = $event"
       @close="lightboxItem = null"
+    />
+
+    <ForwardModal
+      :item="forwardTarget"
+      :source-room-id="room?.room_id ?? null"
+      :rooms="rooms"
+      :show-account-badge="showAccountBadge"
+      @close="forwardTarget = null"
     />
 
     <Dialog
