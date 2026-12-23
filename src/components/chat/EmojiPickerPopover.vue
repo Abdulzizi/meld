@@ -247,6 +247,12 @@ function pick(emoji: string): void {
   close();
 }
 
+function pickFirstMatch(): void {
+  if (visibleEmojis.value.length > 0) {
+    pick(visibleEmojis.value[0]!.char);
+  }
+}
+
 function onPointerDownOutside(event: PointerEvent): void {
   if (!open.value || !rootRef.value) {
     return;
@@ -317,6 +323,7 @@ onUnmounted(() => {
         placeholder="Filter emojis"
         aria-label="Filter emojis"
         class="h-8 w-full rounded-[8px] border border-input bg-background px-2.5 text-[0.8125rem] text-foreground placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-ring"
+        @keydown.enter.prevent="pickFirstMatch"
       />
 
       <div
