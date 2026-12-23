@@ -455,7 +455,7 @@ defineExpose({
               v-if="confirmingUnlink === waUnlinkKey(entry.account) && !showWaLinkFlow(entry)"
               class="rounded-[10px] border border-border bg-background px-3 py-2 text-[0.75rem] text-muted-foreground"
             >
-              Unlinking removes this WhatsApp device session from this computer.
+              Unlinking removes this WhatsApp device session and deletes its local chats and cached media from this Mac.
             </p>
 
             <div
@@ -591,7 +591,7 @@ defineExpose({
             v-if="confirmingUnlink === TG_KEY && !showTgLinkFlow"
             class="rounded-[10px] border border-border bg-background px-3 py-2 text-[0.75rem] text-muted-foreground"
           >
-            Unlinking deletes this device's Telegram session.
+            Unlinking deletes this device's Telegram session along with its local chats and cached media from this Mac.
           </p>
 
           <div

@@ -262,7 +262,7 @@ func ParseCommand(raw string) (Command, error) {
 		return Command{}, fmt.Errorf("invalid command json: %w", err)
 	}
 	switch cmd.Cmd {
-	case "wa_login", "wa_logout", "tg_logout", "tg_qr_login", "status":
+	case "wa_login", "wa_logout", "tg_logout", "tg_qr_login", "status", "clear_media_cache":
 		return cmd, nil
 	case "tg_login":
 		if strings.TrimSpace(cmd.Phone) == "" {

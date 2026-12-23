@@ -140,7 +140,7 @@ export interface TimelineUpdateEvent {
 }
 
 export interface SyncStateEvent {
-  state: "running" | "offline" | "error";
+  state: "running" | "degraded" | "offline" | "error";
   detail?: string;
 }
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import {
   DialogContent,
   DialogDescription,
@@ -15,7 +15,8 @@ import File01Icon from "@hugeicons/core-free-icons/File01Icon";
 import Mic01Icon from "@hugeicons/core-free-icons/Mic01Icon";
 import PlayIcon from "@hugeicons/core-free-icons/PlayIcon";
 import { peekRoom, type RoomSummary, type TimelineItem } from "@/lib/ipc";
-import { networkLabel, formatTime } from "@/lib/format";
+import { networkLabel, formatTime, toEpochMs } from "@/lib/format";
+import { stripReplyFallback } from "@/lib/richtext";
 import {
   formatDuration,
   formatFileSize,
@@ -35,9 +36,10 @@ const items = ref<TimelineItem[]>([]);
 const loading = ref(false);
 const errorText = ref<string | null>(null);
 const thumbs = ref<Record<string, string>>({});
+const scroller = ref<HTMLElement | null>(null);
 let loadToken = 0;
 
-const previewItems = computed(() => items.value.slice().reverse());
+const previewItems = computed(() => items.value);
 
 async function loadPreview(room: RoomSummary | null): Promise<void> {
   loadToken += 1;
@@ -64,6 +66,10 @@ async function loadPreview(room: RoomSummary | null): Promise<void> {
   } finally {
     if (token === loadToken) {
       loading.value = false;
+      await nextTick();
+      if (token === loadToken && scroller.value) {
+        scroller.value.scrollTop = scroller.value.scrollHeight;
+      }
     }
   }
 }
@@ -180,7 +186,7 @@ watch(
           </button>
         </header>
 
-        <div class="min-h-0 flex-1 overflow-y-auto px-3 py-3">
+        <div ref="scroller" class="min-h-0 flex-1 overflow-y-auto px-3 py-3">
           <p v-if="loading" class="py-6 text-center text-[0.8125rem] text-muted-foreground" role="status">
             Loading preview…
           </p>
@@ -211,35 +217,50 @@ watch(
                     : 'bg-sidebar text-foreground'
                 "
               >
-                <img
-                  v-if="thumbs[item.event_id]"
-                  :src="thumbs[item.event_id]"
-                  alt=""
-                  class="max-h-40 w-auto rounded-[8px]"
-                />
-                <span
-                  v-else-if="item.kind === 'video' || item.kind === 'audio' || item.kind === 'file'"
-                  class="flex items-center gap-1.5 text-[0.75rem] text-muted-foreground"
-                >
-                  <HugeiconsIcon
-                    :icon="mediaIcon(item)"
-                    :size="14"
-                    :stroke-width="1.75"
-                    aria-hidden="true"
+                <template v-if="thumbs[item.event_id]">
+                  <img
+                    :src="thumbs[item.event_id]"
+                    alt=""
+                    class="max-h-40 w-auto rounded-[8px]"
                   />
-                  <span class="truncate">{{ mediaLabel(item) }}</span>
-                </span>
-                <span v-else-if="item.kind === 'image' || item.kind === 'sticker'" class="text-[0.75rem] text-muted-foreground">
-                  Image
-                </span>
+                  <p v-if="item.body" class="mt-1 [overflow-wrap:anywhere]">
+                    {{ stripReplyFallback(item.body) }}
+                  </p>
+                </template>
+                <template
+                  v-else-if="item.kind === 'video' || item.kind === 'audio' || item.kind === 'file'"
+                >
+                  <span
+                    class="flex items-center gap-1.5 text-[0.75rem] text-muted-foreground"
+                  >
+                    <HugeiconsIcon
+                      :icon="mediaIcon(item)"
+                      :size="14"
+                      :stroke-width="1.75"
+                      aria-hidden="true"
+                    />
+                    <span class="truncate">{{ mediaLabel(item) }}</span>
+                  </span>
+                  <p v-if="item.body" class="mt-1 [overflow-wrap:anywhere]">
+                    {{ stripReplyFallback(item.body) }}
+                  </p>
+                </template>
+                <template v-else-if="item.kind === 'image' || item.kind === 'sticker'">
+                  <span class="text-[0.75rem] text-muted-foreground">
+                    Image
+                  </span>
+                  <p v-if="item.body" class="mt-1 [overflow-wrap:anywhere]">
+                    {{ stripReplyFallback(item.body) }}
+                  </p>
+                </template>
                 <span v-else-if="item.kind === 'redacted'" class="italic text-muted-foreground">
                   Message deleted
                 </span>
                 <span v-else class="[overflow-wrap:anywhere]">
-                  {{ item.body || item.kind }}
+                  {{ stripReplyFallback(item.body || item.kind) }}
                 </span>
               </div>
-              <time class="px-1 text-[0.625rem] tabular-nums text-muted-foreground" :datetime="new Date(item.ts).toISOString()">
+              <time class="px-1 text-[0.625rem] tabular-nums text-muted-foreground" :datetime="new Date(toEpochMs(item.ts)).toISOString()">
                 {{ formatTime(item.ts) }}
               </time>
             </li>

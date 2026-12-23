@@ -163,6 +163,7 @@ const emit = defineEmits<{
   (e: "mark-read", roomId: string): void;
   (e: "load-older"): void;
   (e: "jump-to-latest"): void;
+  (e: "jump-to-event", eventId: string): void;
   (e: "toggle-pin", roomId: string): void;
   (e: "toggle-mute", roomId: string): void;
   (e: "toggle-archive", roomId: string): void;
@@ -961,6 +962,7 @@ function jumpToEvent(eventId: string): void {
     (entry) => entry.item.event_id === eventId,
   );
   if (idx < 0) {
+    emit("jump-to-event", eventId);
     return;
   }
   rowVirtualizer.value.scrollToIndex(idx, {
@@ -2571,7 +2573,7 @@ watch(
                                 "
                                 type="button"
                                 :title="entry.item.send_error"
-                                class="meld-fade-in inline-flex items-center gap-0.5 rounded-md px-1 py-0.5 font-medium hover:bg-row-hover focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+                                class="meld-fade-in pointer-events-auto inline-flex items-center gap-0.5 rounded-md px-1 py-0.5 font-medium hover:bg-row-hover focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
                                 @click="emit('retry-send', entry.item.local_echo_id)"
                               >
                                 <HugeiconsIcon
@@ -3057,7 +3059,9 @@ watch(
               {{
                 syncState.state === "offline"
                   ? "Offline. Messages will send when you reconnect."
-                  : syncState.detail || "Reconnecting. Messages stay queued."
+                  : syncState.state === "degraded"
+                    ? syncState.detail || "One account is reconnecting."
+                    : syncState.detail || "Reconnecting. Messages stay queued."
               }}
             </span>
             </div>
@@ -3357,7 +3361,7 @@ watch(
             Delete message?
           </DialogTitle>
           <DialogDescription class="text-[0.8125rem] leading-[1.45] text-muted-foreground">
-            This removes the message from this chat and synced bridges where supported.
+            This removes the message from this chat on this device and the network where supported.
           </DialogDescription>
         </DialogHeader>
 

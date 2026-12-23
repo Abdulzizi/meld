@@ -99,6 +99,9 @@ const syncLabel = computed(() => {
   if (props.syncState.state === "running") {
     return "Synced";
   }
+  if (props.syncState.state === "degraded") {
+    return "Partial";
+  }
   if (props.syncState.state === "error") {
     return "Error";
   }
@@ -108,6 +111,9 @@ const syncLabel = computed(() => {
 const syncDotClass = computed(() => {
   if (props.syncState.state === "running") {
     return "bg-status-ok";
+  }
+  if (props.syncState.state === "degraded") {
+    return "bg-amber-500";
   }
   if (props.syncState.state === "error") {
     return "bg-destructive";
@@ -770,6 +776,16 @@ function resetFilters(): void {
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" class="w-52">
+                <DropdownMenuItem @select="emit('peek-room', room.room_id)">
+                  <HugeiconsIcon
+                    :icon="MessagePreview02Icon"
+                    :size="16"
+                    :stroke-width="1.75"
+                    aria-hidden="true"
+                  />
+                  <span>Preview without reading</span>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
                 <DropdownMenuItem @select="emit('toggle-pin', room.room_id)">
                   <HugeiconsIcon
                     :icon="room.is_pinned ? PinOffIcon : PinIcon"

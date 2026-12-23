@@ -1201,3 +1201,47 @@ func TestStorePurgeChatsKeepsOtherAccounts(t *testing.T) {
 		t.Fatalf("other account media removed: %v", err)
 	}
 }
+
+func TestStoreLocalChatFlagsSurviveSync(t *testing.T) {
+	st, err := OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer st.Close()
+
+	f := false
+	tr := true
+	if err := st.UpsertChatFromSync(ChatSyncUpdate{
+		ID:         "tg:user:77",
+		Network:    NetworkTelegram,
+		Name:       "Sam",
+		IsPinned:   &f,
+		IsArchived: &f,
+		IsMuted:    &f,
+	}); err != nil {
+		t.Fatalf("initial upsert: %v", err)
+	}
+
+	if err := st.SetChatFlags("tg:user:77", &tr, nil, &tr); err != nil {
+		t.Fatalf("SetChatFlags: %v", err)
+	}
+
+	if err := st.UpsertChatFromSync(ChatSyncUpdate{
+		ID:         "tg:user:77",
+		Network:    NetworkTelegram,
+		Name:       "Sam Updated",
+		IsPinned:   &f,
+		IsArchived: &tr,
+		IsMuted:    &f,
+	}); err != nil {
+		t.Fatalf("sync upsert: %v", err)
+	}
+
+	got, ok, err := st.GetChat("tg:user:77")
+	if err != nil || !ok {
+		t.Fatalf("GetChat ok=%v err=%v", ok, err)
+	}
+	if !got.IsPinned || !got.IsMuted || !got.IsArchived || got.Name != "Sam Updated" {
+		t.Fatalf("unexpected chat state after sync: %+v", got)
+	}
+}

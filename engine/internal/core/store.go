@@ -21,6 +21,12 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+const (
+	chatFlagPinned   = 1 << 0
+	chatFlagArchived = 1 << 1
+	chatFlagMuted    = 1 << 2
+)
+
 type StoredMessage struct {
 	Message
 	SortOrder   int64
@@ -256,6 +262,7 @@ func (s *Store) init() error {
 			is_pinned INTEGER NOT NULL DEFAULT 0,
 			is_archived INTEGER NOT NULL DEFAULT 0,
 			is_muted INTEGER NOT NULL DEFAULT 0,
+			local_flags INTEGER NOT NULL DEFAULT 0,
 			unread_count INTEGER NOT NULL DEFAULT 0,
 			mention_count INTEGER NOT NULL DEFAULT 0,
 			last_preview TEXT NOT NULL DEFAULT '',
@@ -382,6 +389,7 @@ var chatColumns = []columnDef{
 	{"is_pinned", "INTEGER NOT NULL DEFAULT 0"},
 	{"is_archived", "INTEGER NOT NULL DEFAULT 0"},
 	{"is_muted", "INTEGER NOT NULL DEFAULT 0"},
+	{"local_flags", "INTEGER NOT NULL DEFAULT 0"},
 	{"unread_count", "INTEGER NOT NULL DEFAULT 0"},
 	{"mention_count", "INTEGER NOT NULL DEFAULT 0"},
 	{"last_preview", "TEXT NOT NULL DEFAULT ''"},
@@ -839,16 +847,16 @@ func (s *Store) UpsertChatFromSync(u ChatSyncUpdate) error {
 	var exists bool
 	var curName string
 	var curHasAvatar int
-	var curPinned, curArchived, curMuted int
+	var curPinned, curArchived, curMuted, curLocalFlags int
 	var curUnread, curMention int
 	var curLastReadTS int64
 	var curLastReadID string
 	var curReadInboxMaxID int
 	var curLastTS int64
 	err = tx.QueryRow(
-		`SELECT name, has_avatar, is_pinned, is_archived, is_muted, unread_count, mention_count, last_read_ts, last_read_id, read_inbox_max_id, last_ts
+		`SELECT name, has_avatar, is_pinned, is_archived, is_muted, local_flags, unread_count, mention_count, last_read_ts, last_read_id, read_inbox_max_id, last_ts
 		 FROM chats WHERE id = ?`, u.ID,
-	).Scan(&curName, &curHasAvatar, &curPinned, &curArchived, &curMuted, &curUnread, &curMention, &curLastReadTS, &curLastReadID, &curReadInboxMaxID, &curLastTS)
+	).Scan(&curName, &curHasAvatar, &curPinned, &curArchived, &curMuted, &curLocalFlags, &curUnread, &curMention, &curLastReadTS, &curLastReadID, &curReadInboxMaxID, &curLastTS)
 	if err == nil {
 		exists = true
 	} else if !errors.Is(err, sql.ErrNoRows) {
@@ -914,13 +922,13 @@ func (s *Store) UpsertChatFromSync(u ChatSyncUpdate) error {
 	if u.HasAvatar != nil {
 		curHasAvatar = boolToInt(*u.HasAvatar)
 	}
-	if u.IsPinned != nil {
+	if u.IsPinned != nil && (curLocalFlags&chatFlagPinned) == 0 {
 		curPinned = boolToInt(*u.IsPinned)
 	}
-	if u.IsArchived != nil {
+	if u.IsArchived != nil && (curLocalFlags&chatFlagArchived) == 0 {
 		curArchived = boolToInt(*u.IsArchived)
 	}
-	if u.IsMuted != nil {
+	if u.IsMuted != nil && (curLocalFlags&chatFlagMuted) == 0 {
 		curMuted = boolToInt(*u.IsMuted)
 	}
 	if u.UnreadCount != nil {
@@ -970,8 +978,8 @@ func (s *Store) UpdateChatName(chatID, name string) (bool, error) {
 func (s *Store) SetChatFlags(chatID string, pinned, archived, muted *bool) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	var curPinned, curArchived, curMuted int
-	err := s.db.QueryRow(`SELECT is_pinned, is_archived, is_muted FROM chats WHERE id = ?`, chatID).Scan(&curPinned, &curArchived, &curMuted)
+	var curPinned, curArchived, curMuted, curLocalFlags int
+	err := s.db.QueryRow(`SELECT is_pinned, is_archived, is_muted, local_flags FROM chats WHERE id = ?`, chatID).Scan(&curPinned, &curArchived, &curMuted, &curLocalFlags)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("chat not found: %s", chatID)
@@ -980,14 +988,17 @@ func (s *Store) SetChatFlags(chatID string, pinned, archived, muted *bool) error
 	}
 	if pinned != nil {
 		curPinned = boolToInt(*pinned)
+		curLocalFlags |= chatFlagPinned
 	}
 	if archived != nil {
 		curArchived = boolToInt(*archived)
+		curLocalFlags |= chatFlagArchived
 	}
 	if muted != nil {
 		curMuted = boolToInt(*muted)
+		curLocalFlags |= chatFlagMuted
 	}
-	_, err = s.db.Exec(`UPDATE chats SET is_pinned=?, is_archived=?, is_muted=? WHERE id=?`, curPinned, curArchived, curMuted, chatID)
+	_, err = s.db.Exec(`UPDATE chats SET is_pinned=?, is_archived=?, is_muted=?, local_flags=? WHERE id=?`, curPinned, curArchived, curMuted, curLocalFlags, chatID)
 	return err
 }
 

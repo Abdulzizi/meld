@@ -10,6 +10,7 @@ import type { RoomSummary } from "@/lib/ipc";
 const ROOM_COOLDOWN_MS = 5000;
 const SUMMARY_THRESHOLD = 3;
 const PREVIEW_MAX = 120;
+const MAX_NOTIFICATION_MAP_SIZE = 100;
 
 let previousUnread: Map<string, number> | null = null;
 let permission: "unknown" | "granted" | "denied" = "unknown";
@@ -35,6 +36,13 @@ function notify(title: string, body: string, roomId?: string): void {
   const id = nextId++;
   if (roomId) {
     roomByNotificationId.set(id, roomId);
+    while (roomByNotificationId.size > MAX_NOTIFICATION_MAP_SIZE) {
+      const oldestKey = roomByNotificationId.keys().next().value;
+      if (oldestKey === undefined) {
+        break;
+      }
+      roomByNotificationId.delete(oldestKey);
+    }
   }
   sendNotification({ id, title, body });
 }
@@ -79,9 +87,8 @@ export async function notifyNewMessages(
 
   const focused = document.hasFocus();
   const changed = rooms.filter((r) => {
-    const before = seen.get(r.room_id);
+    const before = seen.get(r.room_id) ?? 0;
     return (
-      before !== undefined &&
       r.unread_count > before &&
       !r.is_muted &&
       !r.is_archived &&

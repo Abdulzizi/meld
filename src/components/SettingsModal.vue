@@ -182,12 +182,14 @@ const shortcuts: ReadonlyArray<{ keys: string; label: string }> = [
 
 const syncStatusText = computed(() => {
   if (props.syncState.state === "running") return "Synced";
+  if (props.syncState.state === "degraded") return "Partial";
   if (props.syncState.state === "error") return props.syncState.detail || "Sync error";
   return "Offline";
 });
 
 const syncDotClass = computed(() => {
   if (props.syncState.state === "running") return "bg-status-ok";
+  if (props.syncState.state === "degraded") return "bg-amber-500";
   if (props.syncState.state === "error") return "bg-destructive";
   return "bg-status-idle";
 });

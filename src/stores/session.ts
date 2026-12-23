@@ -387,9 +387,10 @@ async function selectRoom(
     touchTimelineCache(roomId, items);
     if (selectedRoomId.value === roomId) {
       timelineItems.value = items;
-      void markRead(roomId).catch(warnQuiet("mark read"));
       if (targetEventId) {
         highlightEventId.value = targetEventId;
+      } else {
+        void markRead(roomId).catch(warnQuiet("mark read"));
       }
     }
   } catch (err) {

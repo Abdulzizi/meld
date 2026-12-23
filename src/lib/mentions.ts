@@ -59,17 +59,27 @@ export function buildMentionRanges(
   pending: PendingMention[],
 ): MentionRange[] {
   const ranges: MentionRange[] = [];
-  let cursor = 0;
+  const used: Array<[number, number]> = [];
   for (const mention of pending) {
     if (!mention.token) {
       continue;
     }
-    const index = text.indexOf(mention.token, cursor);
-    if (index === -1) {
-      continue;
+    let from = 0;
+    while (from <= text.length - mention.token.length) {
+      const index = text.indexOf(mention.token, from);
+      if (index === -1) {
+        break;
+      }
+      const end = index + mention.token.length;
+      if (used.some(([s, e]) => index < e && end > s)) {
+        from = index + 1;
+        continue;
+      }
+      used.push([index, end]);
+      ranges.push({ id: mention.id, offset: index, length: mention.token.length });
+      break;
     }
-    ranges.push({ id: mention.id, offset: index, length: mention.token.length });
-    cursor = index + mention.token.length;
   }
+  ranges.sort((a, b) => a.offset - b.offset);
   return ranges;
 }

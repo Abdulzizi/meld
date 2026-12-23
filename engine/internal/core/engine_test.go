@@ -919,3 +919,39 @@ func TestSendMediaRemovesStagedUploadOnly(t *testing.T) {
 		t.Fatalf("original file outside upload_tmp removed: %v", err)
 	}
 }
+
+func TestClearMediaCacheCommand(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "engine")
+	fake := &fakeSender{}
+	eng, err := newTestEngine(dir, fake, fake, func([]byte) {})
+	if err != nil {
+		t.Fatalf("newTestEngine: %v", err)
+	}
+	defer eng.Stop()
+
+	mediaPath := writeCacheFile(t, filepath.Join(dir, "media"), "m.jpg", 128)
+	avatarPath := writeCacheFile(t, filepath.Join(dir, "avatars"), "a.jpg", 64)
+	insertCacheMessage(t, eng.store, "m1", 100, mediaPath, "")
+	if _, err := eng.store.db.Exec(
+		`INSERT INTO chats (id, network, avatar_path, avatar_mime) VALUES ('tg:user:1', 'telegram', ?, 'image/jpeg')`,
+		avatarPath,
+	); err != nil {
+		t.Fatalf("insert chat: %v", err)
+	}
+
+	if err := eng.Command(`{"cmd":"clear_media_cache"}`); err != nil {
+		t.Fatalf("clear_media_cache command: %v", err)
+	}
+	for _, p := range []string{mediaPath, avatarPath} {
+		if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("expected %s to be removed, stat err = %v", p, err)
+		}
+	}
+	info, err := eng.store.CacheInfo()
+	if err != nil {
+		t.Fatalf("CacheInfo: %v", err)
+	}
+	if info != (CacheInfo{}) {
+		t.Fatalf("CacheInfo after clear = %+v, want zero", info)
+	}
+}

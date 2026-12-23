@@ -50,6 +50,13 @@ impl ConnectionStates {
             "logged_out"
         }
     }
+
+    fn has_reconnecting(&self) -> bool {
+        self.wa
+            .values()
+            .any(|state| !matches!(state.as_str(), "" | "logged_out" | "connected"))
+            || !matches!(self.tg_state.as_str(), "" | "logged_out" | "connected")
+    }
 }
 
 fn wa_slug(raw: &str) -> &str {
@@ -119,10 +126,38 @@ impl LocalState {
 
     pub async fn sync_state_event(&self) -> SyncStateEvent {
         let guard = self.conn_state.lock().await;
-        if guard.wa_aggregate_state() == "connected" || guard.tg_state == "connected" {
-            SyncStateEvent {
-                state: "running".to_owned(),
-                detail: None,
+        let wa_connected = guard.wa.values().filter(|s| s.as_str() == "connected").count();
+        let wa_reconnecting = guard
+            .wa
+            .values()
+            .filter(|s| !matches!(s.as_str(), "" | "logged_out" | "connected"))
+            .count();
+        let tg_connected = guard.tg_state == "connected";
+        let tg_reconnecting = !matches!(guard.tg_state.as_str(), "" | "logged_out" | "connected");
+
+        if wa_connected > 0 || tg_connected {
+            if wa_reconnecting > 0 || tg_reconnecting || guard.last_error.is_some() {
+                let mut parts = Vec::new();
+                if tg_reconnecting {
+                    parts.push("Telegram reconnecting");
+                }
+                if wa_reconnecting > 0 {
+                    parts.push("WhatsApp reconnecting");
+                }
+                let detail = if !parts.is_empty() {
+                    Some(parts.join(" · "))
+                } else {
+                    guard.last_error.clone()
+                };
+                SyncStateEvent {
+                    state: "degraded".to_owned(),
+                    detail,
+                }
+            } else {
+                SyncStateEvent {
+                    state: "running".to_owned(),
+                    detail: None,
+                }
             }
         } else if let Some(err) = &guard.last_error {
             SyncStateEvent {
@@ -388,28 +423,27 @@ pub fn spawn_event_worker(app: &AppHandle) {
                             );
                             let mut conn = state.conn_state.lock().await;
                             if conn.wa.get(account).map(String::as_str) != Some(s) {
-                                let prev = conn.wa_aggregate_state();
                                 conn.wa.insert(account.to_owned(), s.to_owned());
-                                let aggregate = conn.wa_aggregate_state();
-                                if aggregate != prev {
-                                    if aggregate == "connected" {
+                                if s == "connected" {
+                                    refresh_chats = true;
+                                    if !conn.has_reconnecting() {
                                         conn.last_error = None;
-                                        refresh_chats = true;
                                     }
-                                    state_changed = true;
                                 }
+                                state_changed = true;
                             }
                         }
                     }
                     "tg_state" => {
                         if let Some(s) = ev.get("state").and_then(|v| v.as_str()) {
                             let mut conn = state.conn_state.lock().await;
-                            let prev = conn.tg_state.clone();
-                            if prev != s {
+                            if conn.tg_state != s {
                                 conn.tg_state = s.to_owned();
                                 if s == "connected" {
-                                    conn.last_error = None;
                                     refresh_chats = true;
+                                    if !conn.has_reconnecting() {
+                                        conn.last_error = None;
+                                    }
                                 }
                                 state_changed = true;
                             }
@@ -612,5 +646,40 @@ mod tests {
         assert_eq!(scope_legacy_wa_room("wa:"), None);
         assert_eq!(scope_legacy_wa_room("tg:user:42"), None);
         assert_eq!(scope_legacy_wa_room(""), None);
+    }
+
+    #[tokio::test]
+    async fn reports_running_degraded_offline_and_error_sync_states() {
+        let state = LocalState::new(PathBuf::from("/tmp/meld-sync"));
+
+        let offline = state.sync_state_event().await;
+        assert_eq!(offline.state, "offline");
+        assert!(offline.detail.is_none());
+
+        {
+            let mut conn = state.conn_state.lock().await;
+            conn.last_error = Some("network down".to_owned());
+        }
+        let err_state = state.sync_state_event().await;
+        assert_eq!(err_state.state, "error");
+        assert_eq!(err_state.detail.as_deref(), Some("network down"));
+
+        {
+            let mut conn = state.conn_state.lock().await;
+            conn.last_error = None;
+            conn.wa.insert("wa1".to_owned(), "connected".to_owned());
+            conn.tg_state = "connecting".to_owned();
+        }
+        let degraded = state.sync_state_event().await;
+        assert_eq!(degraded.state, "degraded");
+        assert_eq!(degraded.detail.as_deref(), Some("Telegram reconnecting"));
+
+        {
+            let mut conn = state.conn_state.lock().await;
+            conn.tg_state = "connected".to_owned();
+        }
+        let running = state.sync_state_event().await;
+        assert_eq!(running.state, "running");
+        assert!(running.detail.is_none());
     }
 }
